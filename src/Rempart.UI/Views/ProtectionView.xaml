@@ -1,0 +1,177 @@
+<UserControl x:Class="Rempart.UI.Views.ProtectionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="32,18,32,32">
+            <TextBlock Text="Boucliers" Style="{StaticResource PageTitle}" />
+            <TextBlock Text="Sept couches de protection indépendantes, activables en un clic, et une forteresse qui protège Rempart lui-même." Style="{StaticResource PageSubtitle}" />
+
+            <!-- Forteresse -->
+            <Border Style="{StaticResource Card}" Margin="0,18,0,0" Padding="22,20"
+                    Visibility="{Binding Citadel.Available, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="52" Height="52" CornerRadius="16" Background="{DynamicResource AccentSoftBrush}">
+                            <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="22" Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="18,0" VerticalAlignment="Center">
+                            <TextBlock Text="Forteresse" Style="{StaticResource CardTitle}" FontSize="17" />
+                            <TextBlock Style="{StaticResource Body}" Margin="0,3,0,0">
+                                <Run Text="{Binding Citadel.Summary, Mode=OneWay}" Foreground="{StaticResource TextBrush}" FontWeight="SemiBold" />
+                                <Run Text=" · " /><Run Text="{Binding Citadel.AttemptsText, Mode=OneWay}" />
+                            </TextBlock>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource GhostButton}" Content="Retirer le code" Command="{Binding Citadel.RemoveCodeCommand}" Margin="0,0,8,0"
+                                    Visibility="{Binding Citadel.CodeSet, Converter={StaticResource BoolToVis}}" />
+                            <Button Style="{StaticResource SecondaryButton}" Content="{Binding Citadel.CodeButtonText}" Command="{Binding Citadel.SetCodeCommand}" />
+                        </StackPanel>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding Citadel.Layers}" Margin="0,16,-10,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="2" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SubCard}" Margin="0,0,10,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="Mark" Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="15" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                   Foreground="{DynamicResource AccentBrush}" />
+                                        <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" />
+                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding State}" Value="partial">
+                                        <Setter TargetName="Mark" Property="Foreground" Value="{StaticResource WarningBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding State}" Value="off">
+                                        <Setter TargetName="Mark" Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <ItemsControl ItemsSource="{Binding Citadel.Events}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="2,6,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Utc, Converter={StaticResource TimeAgo}}" Style="{StaticResource Caption}" />
+                                    <TextBlock Grid.Column="1" Style="{StaticResource Caption}" TextWrapping="Wrap">
+                                        <Run Text="{Binding Title, Mode=OneWay}" Foreground="{StaticResource TextBrush}" FontWeight="SemiBold" />
+                                        <Run Text=" — " /><Run Text="{Binding Detail, Mode=OneWay}" />
+                                    </TextBlock>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Mode de réponse -->
+            <Border Margin="0,18,0,0" CornerRadius="14" Padding="18,14" BorderThickness="1"
+                    Background="{StaticResource InfoSoftBrush}" BorderBrush="#664DA3FF">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource InfoBrush}" />
+                    <TextBlock Grid.Column="1" Text="{Binding ModeText}" Style="{StaticResource Body}" Foreground="{StaticResource TextBrush}" Margin="14,0" VerticalAlignment="Center" />
+                    <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Content="Modifier" Command="{Binding OpenSettingsCommand}" />
+                </Grid>
+            </Border>
+
+            <ItemsControl ItemsSource="{Binding Shell.Shields}" Margin="0,16,0,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="22,20">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Width="52" Height="52" CornerRadius="16" VerticalAlignment="Top"
+                                        Background="{Binding Status, Converter={StaticResource ShieldBrush}, ConverterParameter=soft}">
+                                    <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="22"
+                                               Foreground="{Binding Status, Converter={StaticResource ShieldBrush}}" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="18,0,18,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource CardTitle}" FontSize="16" />
+                                        <Border Style="{StaticResource Pill}" Margin="10,0,0,0"
+                                                Background="{Binding Status, Converter={StaticResource ShieldBrush}, ConverterParameter=soft}">
+                                            <TextBlock Text="{Binding Status, Converter={StaticResource ShieldText}}" Style="{StaticResource PillText}"
+                                                       Foreground="{Binding Status, Converter={StaticResource ShieldBrush}}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding Description}" Style="{StaticResource Body}" Margin="0,6,0,0" FontSize="13.5" />
+                                    <TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextSecondaryBrush}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                        <TextBlock Style="{StaticResource Caption}">
+                                            <Run Text="{Binding EventsProcessed, Converter={StaticResource Num}, Mode=OneWay}" Foreground="{StaticResource TextBrush}" FontWeight="SemiBold" />
+                                            <Run Text="événements analysés" />
+                                        </TextBlock>
+                                        <TextBlock Style="{StaticResource Caption}" Margin="18,0,0,0">
+                                            <Run Text="{Binding ThreatsBlocked, Converter={StaticResource Num}, Mode=OneWay}" Foreground="{StaticResource TextBrush}" FontWeight="SemiBold" />
+                                            <Run Text="menaces bloquées" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                </StackPanel>
+                                <ToggleButton Grid.Column="2" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled, Mode=TwoWay}" VerticalAlignment="Top" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Capteurs noyau -->
+            <Border Style="{StaticResource Card}" Margin="0,4,0,0">
+                <StackPanel>
+                    <TextBlock Text="Capteurs du noyau Windows (ETW)" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Style="{StaticResource Body}" Margin="0,4,0,12"
+                               Text="Événements reçus en temps réel depuis le noyau. Des compteurs à zéro signifient que le service tourne sans droits administrateur (mode dégradé)." />
+                    <ItemsControl ItemsSource="{Binding Counters}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="3" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SubCard}" Margin="0,0,10,10">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Caption}" />
+                                        <TextBlock Text="{Binding Value, Converter={StaticResource Num}}" FontSize="18" FontWeight="SemiBold" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="Aucun capteur actif." Style="{StaticResource Caption}"
+                               Visibility="{Binding Counters.Count, Converter={StaticResource CountToVis}, ConverterParameter=invert}" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

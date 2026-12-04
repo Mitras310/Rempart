@@ -1,0 +1,646 @@
+<UserControl x:Class="Rempart.UI.Views.ActivityView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:Rempart.UI.Views"
+             xmlns:inf="clr-namespace:Rempart.UI.Infrastructure"
+             x:Name="Root">
+    <UserControl.Resources>
+        <Style x:Key="Summary" TargetType="Border" BasedOn="{StaticResource SubCard}">
+            <Setter Property="Padding" Value="12,7" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+        </Style>
+        <Style x:Key="SummaryLabel" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+        <Style x:Key="SummaryValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+        </Style>
+        <Style x:Key="TabButton" TargetType="RadioButton" BasedOn="{StaticResource Segment}">
+            <Setter Property="GroupName" Value="ActTab" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Margin" Value="0,0,5,5" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="32,18,32,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- ============================================== En-tête : titre, vitesse, outils -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="Activité en direct" Style="{StaticResource PageTitle}" />
+                <TextBlock Style="{StaticResource PageSubtitle}">
+                    <Run Text="{Binding ProcessText, Mode=OneWay}" />
+                    <Run Text=" · " />
+                    <Run Text="{Binding HiddenText, Mode=OneWay}" />
+                </TextBlock>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Actualisation" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox Style="{StaticResource Combo}" SelectedValuePath="Tag" SelectedValue="{Binding Speed, Mode=TwoWay}" Width="130">
+                    <ComboBoxItem Tag="0.5" Content="Très rapide" />
+                    <ComboBoxItem Tag="1" Content="Normale" />
+                    <ComboBoxItem Tag="2" Content="Lente" />
+                    <ComboBoxItem Tag="5" Content="Très lente" />
+                    <ComboBoxItem Tag="0" Content="En pause" />
+                </ComboBox>
+                <Button Style="{StaticResource SecondaryButton}" Content="Lancer…" Command="{Binding RunCommand}" Margin="8,0,0,0" Padding="14,8" ToolTip="Démarrer un programme" />
+            </StackPanel>
+        </Grid>
+
+        <!-- ============================================== Résumé -->
+        <UniformGrid Grid.Row="1" Rows="1" Margin="0,12,-8,0">
+            <Border Style="{StaticResource Summary}">
+                <StackPanel>
+                    <TextBlock Text="Processeur" Style="{StaticResource SummaryLabel}" />
+                    <TextBlock Text="{Binding CpuText}" Style="{StaticResource SummaryValue}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Summary}">
+                <StackPanel>
+                    <TextBlock Text="Mémoire" Style="{StaticResource SummaryLabel}" />
+                    <TextBlock Text="{Binding MemoryText}" Style="{StaticResource SummaryValue}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Summary}">
+                <StackPanel>
+                    <TextBlock Text="Disque" Style="{StaticResource SummaryLabel}" />
+                    <TextBlock Text="{Binding DiskText}" Style="{StaticResource SummaryValue}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Summary}">
+                <StackPanel>
+                    <TextBlock Text="Réseau" Style="{StaticResource SummaryLabel}" />
+                    <TextBlock Text="{Binding NetworkText}" Style="{StaticResource SummaryValue}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Summary}">
+                <StackPanel>
+                    <TextBlock Text="Carte graphique" Style="{StaticResource SummaryLabel}" />
+                    <TextBlock Text="{Binding GpuText}" Style="{StaticResource SummaryValue}" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- ============================================== Onglets -->
+        <Grid Grid.Row="2" Margin="0,12,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <WrapPanel>
+                <RadioButton Style="{StaticResource TabButton}" Content="Processus" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=processes, Mode=TwoWay}" />
+                <RadioButton Style="{StaticResource TabButton}" Content="Performances" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=performance, Mode=TwoWay}" />
+                <RadioButton Style="{StaticResource TabButton}" Content="Réseau" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=network, Mode=TwoWay}" />
+                <RadioButton Style="{StaticResource TabButton}" Content="Fichiers" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=files, Mode=TwoWay}" />
+                <RadioButton Style="{StaticResource TabButton}" Content="Éclairs" ToolTip="Les programmes qui ont tourné et se sont déjà terminés" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=ended, Mode=TwoWay}" />
+                <RadioButton Style="{StaticResource TabButton}" Content="Services" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=services, Mode=TwoWay}" />
+                <RadioButton Style="{StaticResource TabButton}" Content="Démarrage" ToolTip="Tout ce qui se lance tout seul" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=startup, Mode=TwoWay}" />
+                <RadioButton Style="{StaticResource TabButton}" Content="Pilotes" ToolTip="Ce qui tourne dans le noyau de Windows" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=drivers, Mode=TwoWay}" />
+                <RadioButton Style="{StaticResource TabButton}" Content="Journal Rempart" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=journal, Mode=TwoWay}" />
+            </WrapPanel>
+            <TextBlock Grid.Column="1" Text="{Binding Error}" Style="{StaticResource Caption}" Foreground="{StaticResource WarningBrush}" VerticalAlignment="Center" MaxWidth="320" TextTrimming="CharacterEllipsis"
+                       ToolTip="{Binding Error}" />
+        </Grid>
+
+        <Grid Grid.Row="3">
+            <!-- ========================================== Processus -->
+            <Grid Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=processes}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <views:TableGrid DataContext="{Binding Processes}" EmptyText="Lecture des processus…">
+                    <views:TableGrid.LeftContent>
+                        <StackPanel Orientation="Horizontal" DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=views:ActivityView}}">
+                            <RadioButton Style="{StaticResource Segment}" GroupName="ProcMode" Content="Groupes" Padding="11,7" Margin="0,0,4,0" ToolTip="Applications, arrière-plan, Windows — comme dans le gestionnaire des tâches"
+                                         IsChecked="{Binding Processes.Mode, Converter={StaticResource EqBool}, ConverterParameter=groups, Mode=TwoWay}" />
+                            <RadioButton Style="{StaticResource Segment}" GroupName="ProcMode" Content="Arbre" Padding="11,7" Margin="0,0,4,0" ToolTip="Qui a lancé qui"
+                                         IsChecked="{Binding Processes.Mode, Converter={StaticResource EqBool}, ConverterParameter=tree, Mode=TwoWay}" />
+                            <RadioButton Style="{StaticResource Segment}" GroupName="ProcMode" Content="Liste" Padding="11,7" Margin="0,0,4,0"
+                                         IsChecked="{Binding Processes.Mode, Converter={StaticResource EqBool}, ConverterParameter=list, Mode=TwoWay}" />
+                        </StackPanel>
+                    </views:TableGrid.LeftContent>
+                    <views:TableGrid.RightContent>
+                        <StackPanel Orientation="Horizontal" DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=views:ActivityView}}">
+                            <Button Style="{StaticResource GhostButton}" Padding="8,6" Command="{Binding ExpandCommand}" ToolTip="Tout déplier">
+                                <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="12" />
+                            </Button>
+                            <Button Style="{StaticResource GhostButton}" Padding="8,6" Command="{Binding CollapseCommand}" ToolTip="Tout replier">
+                                <TextBlock Text="&#xE70E;" Style="{StaticResource Icon}" FontSize="12" />
+                            </Button>
+                            <ToggleButton Style="{StaticResource Chip}" Content="Détails" Margin="4,0,0,0" IsChecked="{Binding DetailsVisible, Mode=TwoWay}" ToolTip="Panneau de détails du processus sélectionné" />
+                        </StackPanel>
+                    </views:TableGrid.RightContent>
+                </views:TableGrid>
+
+                <!-- Détails -->
+                <Border Grid.Column="1" Style="{StaticResource Card}" Width="372" Margin="12,0,0,0" Padding="16,14,10,14" DataContext="{Binding Details}"
+                        Visibility="{Binding DataContext.ShowDetailsPanel, ElementName=Root, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Image Source="{Binding Icon}" Width="32" Height="32" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                                <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <Button Grid.Column="2" Style="{StaticResource GhostButton}" Padding="6" Command="{Binding CloseCommand}" VerticalAlignment="Top" ToolTip="Fermer">
+                                <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="10" />
+                            </Button>
+                        </Grid>
+
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
+                            <TextBlock Text="{Binding TrustLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding TrustColor}" Margin="0,0,8,0" />
+                            <TextBlock Text="{Binding Publisher}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                        </StackPanel>
+
+                        <!-- Remarques -->
+                        <ItemsControl Grid.Row="2" ItemsSource="{Binding Notes}" Margin="0,8,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="8" Padding="9,6" Margin="0,0,0,4" Background="{Binding Severity, Converter={StaticResource SevBrush}, ConverterParameter=soft}">
+                                        <TextBlock Text="{Binding Text}" FontSize="12" TextWrapping="Wrap" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Mesures -->
+                        <UniformGrid Grid.Row="3" Columns="4" Margin="0,6,-6,0">
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock Text="Processeur" Style="{StaticResource SummaryLabel}" />
+                                <TextBlock Text="{Binding CpuText}" FontSize="12.5" FontWeight="SemiBold" />
+                                <inf:LiveChart Compact="True" Height="30" Margin="0,4,0,0" Values="{Binding CpuHistory}" Points="60" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock Text="Mémoire" Style="{StaticResource SummaryLabel}" />
+                                <TextBlock Text="{Binding MemoryText}" FontSize="12.5" FontWeight="SemiBold" />
+                                <inf:LiveChart Compact="True" Height="30" Margin="0,4,0,0" Values="{Binding MemoryHistory}" Unit="o" Points="60" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock Text="Disque" Style="{StaticResource SummaryLabel}" />
+                                <TextBlock Text="{Binding DiskText}" FontSize="12.5" FontWeight="SemiBold" />
+                                <inf:LiveChart Compact="True" Height="30" Margin="0,4,0,0" Values="{Binding DiskHistory}" Unit="o/s" Points="60" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock Text="Réseau" Style="{StaticResource SummaryLabel}" />
+                                <TextBlock Text="{Binding NetworkText}" FontSize="12.5" FontWeight="SemiBold" />
+                                <inf:LiveChart Compact="True" Height="30" Margin="0,4,0,0" Values="{Binding NetworkHistory}" Unit="o/s" Points="60" />
+                            </StackPanel>
+                        </UniformGrid>
+
+                        <StackPanel Grid.Row="4">
+                            <WrapPanel Margin="0,10,0,0">
+                                <Button Style="{StaticResource DangerButton}" Content="Arrêter" Command="{Binding EndCommand}" Padding="12,6" Margin="0,0,5,5" />
+                                <Button Style="{StaticResource SecondaryButton}" Content="{Binding PauseText}" Command="{Binding PauseCommand}" Padding="12,6" Margin="0,0,5,5" />
+                                <Button Style="{StaticResource SecondaryButton}" Content="Bloquer le réseau" Command="{Binding BlockNetworkCommand}" Padding="12,6" Margin="0,0,5,5" />
+                                <Button Style="{StaticResource SecondaryButton}" Content="Analyser" Command="{Binding ScanCommand}" Padding="12,6" Margin="0,0,5,5" />
+                                <Button Style="{StaticResource SecondaryButton}" Content="Dossier" Command="{Binding FolderCommand}" Padding="12,6" Margin="0,0,5,5" />
+                                <Button Style="{StaticResource SecondaryButton}" Content="VirusTotal" Command="{Binding VirusTotalCommand}" Padding="12,6" Margin="0,0,5,5"
+                                        ToolTip="Ouvre votre navigateur sur la fiche de ce fichier. Seule son empreinte est transmise, et seulement si vous cliquez." />
+                            </WrapPanel>
+                            <WrapPanel Margin="0,6,0,6">
+                                <RadioButton Style="{StaticResource TabButton}" GroupName="DetTab" Content="Infos" Padding="9,4" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=facts, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource TabButton}" GroupName="DetTab" Content="Origine" Padding="9,4" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=origin, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource TabButton}" GroupName="DetTab" Content="Bibliothèques" Padding="9,4" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=modules, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource TabButton}" GroupName="DetTab" Content="Fils" Padding="9,4" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=threads, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource TabButton}" GroupName="DetTab" Content="Réseau" Padding="9,4" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=network, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource TabButton}" GroupName="DetTab" Content="Fichiers" Padding="9,4" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=files, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource TabButton}" GroupName="DetTab" Content="Journal" Padding="9,4" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=events, Mode=TwoWay}" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding Error}" Style="{StaticResource Caption}" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Visibility="{Binding Error, Converter={StaticResource NullToVis}}" />
+                            <TextBlock Text="Examen en cours…" Style="{StaticResource Caption}" Visibility="{Binding Loading, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+
+                        <Grid Grid.Row="5">
+                            <!-- Infos -->
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=facts}">
+                                <ItemsControl ItemsSource="{Binding Facts}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,6,7">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Label}" Style="{StaticResource SummaryLabel}" />
+                                                    <TextBox Text="{Binding Value, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Padding="0"
+                                                             Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <!-- Origine -->
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=origin}">
+                                <StackPanel>
+                                    <TextBlock Text="Qui l'a lancé, du plus proche au plus lointain :" Style="{StaticResource Caption}" Margin="0,0,0,8" TextWrapping="Wrap" />
+                                    <ItemsControl ItemsSource="{Binding Ancestors}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource SubCard}" Padding="10,7" Margin="0,0,6,6">
+                                                    <StackPanel>
+                                                        <TextBlock FontSize="12.5" FontWeight="SemiBold">
+                                                            <Run Text="{Binding Name, Mode=OneWay}" /><Run Text=" · PID " Foreground="{StaticResource TextMutedBrush}" /><Run Text="{Binding Pid, Mode=OneWay}" Foreground="{StaticResource TextMutedBrush}" />
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding CommandLine}" Style="{StaticResource Caption}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextWrapping="Wrap" MaxHeight="60" ToolTip="{Binding CommandLine}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </ScrollViewer>
+                            <!-- Bibliothèques -->
+                            <DockPanel Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=modules}">
+                                <TextBlock DockPanel.Dock="Top" Text="{Binding ModulesText}" Style="{StaticResource Caption}" Margin="0,0,0,6" TextWrapping="Wrap" />
+                                <ListBox Style="{StaticResource PlainList}" ItemsSource="{Binding Modules}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,0,6,6" ToolTip="{Binding Path}">
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Trust, Converter={StaticResource TrustText}}" FontSize="11" Foreground="{Binding Trust, Converter={StaticResource TrustBrush}}" />
+                                                    <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                                <TextBlock Text="{Binding Path}" Style="{StaticResource Caption}" FontSize="10.5" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </DockPanel>
+                            <!-- Fils -->
+                            <ListBox Style="{StaticResource PlainList}" ItemsSource="{Binding Threads}" Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=threads}">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,6,5">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="54" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Tid}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
+                                            <TextBlock x:Name="Origin" Grid.Column="1" Text="{Binding Origin}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{Binding Origin}" />
+                                            <TextBlock Grid.Column="2" Text="{Binding State}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="8,0,0,0" />
+                                        </Grid>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding OutsideFiles}" Value="True">
+                                                <Setter TargetName="Origin" Property="Foreground" Value="{StaticResource WarningBrush}" />
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <!-- Réseau -->
+                            <Grid Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=network}">
+                                <TextBlock Text="Aucune connexion ouverte." Style="{StaticResource Caption}" Visibility="{Binding NoConnections, Converter={StaticResource BoolToVis}}" />
+                                <ListBox Style="{StaticResource PlainList}" ItemsSource="{Binding Connections}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="0,0,6,7">
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Padding="6,3" ToolTip="Couper" CommandParameter="{Binding}"
+                                                        Command="{Binding DataContext.Details.CloseConnectionCommand, ElementName=Root}">
+                                                    <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="10" />
+                                                </Button>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Remote}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                            <!-- Fichiers -->
+                            <Grid Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=files}">
+                                <TextBlock Text="Aucune opération récente. Ouvrez l'onglet « Fichiers » pour suivre les fichiers en direct." Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                           Visibility="{Binding NoFiles, Converter={StaticResource BoolToVis}}" />
+                                <ListBox Style="{StaticResource PlainList}" ItemsSource="{Binding Files}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,0,6,6">
+                                                <TextBlock Text="{Binding Path, Converter={StaticResource FileName}}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Path}" Style="{StaticResource Caption}" FontSize="10.5" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                            <!-- Journal -->
+                            <Grid Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=events}">
+                                <TextBlock Text="Rempart n'a rien noté sur ce programme." Style="{StaticResource Caption}" Visibility="{Binding NoEvents, Converter={StaticResource BoolToVis}}" />
+                                <ListBox Style="{StaticResource PlainList}" ItemsSource="{Binding Events}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,0,6,7">
+                                                <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" FontSize="11" TextWrapping="Wrap" MaxHeight="64" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ========================================== Performances -->
+            <Grid DataContext="{Binding Performance}" Visibility="{Binding DataContext.Tab, ElementName=Root, Converter={StaticResource EqVis}, ConverterParameter=performance}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="264" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ListBox ItemsSource="{Binding Tiles}" SelectedItem="{Binding Selected, Mode=TwoWay}" Background="Transparent" BorderThickness="0" Margin="0,0,12,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Bd" CornerRadius="12" Background="{StaticResource CardBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="12,10" Margin="0,0,0,8" Cursor="Hand">
+                                            <ContentPresenter />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHoverBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="78" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <inf:LiveChart Compact="True" Height="46" Values="{Binding Small}" Unit="{Binding Unit}" Maximum="{Binding Maximum}" Points="60" />
+                                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                                    <TextBlock Text="{Binding Value}" FontSize="13" Foreground="{StaticResource TextBrush}" />
+                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <Border Grid.Column="1" Style="{StaticResource Card}" Padding="20,16">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,0,8,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Selected.Title}" FontSize="20" FontWeight="SemiBold" FontFamily="{StaticResource DisplayFont}" />
+                                    <TextBlock Text="{Binding Selected.Subtitle}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                    <ToggleButton Style="{StaticResource Chip}" Content="Par cœur" IsChecked="{Binding PerCore, Mode=TwoWay}" Visibility="{Binding IsCpu, Converter={StaticResource BoolToVis}}" Margin="0,0,10,0" />
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Span" Content="1 min" Padding="10,5" Margin="0,0,4,0" IsChecked="{Binding Span, Converter={StaticResource EqBool}, ConverterParameter=60, Mode=TwoWay}" />
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Span" Content="5 min" Padding="10,5" Margin="0,0,4,0" IsChecked="{Binding Span, Converter={StaticResource EqBool}, ConverterParameter=300, Mode=TwoWay}" />
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Span" Content="15 min" Padding="10,5" Margin="0" IsChecked="{Binding Span, Converter={StaticResource EqBool}, ConverterParameter=900, Mode=TwoWay}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Courbe principale -->
+                            <StackPanel Visibility="{Binding ShowMain, Converter={StaticResource BoolToVis}}">
+                                <Grid Margin="0,16,0,6">
+                                    <TextBlock Text="{Binding Selected.ChartTitle}" Style="{StaticResource Body}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Visibility="{Binding Selected.HasB, Converter={StaticResource BoolToVis}}">
+                                        <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="#338CED" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Selected.NameA}" Style="{StaticResource Caption}" Margin="6,0,14,0" />
+                                        <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="#E76624" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Selected.NameB}" Style="{StaticResource Caption}" Margin="6,0,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                                <inf:LiveChart Height="250" Values="{Binding Selected.ValuesA}" Values2="{Binding Selected.ValuesB}" NameA="{Binding Selected.NameA}" NameB="{Binding Selected.NameB}"
+                                               Unit="{Binding Selected.Unit}" Maximum="{Binding Selected.Maximum}" Points="{Binding Slots}" Seconds="{Binding SlotSeconds}" />
+                                <StackPanel Visibility="{Binding Selected.HasExtra, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                                    <TextBlock Text="{Binding Selected.ExtraTitle}" Style="{StaticResource Body}" Margin="0,14,0,6" />
+                                    <inf:LiveChart Height="120" Values="{Binding Selected.ValuesExtra}" NameA="{Binding Selected.ExtraTitle}" Unit="{Binding Selected.ExtraUnit}" Maximum="{Binding Selected.ExtraMaximum}"
+                                                   Points="{Binding Slots}" Seconds="{Binding SlotSeconds}" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Un graphique par cœur -->
+                            <ItemsControl ItemsSource="{Binding Selected.Cores}" Margin="0,16,-8,0" Visibility="{Binding ShowCores, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="4" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,0,8,10">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding Text}" FontSize="11.5" />
+                                                <TextBlock Text="{Binding Name}" Style="{StaticResource Caption}" FontSize="11" />
+                                            </DockPanel>
+                                            <inf:LiveChart Compact="True" Height="64" Margin="0,3,0,0" Values="{Binding Values}" Maximum="100"
+                                                           Points="{Binding DataContext.Performance.Slots, ElementName=Root}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- Moteurs de la carte graphique, volumes du disque -->
+                            <ItemsControl ItemsSource="{Binding Selected.Engines}" Margin="0,14,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="170" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="80" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" FontSize="12" />
+                                            <ProgressBar Grid.Column="1" Style="{StaticResource Progress}" Value="{Binding Value, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Text="{Binding Text}" FontSize="12" HorizontalAlignment="Right" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <ItemsControl ItemsSource="{Binding Selected.Volumes}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="170" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="190" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                            <ProgressBar Grid.Column="1" Style="{StaticResource Progress}" Value="{Binding Value, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Text="{Binding Text}" FontSize="12" HorizontalAlignment="Right" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- Chiffres -->
+                            <ItemsControl ItemsSource="{Binding Selected.Facts}" Margin="0,14,0,0">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Width="178" Margin="0,0,10,14">
+                                            <TextBlock Text="{Binding Label}" Style="{StaticResource SummaryLabel}" />
+                                            <TextBlock Text="{Binding Value}" FontSize="15" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <!-- ========================================== Réseau -->
+            <views:TableGrid DataContext="{Binding Connections}" EmptyText="Aucune connexion." Visibility="{Binding DataContext.Tab, ElementName=Root, Converter={StaticResource EqVis}, ConverterParameter=network}" />
+
+            <!-- ========================================== Fichiers -->
+            <views:TableGrid DataContext="{Binding Files}" EmptyText="En attente d'activité sur les fichiers…" Visibility="{Binding DataContext.Tab, ElementName=Root, Converter={StaticResource EqVis}, ConverterParameter=files}">
+                <views:TableGrid.RightContent>
+                    <StackPanel Orientation="Horizontal" DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=views:ActivityView}}">
+                        <ToggleButton Style="{StaticResource Chip}" Content="Ouvertures" IsChecked="{Binding Opens, Mode=TwoWay}" ToolTip="Montrer aussi les simples ouvertures de fichiers (très nombreuses)" Margin="4,0,0,0" />
+                        <ToggleButton Style="{StaticResource Chip}" Content="Pause" IsChecked="{Binding FilesPaused, Mode=TwoWay}" Margin="6,0,0,0" />
+                        <Button Style="{StaticResource GhostButton}" Padding="8,6" Command="{Binding ClearFilesCommand}" ToolTip="Vider la liste">
+                            <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="13" />
+                        </Button>
+                    </StackPanel>
+                </views:TableGrid.RightContent>
+            </views:TableGrid>
+
+            <!-- ========================================== Éclairs -->
+            <views:TableGrid DataContext="{Binding Ended}" EmptyText="Aucun programme ne s'est terminé depuis le démarrage de Rempart." Visibility="{Binding DataContext.Tab, ElementName=Root, Converter={StaticResource EqVis}, ConverterParameter=ended}" />
+
+            <!-- ========================================== Services -->
+            <views:TableGrid DataContext="{Binding Services}" EmptyText="Lecture des services…" Visibility="{Binding DataContext.Tab, ElementName=Root, Converter={StaticResource EqVis}, ConverterParameter=services}" />
+
+            <!-- ========================================== Démarrage -->
+            <views:TableGrid DataContext="{Binding Startup}" EmptyText="Recherche de tout ce qui démarre tout seul…" Visibility="{Binding DataContext.Tab, ElementName=Root, Converter={StaticResource EqVis}, ConverterParameter=startup}">
+                <views:TableGrid.RightContent>
+                    <Button Style="{StaticResource GhostButton}" Padding="8,6" Command="{Binding DataContext.RefreshCommand, RelativeSource={RelativeSource AncestorType=views:ActivityView}}" ToolTip="Relire">
+                        <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="13" />
+                    </Button>
+                </views:TableGrid.RightContent>
+            </views:TableGrid>
+
+            <!-- ========================================== Pilotes -->
+            <views:TableGrid DataContext="{Binding Drivers}" EmptyText="Lecture des pilotes…" Visibility="{Binding DataContext.Tab, ElementName=Root, Converter={StaticResource EqVis}, ConverterParameter=drivers}">
+                <views:TableGrid.RightContent>
+                    <Button Style="{StaticResource GhostButton}" Padding="8,6" Command="{Binding DataContext.RefreshCommand, RelativeSource={RelativeSource AncestorType=views:ActivityView}}" ToolTip="Relire">
+                        <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="13" />
+                    </Button>
+                </views:TableGrid.RightContent>
+            </views:TableGrid>
+
+            <!-- ========================================== Journal de Rempart -->
+            <DockPanel Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=journal}">
+                <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Style="{StaticResource Segment}" Content="Tout" GroupName="ActFilter" IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=all, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource Segment}" Content="Menaces" GroupName="ActFilter" IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=threats, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource Segment}" Content="Processus" GroupName="ActFilter" IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=process, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource Segment}" Content="Fichiers" GroupName="ActFilter" IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=files, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource Segment}" Content="Réseau" GroupName="ActFilter" IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=network, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource Segment}" Content="Système" GroupName="ActFilter" IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=system, Mode=TwoWay}" />
+                    </StackPanel>
+                    <TextBox Grid.Column="1" Style="{StaticResource Input}" Margin="12,0" Tag="Rechercher (programme, fichier, menace…)" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" MaxWidth="360" HorizontalAlignment="Right" MinWidth="220" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                        <ToggleButton Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Paused, Mode=TwoWay}" />
+                        <TextBlock Text="Pause" Style="{StaticResource Body}" VerticalAlignment="Center" Margin="8,0,12,0" />
+                        <Button Style="{StaticResource GhostButton}" Command="{Binding ClearCommand}" ToolTip="Effacer l'affichage">
+                            <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="14" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+                <Border Style="{StaticResource Card}" Padding="8,8,4,8">
+                    <ListBox Style="{StaticResource PlainList}" ItemsSource="{Binding EventsView}" VirtualizingPanel.IsVirtualizing="True">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border x:Name="Row" CornerRadius="10" Padding="12,9" Background="Transparent">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding TimestampUtc, Converter={StaticResource LocalTime}}" Style="{StaticResource Caption}" FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center" />
+                                        <Grid Grid.Column="1" Width="30" Height="30">
+                                            <Ellipse Fill="{Binding Severity, Converter={StaticResource SevBrush}, ConverterParameter=soft}" />
+                                            <TextBlock Text="{Binding Kind, Converter={StaticResource ActGlyph}}" Style="{StaticResource Icon}" FontSize="13" Foreground="{Binding Severity, Converter={StaticResource SevBrush}}" />
+                                        </Grid>
+                                        <StackPanel Grid.Column="2" Margin="12,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Visibility="{Binding Detail, Converter={StaticResource NullToVis}}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource SecondaryButton}" Content="Faire confiance" Padding="12,5" Margin="0,0,8,0"
+                                                    ToolTip="Ce programme a été arrêté à tort ? Rempart ne l'arrêtera plus pour son comportement."
+                                                    Visibility="{Binding CanTrustProgram, Converter={StaticResource BoolToVis}}"
+                                                    Command="{Binding DataContext.TrustProgramCommand, ElementName=Root}" CommandParameter="{Binding}" />
+                                            <Button Style="{StaticResource SecondaryButton}" Content="Voir la quarantaine" Padding="12,5" Margin="0,0,8,0" ToolTip="Restaurer ce fichier en un clic depuis la quarantaine"
+                                                    Visibility="{Binding IsQuarantined, Converter={StaticResource BoolToVis}}" Command="{Binding DataContext.OpenQuarantineCommand, ElementName=Root}" />
+                                            <Border Style="{StaticResource Pill}" Background="{Binding Severity, Converter={StaticResource SevBrush}, ConverterParameter=soft}"
+                                                    Visibility="{Binding Action, Converter={StaticResource EqVis}, ConverterParameter=!None}">
+                                                <TextBlock Text="{Binding Action, Converter={StaticResource ActionText}}" Style="{StaticResource PillText}" Foreground="{Binding Severity, Converter={StaticResource SevBrush}}" />
+                                            </Border>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Row" Property="Background" Value="#FF161E2B" />
+                                    </Trigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Border>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</UserControl>

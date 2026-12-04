@@ -1,0 +1,139 @@
+﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Rempart.Core.Util;
+using Rempart.Service;
+using Rempart.Service.Cli;
+using Rempart.Service.Core;
+
+// ------------------------------------------------------------------ Outils en ligne de commande
+string? ArgValue(string name)
+{
+    int i = Array.FindIndex(args, a => a.Equals(name, StringComparison.OrdinalIgnoreCase));
+    return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+}
+
+// ------------------------------------------------------------------ Agents (programmes forgés : RempartDendra.exe…)
+Rempart.Service.Immune.ImmuneAgents.Register();
+Rempart.Service.Cleaner.CleanerAgents.Register();
+if (ArgValue("--agent") is { } agentId)
+{
+    return Rempart.Service.Agents.AgentRuntime.Run(agentId, int.TryParse(ArgValue("--parent"), out int parentPid) ? parentPid : 0);
+}
+
+CliTools.ExtraSignatureDirectory = ArgValue("--sigdir");
+CliTools.DisableYara = args.Any(a => a.Equals("--no-yara", StringComparison.OrdinalIgnoreCase));
+CliTools.FileLimit = int.TryParse(ArgValue("--limit"), out int limit) ? limit : 0;
+CliTools.Sensitivity = ArgValue("--sensitivity")?.ToLowerInvariant() switch
+{
+    "high" or "elevee" or "élevée" => Rempart.Core.Models.Sensitivity.High,
+    "maximum" or "max" or "maximale" => Rempart.Core.Models.Sensitivity.Maximum,
+    _ => Rempart.Core.Models.Sensitivity.Standard
+};
+
+if (args.Any(a => a.Equals("--update-signatures", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.UpdateSignatures(ArgValue("--out"), ArgValue("--abusech-key"));
+}
+
+if (args.Any(a => a.Equals("--persistence-audit", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.PersistenceAudit();
+}
+
+if (args.Any(a => a.Equals("--command-audit", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.CommandAudit();
+}
+
+if (args.Any(a => a.Equals("--memsig-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.MemorySignatureCheck();
+}
+
+if (args.Any(a => a.Equals("--behavior-audit", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.BehaviorAudit();
+}
+
+if (args.Any(a => a.Equals("--monitor-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return MonitorTests.Check();
+}
+
+if (args.Any(a => a.Equals("--cleaner-audit", StringComparison.OrdinalIgnoreCase)))
+{
+    return CleanerImmuneTests.Audit(ArgValue("--app"), args.Any(a => a.Equals("--junk", StringComparison.OrdinalIgnoreCase)));
+}
+
+if (args.Any(a => a.Equals("--firewall-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return FirewallTests.Check();
+}
+
+if (args.Any(a => a.Equals("--sentinel-bench", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.SentinelBench(
+        Enum.TryParse(ArgValue("--mode"), ignoreCase: true, out Rempart.Core.Models.SentinelMode mode) ? mode : Rempart.Core.Models.SentinelMode.Homeostasie,
+        int.TryParse(ArgValue("--seconds"), out int seconds) ? seconds : 60,
+        ArgValue("--folder"),
+        args.Any(a => a.Equals("--ignore-load", StringComparison.OrdinalIgnoreCase)));
+}
+
+if (args.Any(a => a.Equals("--yara-stats", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.YaraStats(ArgValue("--profile"));
+}
+
+int scanIndex = Array.FindIndex(args, a => a.Equals("--scan", StringComparison.OrdinalIgnoreCase));
+if (scanIndex >= 0)
+{
+    if (scanIndex + 1 >= args.Length)
+    {
+        Console.Error.WriteLine("Usage : Rempart.Service.exe --scan <fichier|dossier> [--all]");
+        return 2;
+    }
+
+    return CliTools.Scan(args[scanIndex + 1], args.Any(a => a.Equals("--all", StringComparison.OrdinalIgnoreCase)));
+}
+
+if (args.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.SelfTest();
+}
+
+// ------------------------------------------------------------------ Service de protection
+RempartPaths.EnsureCreated();
+ProtectionEngine.DisableCanaries = args.Any(a => a.Equals("--safe-dev", StringComparison.OrdinalIgnoreCase));
+
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory
+});
+
+builder.Services.AddWindowsService(options => options.ServiceName = "Rempart");
+if (Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
+{
+    // Le service refuse l'ordre d'arrêt : il ne s'arrête que par une maintenance autorisée ou à l'extinction de Windows.
+    builder.Services.AddSingleton<IHostLifetime, Rempart.Service.SelfDefense.FortressLifetime>();
+}
+
+builder.Logging.ClearProviders();
+builder.Logging.AddProvider(new FileLoggerProvider(RempartPaths.Logs));
+if (!Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
+{
+    builder.Logging.AddSimpleConsole(o =>
+    {
+        o.SingleLine = true;
+        o.TimestampFormat = "HH:mm:ss ";
+    });
+}
+
+builder.Logging.SetMinimumLevel(LogLevel.Information);
+builder.Services.AddSingleton<ProtectionEngine>();
+builder.Services.AddHostedService<ProtectionWorker>();
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(15));
+
+await builder.Build().RunAsync();
+return 0;

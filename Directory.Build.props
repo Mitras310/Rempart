@@ -1,0 +1,34 @@
+<Project>
+  <!-- Paramètres communs aux projets .NET de Rempart (le pilote noyau, projet C, n'est pas concerné). -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' != '.vcxproj'">
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>0.1.0</Version>
+    <Company>Rempart</Company>
+    <Product>Rempart Antivirus</Product>
+    <Copyright>Rempart - Antivirus local et souverain</Copyright>
+    <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <Deterministic>true</Deterministic>
+    <DebugType>portable</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CA1416;SYSLIB1054</NoWarn>
+  </PropertyGroup>
+
+  <!--
+    Les sources vivent dans Documents, protégé par l'« Accès contrôlé aux dossiers » de Windows.
+    Pour ne PAS affaiblir cette protection, tous les fichiers générés (obj, bin, publish, icône)
+    sont écrits hors de Documents, dans %LOCALAPPDATA%\Rempart\artifacts.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' != '.vcxproj'">
+    <RempartArtifacts Condition="'$(RempartArtifacts)' == ''">$(LOCALAPPDATA)\Rempart\artifacts</RempartArtifacts>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath>$(RempartArtifacts)</ArtifactsPath>
+    <RempartIcon>$(RempartArtifacts)\assets\rempart.ico</RempartIcon>
+  </PropertyGroup>
+</Project>

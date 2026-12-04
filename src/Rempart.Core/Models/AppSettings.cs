@@ -1,0 +1,92 @@
+namespace Rempart.Core.Models;
+
+/// <summary>Identifiants stables des boucliers.</summary>
+public static class ShieldIds
+{
+    public const string FileSystem = "files";
+    public const string Process = "process";
+    public const string Ransomware = "ransomware";
+    public const string Spyware = "spyware";
+    public const string Script = "script";
+    public const string Network = "network";
+    public const string Persistence = "persistence";
+
+    public static readonly string[] All = { FileSystem, Process, Ransomware, Spyware, Script, Network, Persistence };
+}
+
+/// <summary>Configuration persistée (C:\ProgramData\Rempart\settings.json).</summary>
+public sealed class AppSettings
+{
+    public Dictionary<string, bool> Shields { get; set; } = ShieldIds.All.ToDictionary(id => id, _ => true);
+
+    public Sensitivity Sensitivity { get; set; } = Sensitivity.Standard;
+
+    public ResponseMode ResponseMode { get; set; } = ResponseMode.Automatic;
+
+    /// <summary>Suspend chaque nouveau processus inconnu le temps de l'analyser (blocage pré-exécution).</summary>
+    public bool LaunchBlocking { get; set; } = true;
+
+    /// <summary>Fichiers leurres anti-ransomware dans les dossiers utilisateur.</summary>
+    public bool CanaryFiles { get; set; } = true;
+
+    public bool ScanArchives { get; set; } = true;
+
+    public int MaxFileSizeMB { get; set; } = 200;
+
+    public bool Notifications { get; set; } = true;
+
+    public bool ScanRemovableDrives { get; set; } = true;
+
+    /// <summary>Coupe immédiatement le réseau d'un processus détecté comme menace (anti-exfiltration).</summary>
+    public bool AutoBlockNetworkOnThreat { get; set; } = true;
+
+    /// <summary>Active la journalisation des blocs de script PowerShell (stratégie Windows) pour le bouclier Scripts.</summary>
+    public bool PowerShellScriptBlockLogging { get; set; }
+
+    /// <summary>Que faire des fichiers téléchargés par un script ou un outil en ligne de commande ?</summary>
+    public TransferPolicy ScriptDownloads { get; set; } = TransferPolicy.Watch;
+
+    public List<string> BlockedApps { get; set; } = new();
+
+    public List<string> BlockedIps { get; set; } = new();
+
+    public bool IsShieldEnabled(string id) => !Shields.TryGetValue(id, out bool enabled) || enabled;
+
+    /// <summary>Seuils (malveillant, suspect) selon la sensibilité choisie.</summary>
+    public (int Malicious, int Suspicious) Thresholds => Sensitivity switch
+    {
+        Sensitivity.High => (70, 40),
+        Sensitivity.Maximum => (60, 30),
+        _ => (80, 50)
+    };
+
+    public AppSettings Clone()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(this, Ipc.IpcProtocol.Json);
+        return System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json, Ipc.IpcProtocol.Json) ?? new AppSettings();
+    }
+
+    public void Normalize()
+    {
+        Shields ??= new Dictionary<string, bool>();
+        foreach (var id in ShieldIds.All)
+        {
+            if (!Shields.ContainsKey(id))
+            {
+                Shields[id] = true;
+            }
+        }
+
+        BlockedApps ??= new List<string>();
+        BlockedIps ??= new List<string>();
+        if (MaxFileSizeMB < 1)
+        {
+            MaxFileSizeMB = 1;
+        }
+
+        if (MaxFileSizeMB > 4096)
+        {
+            MaxFileSizeMB = 4096;
+        }
+    }
+}

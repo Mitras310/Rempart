@@ -1,0 +1,1244 @@
+﻿using System.Reflection;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting.WindowsServices;
+using Rempart.Core.Engine;
+using Rempart.Core.Engine.Rules;
+using Rempart.Core.Engine.Yara;
+using Rempart.Core.Native;
+using Rempart.Core.Ipc;
+using Rempart.Core.Models;
+using Rempart.Core.Services;
+using Rempart.Core.Util;
+using Rempart.Service.Core;
+using Rempart.Service.Driver;
+using Rempart.Service.Etw;
+using Rempart.Service.Scanning;
+using Rempart.Service.Sentinels;
+using Rempart.Service.Shields;
+
+namespace Rempart.Service;
+
+/// <summary>Orchestrateur central : moteur d'analyse, boucliers, quarantaine, exclusions, configuration et commandes de l'interface.</summary>
+public sealed class ProtectionEngine : IDisposable
+{
+    private readonly ILogger _log;
+    private readonly object _statsLock = new();
+    private readonly object _settingsLock = new();
+    private Timer? _statsTimer;
+    private Timer? _statusTimer;
+    private Timer? _alertTimer;
+    private int _statusDirty;
+    private volatile AppSettings _settings = new();
+
+    public ProtectionEngine(ILoggerFactory loggerFactory)
+    {
+        LoggerFactory = loggerFactory;
+        _log = loggerFactory.CreateLogger<ProtectionEngine>();
+        Version = typeof(ProtectionEngine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? "0.1.0";
+        RunningAsService = WindowsServiceHelpers.IsWindowsService();
+        Elevated = RempartPaths.IsElevated();
+
+        RempartPaths.EnsureCreated();
+        if (RempartPaths.IsSystemAccount())
+        {
+            RempartPaths.HardenDataDirectory();
+        }
+
+        _settings = JsonFileStore.Load<AppSettings>(RempartPaths.SettingsFile);
+        _settings.Normalize();
+        _settingsText = ReadSettingsText();
+        Stats = JsonFileStore.Load<Statistics>(RempartPaths.StatsFile);
+
+        Activity = new ActivityBus();
+        Alerts = new AlertManager();
+        Exclusions = new ExclusionManager(RempartPaths.ExclusionsFile);
+        Signatures = new SignatureDatabase();
+        Trust = new TrustVerifier();
+        var rules = RuleEngine.LoadDefault(RempartPaths.Rules, m => _log.LogInformation("{Message}", m));
+        Scanner = new ScanEngine(Signatures, rules, Trust, Exclusions);
+        Quarantine = new QuarantineManager(RempartPaths.Quarantine);
+        Processes = new ProcessTracker(Trust);
+        History = new ThreatHistory(this);
+        Etw = new EtwHub(loggerFactory.CreateLogger<EtwHub>());
+        Response = new ResponseManager(this);
+        Scans = new ScanJobManager(this);
+
+        FileShield = new FileSystemShield(this);
+        ProcessShield = new ProcessShield(this);
+        RansomwareShield = new RansomwareShield(this);
+        SpywareShield = new SpywareShield(this);
+        ScriptShield = new ScriptShield(this);
+        Network = new NetworkShield(this);
+        Persistence = new PersistenceShield(this);
+        Shields = new List<ShieldBase> { FileShield, ProcessShield, RansomwareShield, SpywareShield, ScriptShield, Network, Persistence };
+
+        Agents = new Agents.AgentSupervisor(loggerFactory.CreateLogger<Agents.AgentSupervisor>());
+        Immune = new Immune.ImmuneSystem(this, Agents, loggerFactory.CreateLogger<Immune.ImmuneSystem>());
+        Cleaner = new Cleaner.CleanerSystem(this, Agents, loggerFactory.CreateLogger<Cleaner.CleanerSystem>());
+        Sentinels = new SentinelProxy(this, Agents, loggerFactory.CreateLogger<SentinelProxy>());
+        Citadel = new SelfDefense.Citadel(this);
+        Monitor = new Monitoring.SystemMonitor(this, loggerFactory.CreateLogger<Monitoring.SystemMonitor>());
+        Actions = new Monitoring.SystemActions(this, loggerFactory.CreateLogger<Monitoring.SystemActions>());
+
+        Alerts.Changed += NotifyStatusChanged;
+        Quarantine.Changed += NotifyStatusChanged;
+    }
+
+    /// <summary>Option de développement --safe-dev : aucun fichier leurre n'est déposé dans les dossiers personnels.</summary>
+    public static bool DisableCanaries { get; set; }
+
+    public ILoggerFactory LoggerFactory { get; }
+    public string Version { get; }
+    public bool RunningAsService { get; }
+    public bool Elevated { get; }
+    public DateTime StartedUtc { get; private set; } = DateTime.UtcNow;
+    public AppSettings Settings => _settings;
+    public Statistics Stats { get; }
+
+    public ActivityBus Activity { get; }
+    public AlertManager Alerts { get; }
+    public ExclusionManager Exclusions { get; }
+    public SignatureDatabase Signatures { get; }
+    public TrustVerifier Trust { get; }
+    public ScanEngine Scanner { get; }
+    public QuarantineManager Quarantine { get; }
+    public ProcessTracker Processes { get; }
+
+    /// <summary>Historique des menaces traitées (page « Menaces bloquées »).</summary>
+    public ThreatHistory History { get; }
+    public EtwHub Etw { get; }
+    public ResponseManager Response { get; }
+    public ScanJobManager Scans { get; }
+
+    public FileSystemShield FileShield { get; }
+    public ProcessShield ProcessShield { get; }
+
+    /// <summary>Canal avec le pilote noyau (null hors mode élevé).</summary>
+    public DriverChannel? Driver { get; private set; }
+    public RansomwareShield RansomwareShield { get; }
+    public SpywareShield SpywareShield { get; }
+    public ScriptShield ScriptShield { get; }
+    public NetworkShield Network { get; }
+    public PersistenceShield Persistence { get; }
+    public IReadOnlyList<ShieldBase> Shields { get; }
+
+    /// <summary>Colonie de sentinelles qui patrouille dans le PC en arrière-plan (dans son propre programme, RempartSentinelles.exe).</summary>
+    internal SentinelProxy Sentinels { get; }
+
+    /// <summary>Les agents de Rempart (sentinelles, immunité, nettoyeurs), chacun dans son programme à icône.</summary>
+    internal Agents.AgentSupervisor Agents { get; }
+
+    /// <summary>Mémoire immunitaire : les menaces déjà rencontrées, reconnues d'emblée (et leurs variantes).</summary>
+    internal Immune.ImmuneSystem Immune { get; }
+
+    /// <summary>Désinstalleur : applications, restes et fichiers que Windows refuse de supprimer.</summary>
+    internal Cleaner.CleanerSystem Cleaner { get; }
+
+    /// <summary>Gestionnaire des tâches de Rempart (page « Activité en direct »).</summary>
+    internal Monitoring.SystemMonitor Monitor { get; }
+    internal Monitoring.SystemActions Actions { get; }
+
+    /// <summary>Forteresse : Rempart se protège lui-même (arrêt, modification, aveuglement).</summary>
+    public SelfDefense.Citadel Citadel { get; }
+
+    /// <summary>Commande visant Rempart pendant une maintenance autorisée par l'utilisateur (installation, mise à jour).</summary>
+    public bool MaintenanceAllows(string? commandLine) =>
+        Citadel.MaintenanceActive && commandLine?.Contains("rempart", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>Événements à diffuser à toutes les interfaces connectées (nom, charge utile).</summary>
+    public event Action<string, object>? Broadcast;
+
+    public void Start()
+    {
+        StartedUtc = DateTime.UtcNow;
+        _log.LogInformation("Démarrage de Rempart {Version} (service : {Service}, élevé : {Elevated})", Version, RunningAsService, Elevated);
+
+        // Agents : forgés AVANT que la forteresse ne prenne l'empreinte des fichiers de Rempart.
+        try
+        {
+            int forged = Rempart.Service.Agents.AgentForge.EnsureAll(m => _log.LogInformation("{Message}", m));
+            _log.LogInformation("Agents prêts : {Count}/{Total} avec leur propre programme", forged, Rempart.Core.Models.AgentCatalog.Profiles.Length);
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Forge des agents impossible : ils travailleront dans le service");
+        }
+
+        int added = 0;
+        foreach (string dir in RempartPaths.SignatureDirectories())
+        {
+            added += Signatures.LoadDirectory(dir, m => _log.LogInformation("{Message}", m));
+        }
+
+        _log.LogInformation("Base de signatures : {Count} empreintes ({Added} chargées depuis le disque), {Rules} règles",
+            Signatures.Count, added, Scanner.Rules.Rules.Count);
+
+        // Les règles YARA (plusieurs milliers) sont compilées en arrière-plan : la protection démarre sans attendre.
+        _ = Task.Run(LoadYara);
+
+        NtPathConverter.Refresh();
+        Processes.Initialize();
+        _ = Task.Run(WarmUpTrust);
+
+        if (Elevated)
+        {
+            if (!Etw.Start())
+            {
+                _log.LogWarning("ETW indisponible : {Error}", Etw.LastError);
+            }
+        }
+
+        foreach (var shield in Shields)
+        {
+            shield.Apply();
+        }
+
+        // Pilote noyau (machine de test) : blocage avant démarrage, autodéfense, protection des fichiers.
+        // Absent (cas normal), le canal réessaie discrètement en arrière-plan et la protection reste assurée par ETW.
+        if (Elevated)
+        {
+            Driver = new DriverChannel(this) { Decide = ProcessShield.EvaluateBeforeLaunch };
+            Driver.ConnectionChanged += () =>
+            {
+                ProcessShield.RefreshStatus();
+                NotifyStatusChanged();
+            };
+            Driver.Start();
+        }
+
+        Citadel.Start();
+
+        Scans.Progress += p => Broadcast?.Invoke(IpcCommands.EvtScanProgress, p);
+        Activity.Published += e => Broadcast?.Invoke(IpcCommands.EvtActivity, e);
+        Alerts.Raised += a => Broadcast?.Invoke(IpcCommands.EvtAlert, a);
+        Alerts.ProcessGoneWhilePaused += ReportClosedWhilePaused;
+
+        // Sentinelles : une menace neutralisée par n'importe quel bouclier les attire dans son dossier.
+        Activity.Published += e =>
+        {
+            if (e.Kind != ActivityKind.Network && !string.IsNullOrEmpty(e.Path) &&
+                e.Action is ActionTaken.Quarantined or ActionTaken.Terminated or ActionTaken.Blocked)
+            {
+                Sentinels.SmellDanger(e.Path);
+            }
+        };
+        Quarantine.Changed += Sentinels.RefreshAntibodies;
+        try
+        {
+            Sentinels.Start();
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Sentinelles non démarrées (la protection temps réel n'est pas affectée)");
+        }
+
+        try
+        {
+            Immune.Start();
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Mémoire immunitaire non démarrée");
+        }
+
+        try
+        {
+            Cleaner.Start();
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Désinstalleur non démarré");
+        }
+
+        _statsTimer = new Timer(_ => SaveStats(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+        _statusTimer = new Timer(_ => FlushStatus(), null, 500, 500);
+        _alertTimer = new Timer(_ => PruneStaleAlerts(), null, 5000, 5000);
+
+        Activity.Publish(new ActivityEvent
+        {
+            Kind = ActivityKind.System,
+            Severity = Severity.Low,
+            Title = "Protection Rempart démarrée",
+            Detail = Elevated
+                ? $"{Shields.Count(s => s.Status == ShieldStatus.Active)}/{Shields.Count} boucliers actifs — {Scanner.Rules.Rules.Count} règles, {Signatures.Count} signatures."
+                : "Mode développement non élevé : boucliers noyau (ETW) et pare-feu en mode dégradé."
+        });
+    }
+
+    private readonly object _yaraLock = new();
+
+    /// <summary>Règles YARA chargées (ou chargement abandonné) : les verdicts sont complets.</summary>
+    internal bool YaraReady { get; private set; }
+
+    /// <summary>Nombre total de règles actives (règles intégrées + règles YARA).</summary>
+    public int TotalRuleCount => Scanner.Rules.Rules.Count + Scanner.Yara.RuleCount;
+
+    private void LoadYara()
+    {
+        lock (_yaraLock)
+        {
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var engine = YaraEngine.LoadFromDirectories(RempartPaths.SignatureDirectories(), m => _log.LogInformation("{Message}", m));
+                Scanner.Yara = engine;
+                Scanner.ClearCache(); // les verdicts mis en cache avant le chargement des règles ne sont plus valables
+                _log.LogInformation("Moteur YARA prêt en {Ms} ms : {Rules} règles", sw.ElapsedMilliseconds, engine.RuleCount);
+                NotifyStatusChanged();
+            }
+            catch (Exception ex)
+            {
+                _log.LogError(ex, "Chargement des règles YARA impossible");
+            }
+
+            YaraReady = true;
+        }
+    }
+
+    /// <summary>Recharge toutes les signatures depuis le disque (après une mise à jour).</summary>
+    public void ReloadSignatures()
+    {
+        int added = 0;
+        foreach (string dir in RempartPaths.SignatureDirectories())
+        {
+            added += Signatures.LoadDirectory(dir, m => _log.LogInformation("{Message}", m));
+        }
+
+        LoadYara();
+        Network.Apply();
+        Activity.Publish(new ActivityEvent
+        {
+            Kind = ActivityKind.System,
+            Severity = Severity.Low,
+            Title = "Signatures rechargées",
+            Detail = $"{Signatures.Count:N0} empreintes, {Scanner.Yara.RuleCount:N0} règles YARA, {Scanner.Rules.Rules.Count} règles intégrées."
+        });
+    }
+
+    private int _signatureUpdateRunning;
+    private volatile string? _signatureUpdateMessage;
+
+    /// <summary>
+    /// Lance la mise à jour des signatures publiques en arrière-plan (sur demande explicite uniquement).
+    /// Aucune donnée locale n'est transmise : de simples requêtes GET vers les sources publiques.
+    /// </summary>
+    public bool StartSignatureUpdate(string? newAbuseChKey)
+    {
+        if (newAbuseChKey is not null)
+        {
+            StoreAbuseChKey(newAbuseChKey.Trim());
+        }
+
+        if (Interlocked.CompareExchange(ref _signatureUpdateRunning, 1, 0) != 0)
+        {
+            return false;
+        }
+
+        _signatureUpdateMessage = "Téléchargement des signatures en cours…";
+        NotifyStatusChanged();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+                var result = await SignatureUpdater.UpdateAsync(RempartPaths.Signatures, ReadAbuseChKey(), m =>
+                {
+                    _log.LogInformation("{Message}", m);
+                    _signatureUpdateMessage = m;
+                    NotifyStatusChanged();
+                }, cts.Token).ConfigureAwait(false);
+
+                ReloadSignatures();
+                lock (_statsLock)
+                {
+                    Stats.LastSignatureUpdateUtc = DateTime.UtcNow;
+                }
+
+                SaveStats();
+                _signatureUpdateMessage = "Mise à jour terminée : " + result;
+            }
+            catch (Exception ex)
+            {
+                _log.LogError(ex, "Mise à jour des signatures impossible");
+                _signatureUpdateMessage = "Échec de la mise à jour : " + ex.Message;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _signatureUpdateRunning, 0);
+                NotifyStatusChanged();
+            }
+        });
+        return true;
+    }
+
+    private void StoreAbuseChKey(string key)
+    {
+        try
+        {
+            if (key.Length == 0)
+            {
+                File.Delete(RempartPaths.AbuseChKeyFile);
+                return;
+            }
+
+            File.WriteAllBytes(RempartPaths.AbuseChKeyFile, Dpapi.Protect(System.Text.Encoding.UTF8.GetBytes(key)));
+            var security = new System.Security.AccessControl.FileSecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null),
+                System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+            security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null),
+                System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+            new FileInfo(RempartPaths.AbuseChKeyFile).SetAccessControl(security);
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Clé abuse.ch non enregistrée");
+        }
+    }
+
+    private string? ReadAbuseChKey()
+    {
+        try
+        {
+            return File.Exists(RempartPaths.AbuseChKeyFile)
+                ? System.Text.Encoding.UTF8.GetString(Dpapi.Unprotect(File.ReadAllBytes(RempartPaths.AbuseChKeyFile)))
+                : null;
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Clé abuse.ch illisible");
+            return null;
+        }
+    }
+
+    private int _stopped;
+
+    public void Stop()
+    {
+        if (Interlocked.Exchange(ref _stopped, 1) == 1)
+        {
+            return;
+        }
+
+        _log.LogInformation("Arrêt de la protection");
+        Citadel.Dispose();
+        Monitor.Dispose();
+        // D'abord le pilote : il suspend ses protections (fichiers, autodéfense) avant que le service ne disparaisse.
+        Driver?.Dispose();
+        Sentinels.Dispose();
+        Immune.Dispose();
+        Cleaner.Dispose();
+        Agents.Dispose();
+        foreach (var shield in Shields.Reverse())
+        {
+            shield.Shutdown();
+        }
+
+        Etw.Dispose();
+        _statsTimer?.Dispose();
+        _statusTimer?.Dispose();
+        _alertTimer?.Dispose();
+        SaveStats();
+    }
+
+    /// <summary>Restaure un fichier de la quarantaine (et l'approuve si demandé). Retourne l'emplacement de restauration.</summary>
+    public string RestoreFromQuarantine(string id, bool addExclusion)
+    {
+        var item = Quarantine.Get(id) ?? throw new FileNotFoundException("Élément introuvable");
+        // L'exclusion est posée AVANT la restauration : la protection temps réel ne doit pas re-détecter le fichier.
+        if (addExclusion && !string.IsNullOrEmpty(item.Sha256))
+        {
+            Exclusions.Add(ExclusionType.Hash, item.Sha256, $"Restauré depuis la quarantaine ({Path.GetFileName(item.OriginalPath)})");
+        }
+
+        string restored = Quarantine.Restore(id);
+
+        // Détection comportementale : l'empreinte change à chaque mise à jour du logiciel, on approuve donc aussi son chemin.
+        bool behavioral = Shields.Where(s => s != FileShield).Any(s => s.Name == item.Source);
+        if (addExclusion && behavioral)
+        {
+            Exclusions.Add(ExclusionType.Process, restored, $"Restauré depuis la quarantaine ({item.Source})");
+        }
+
+        Scanner.Invalidate(restored);
+        bool relocated = !string.Equals(Path.GetDirectoryName(restored), Path.GetDirectoryName(item.OriginalPath), StringComparison.OrdinalIgnoreCase);
+        Activity.Publish(new ActivityEvent
+        {
+            Kind = ActivityKind.Quarantine,
+            Severity = Severity.Medium,
+            Title = $"Fichier restauré : {Path.GetFileName(restored)}",
+            Detail = (addExclusion ? "Ajouté aux fichiers de confiance. " : "") +
+                     (relocated ? $"Emplacement d'origine inaccessible : restauré dans {Path.GetDirectoryName(restored)}." : ""),
+            Path = restored,
+            Action = ActionTaken.Restored,
+            ThreatName = item.ThreatName
+        });
+        return restored;
+    }
+
+    /// <summary>
+    /// Alertes devenues sans objet : processus terminé entre-temps (alerte levée une fraction de seconde avant sa fin)
+    /// ou fichier suspect qui n'existe plus. Sans ce ménage, l'interface resterait bloquée sur « Action requise ».
+    /// </summary>
+    private void PruneStaleAlerts()
+    {
+        try
+        {
+            var closedWhilePaused = new List<PendingAlert>();
+            Alerts.RemoveWhere(a =>
+            {
+                if (a.Pid is int pid && pid > 4 && !Rempart.Service.Native.ProcessNative.IsAlive(pid))
+                {
+                    if (a.Kind == AlertKind.SuspendedProcess)
+                    {
+                        closedWhilePaused.Add(a);
+                    }
+
+                    return true;
+                }
+
+                return a.Kind == AlertKind.SuspiciousFile && !string.IsNullOrEmpty(a.Path) && !File.Exists(a.Path);
+            });
+
+            foreach (var a in closedWhilePaused)
+            {
+                ReportClosedWhilePaused(a);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "Ménage des alertes impossible");
+        }
+    }
+
+    /// <summary>
+    /// Sans ce message, l'alerte disparaît sans explication et l'utilisateur croit le processus « débloqué »
+    /// (ex. Atomic Red Team qui ferme son test resté en pause au bout de 2 minutes).
+    /// </summary>
+    private void ReportClosedWhilePaused(PendingAlert a)
+    {
+        string name = a.ProcessName ?? "Le processus";
+        Response.Publish(ActivityKind.System, Severity.Low, $"Processus en pause fermé : {name}",
+            $"{name} (PID {a.Pid}), mis en pause par Rempart, a été fermé avant votre décision (par le programme qui l'avait lancé, " +
+            "par vous ou par Windows). Il est resté figé jusqu'à sa fermeture : il n'a pas pu poursuivre. Aucune action nécessaire.",
+            a.Path, a.ProcessName, a.Pid, a.ShieldId, ActionTaken.None, a.ThreatName, a.Score);
+    }
+
+    private void WarmUpTrust()
+    {
+        try
+        {
+            foreach (var rec in Processes.All.ToList())
+            {
+                Processes.GetTrust(rec);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "Préchargement de la confiance des processus interrompu");
+        }
+    }
+
+    // ------------------------------------------------------------------ Statistiques
+
+    public void IncrementFilesScanned()
+    {
+        lock (_statsLock)
+        {
+            Stats.FilesScanned++;
+        }
+    }
+
+    public void IncrementProcessesMonitored()
+    {
+        lock (_statsLock)
+        {
+            Stats.ProcessesMonitored++;
+        }
+    }
+
+    public void IncrementConnectionsMonitored()
+    {
+        lock (_statsLock)
+        {
+            Stats.ConnectionsMonitored++;
+        }
+    }
+
+    public void IncrementScriptsAnalyzed()
+    {
+        lock (_statsLock)
+        {
+            Stats.ScriptsAnalyzed++;
+        }
+    }
+
+    public void RecordThreat()
+    {
+        lock (_statsLock)
+        {
+            Stats.ThreatsBlocked++;
+            Stats.LastThreatUtc = DateTime.UtcNow;
+        }
+
+        NotifyStatusChanged();
+    }
+
+    public void RecordScanCompleted(ScanKind kind)
+    {
+        lock (_statsLock)
+        {
+            if (kind == ScanKind.Full)
+            {
+                Stats.LastFullScanUtc = DateTime.UtcNow;
+                Stats.LastQuickScanUtc = DateTime.UtcNow;
+            }
+            else if (kind == ScanKind.Quick)
+            {
+                Stats.LastQuickScanUtc = DateTime.UtcNow;
+            }
+        }
+
+        SaveStats();
+        NotifyStatusChanged();
+    }
+
+    private void SaveStats()
+    {
+        try
+        {
+            Statistics copy;
+            lock (_statsLock)
+            {
+                copy = JsonSerializer.Deserialize<Statistics>(JsonSerializer.Serialize(Stats, IpcProtocol.Json), IpcProtocol.Json)!;
+            }
+
+            JsonFileStore.Save(RempartPaths.StatsFile, copy);
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "Sauvegarde des statistiques impossible");
+        }
+    }
+
+    // ------------------------------------------------------------------ État
+
+    public void NotifyStatusChanged() => Interlocked.Exchange(ref _statusDirty, 1);
+
+    private void FlushStatus()
+    {
+        if (Interlocked.Exchange(ref _statusDirty, 0) == 1)
+        {
+            try
+            {
+                Broadcast?.Invoke(IpcCommands.EvtStatus, GetStatus());
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug(ex, "Diffusion de l'état impossible");
+            }
+        }
+    }
+
+    public void BroadcastDetection(string threatName, string target, string action)
+    {
+        if (!Settings.Notifications)
+        {
+            return;
+        }
+
+        Broadcast?.Invoke(IpcCommands.EvtDetection, new DetectionNotice { ThreatName = threatName, Target = target, Action = action });
+    }
+
+    internal void SendFirewallPrompt(NetPrompt prompt) => Broadcast?.Invoke(IpcCommands.EvtFirewallPrompt, prompt);
+
+    internal void SendFirewallNotice(FirewallNotice notice)
+    {
+        if (Settings.Notifications)
+        {
+            Broadcast?.Invoke(IpcCommands.EvtFirewallNotice, notice);
+        }
+    }
+
+    public ScanOptions CurrentScanOptions(bool useCache = true) => ScanOptions.FromSettings(Settings, useCache);
+
+    public StatusSnapshot GetStatus()
+    {
+        var shields = Shields.Select(s => s.GetInfo()).ToList();
+        var alerts = Alerts.List();
+        Statistics stats;
+        lock (_statsLock)
+        {
+            stats = JsonSerializer.Deserialize<Statistics>(JsonSerializer.Serialize(Stats, IpcProtocol.Json), IpcProtocol.Json)!;
+        }
+
+        var state = ProtectionState.Protected;
+        string text = "Votre PC est protégé";
+        if (alerts.Any(a => a.Severity >= Severity.High))
+        {
+            state = ProtectionState.Threat;
+            text = "Action requise";
+        }
+        else if (shields.Any(s => !s.Enabled))
+        {
+            state = ProtectionState.AtRisk;
+            int off = shields.Count(s => !s.Enabled);
+            text = off == 1 ? "1 bouclier est désactivé" : $"{off} boucliers sont désactivés";
+        }
+        else if (Settings.ResponseMode == ResponseMode.AuditOnly)
+        {
+            state = ProtectionState.AtRisk;
+            text = "Mode surveillance seule : rien n'est bloqué";
+        }
+        else if (shields.Any(s => s.Status is ShieldStatus.Error))
+        {
+            state = ProtectionState.AtRisk;
+            text = "Un bouclier rencontre une erreur";
+        }
+        else if (shields.Any(s => s.Status is ShieldStatus.Degraded))
+        {
+            state = ProtectionState.AtRisk;
+            text = "Protection partielle — installez le service";
+        }
+
+        return new StatusSnapshot
+        {
+            State = state,
+            StateText = text,
+            Shields = shields,
+            Stats = stats,
+            Alerts = alerts,
+            ActiveScan = Scans.Current,
+            Version = Version,
+            Elevated = Elevated,
+            RunningAsService = RunningAsService,
+            RuleCount = TotalRuleCount,
+            YaraRuleCount = Scanner.Yara.RuleCount,
+            SignatureCount = Signatures.Count,
+            BlockedIpCount = Network.FileBlocklistCount,
+            SignatureUpdateRunning = Volatile.Read(ref _signatureUpdateRunning) == 1,
+            SignatureUpdateMessage = _signatureUpdateMessage,
+            HasAbuseChKey = File.Exists(RempartPaths.AbuseChKeyFile),
+            DriverConnected = Driver?.Connected == true,
+            DriverStatus = Driver?.StatusText ?? "Pilote noyau non utilisé (mode non élevé)",
+            QuarantineCount = Quarantine.Count,
+            ResponseMode = Settings.ResponseMode,
+            Sensitivity = Settings.Sensitivity,
+            StartedUtc = StartedUtc,
+            EtwCounters = Etw.Counters()
+        };
+    }
+
+    // ------------------------------------------------------------------ Configuration
+
+    public void SaveSettings(AppSettings settings)
+    {
+        settings.Normalize();
+        lock (_settingsLock)
+        {
+            _settings = settings;
+            try
+            {
+                JsonFileStore.Save(RempartPaths.SettingsFile, settings);
+                _settingsText = ReadSettingsText();
+            }
+            catch (Exception ex)
+            {
+                _log.LogWarning(ex, "Configuration non enregistrée sur disque");
+            }
+        }
+
+        Scanner.ClearCache();
+        foreach (var shield in Shields)
+        {
+            shield.Apply();
+        }
+
+        Driver?.UpdateConfig();
+        NotifyStatusChanged();
+    }
+
+    /// <summary>Dernier contenu écrit (ou lu au démarrage) : toute différence vient d'un autre programme.</summary>
+    private string? _settingsText;
+
+    private static string? ReadSettingsText() => File.Exists(RempartPaths.SettingsFile) ? File.ReadAllText(RempartPaths.SettingsFile) : null;
+
+    /// <summary>Remet le fichier de réglages en place si un autre programme l'a modifié. Vrai s'il a fallu le faire.</summary>
+    internal bool RestoreSettingsFile()
+    {
+        lock (_settingsLock)
+        {
+            if (ReadSettingsText() == _settingsText)
+            {
+                return false;
+            }
+
+            JsonFileStore.Save(RempartPaths.SettingsFile, _settings);
+            _settingsText = ReadSettingsText();
+            return true;
+        }
+    }
+
+    private void MutateSettings(Action<AppSettings> mutate)
+    {
+        var copy = Settings.Clone();
+        mutate(copy);
+        SaveSettings(copy);
+    }
+
+    // ------------------------------------------------------------------ Commandes IPC
+
+    public object? HandleCommand(string command, JsonElement? data)
+    {
+        switch (command)
+        {
+            case IpcCommands.Ping:
+                return "pong";
+
+            case IpcCommands.StatusGet:
+                return GetStatus();
+
+            case IpcCommands.ShieldSet:
+            {
+                var req = Require<ShieldSetRequest>(data);
+                if (!ShieldIds.All.Contains(req.Id))
+                {
+                    throw new ArgumentException("Bouclier inconnu : " + req.Id);
+                }
+
+                MutateSettings(s => s.Shields[req.Id] = req.Enabled);
+                Activity.Publish(new ActivityEvent
+                {
+                    Kind = ActivityKind.System,
+                    Severity = req.Enabled ? Severity.Low : Severity.Medium,
+                    Title = $"Bouclier « {Shields.First(s => s.Id == req.Id).Name} » {(req.Enabled ? "activé" : "désactivé")}",
+                    ShieldId = req.Id
+                });
+                return GetStatus();
+            }
+
+            case IpcCommands.ScanStart:
+            {
+                var req = Require<ScanStartRequest>(data);
+                var kind = req.Kind switch
+                {
+                    ScanKindDto.Quick => ScanKind.Quick,
+                    ScanKindDto.Full => ScanKind.Full,
+                    _ => ScanKind.Custom
+                };
+                return Scans.Start(kind, req.Paths);
+            }
+
+            case IpcCommands.ScanCancel:
+                Scans.Cancel();
+                return true;
+
+            case IpcCommands.ScanLast:
+                return (object?)Scans.Current ?? Scans.Last;
+
+            case IpcCommands.FileScan:
+            {
+                var req = Require<PathRequest>(data);
+                var options = ScanOptions.FromSettings(Settings, useCache: false);
+                var result = Scanner.ScanFile(req.Path, options);
+                IncrementFilesScanned();
+                if (result.Verdict == Verdict.Malicious)
+                {
+                    Response.HandleFileThreat(result, null, "Analyse manuelle");
+                }
+
+                return result;
+            }
+
+            case IpcCommands.QuarantineList:
+                return Quarantine.List();
+
+            case IpcCommands.QuarantineRestore:
+            {
+                var req = Require<QuarantineRestoreRequest>(data);
+                return RestoreFromQuarantine(req.Id, req.AddExclusion);
+            }
+
+            case IpcCommands.ThreatsHistory:
+                return History.Build(IpcProtocol.FromElement<ThreatsHistoryRequest>(data)?.Days ?? 30);
+
+            case IpcCommands.ThreatsUnblock:
+            {
+                var req = Require<ThreatsUnblockRequest>(data);
+                return History.Unblock(req.Ids, req.AllowSystemTools);
+            }
+
+            case IpcCommands.SentinelsGet:
+                return Sentinels.GetStatus();
+
+            case IpcCommands.SentinelsSet:
+            {
+                Sentinels.Apply(Require<SentinelSettings>(data));
+                return Sentinels.GetStatus();
+            }
+
+            case IpcCommands.SentinelsDismiss:
+                Sentinels.Forget(Require<SentinelDismissRequest>(data).Path);
+                return true;
+
+            case IpcCommands.ImmuneStatus:
+                return Immune.GetStatus();
+
+            case IpcCommands.ImmuneList:
+                return Immune.List();
+
+            case IpcCommands.ImmuneGet:
+                return Immune.Get(Require<ImmuneIdRequest>(data).Id);
+
+            case IpcCommands.ImmuneSettings:
+                return Immune.SetSettings(Require<ImmuneSettings>(data));
+
+            case IpcCommands.ImmuneVaccine:
+                return Immune.AddVaccineAsync(Require<ImmuneVaccineRequest>(data)).GetAwaiter().GetResult();
+
+            case IpcCommands.ImmuneTolerances:
+                return Immune.Tolerances();
+
+            case IpcCommands.ImmuneToleranceAdd:
+                Immune.AddTolerance(Require<ImmuneToleranceRequest>(data));
+                return Immune.Tolerances();
+
+            case IpcCommands.ImmuneToleranceRemove:
+                Immune.RemoveTolerance(Require<ImmuneIdRequest>(data).Id);
+                return Immune.Tolerances();
+
+            case IpcCommands.ImmuneForget:
+                Immune.Forget(Require<ImmuneIdRequest>(data).Id);
+                return true;
+
+            case IpcCommands.ImmuneNote:
+                Immune.Annotate(Require<ImmuneNoteRequest>(data));
+                return true;
+
+            case IpcCommands.ImmuneAntibody:
+                Immune.SetAntibody(Require<ImmuneAntibodyRequest>(data));
+                return true;
+
+            case IpcCommands.ImmuneHunt:
+                _ = Immune.HuntAsync(Require<ImmuneHuntRequest>(data).Scope);
+                return true;
+
+            case IpcCommands.ImmuneSelf:
+                _ = Immune.LearnSelfAsync();
+                return true;
+
+            case IpcCommands.ImmuneTest:
+                return Immune.Test(Require<ImmunePathRequest>(data).Path);
+
+            case IpcCommands.AgentCancel:
+                Agents.Cancel(Require<ImmuneIdRequest>(data).Id);
+                return true;
+
+            case IpcCommands.CleanerStatus:
+                return Cleaner.GetStatus();
+
+            case IpcCommands.CleanerApps:
+                return Cleaner.Apps();
+
+            case IpcCommands.CleanerAnalyze:
+                return Cleaner.Analyze(Require<CleanerAppRequest>(data));
+
+            case IpcCommands.CleanerUninstall:
+                return Cleaner.Uninstall(Require<CleanerUninstallRequest>(data));
+
+            case IpcCommands.CleanerPhantoms:
+                return Cleaner.Phantoms();
+
+            case IpcCommands.CleanerRemove:
+                return Cleaner.Remove(Require<CleanerRemoveRequest>(data));
+
+            case IpcCommands.CleanerJunk:
+                return Cleaner.JunkScan();
+
+            case IpcCommands.CleanerClean:
+                return Cleaner.JunkClean(Require<JunkCleanRequest>(data));
+
+            case IpcCommands.CleanerInspect:
+                return Cleaner.Inspect(Require<CleanerPathRequest>(data));
+
+            case IpcCommands.CleanerForce:
+                return Cleaner.Force(Require<ForceRequest>(data));
+
+            case IpcCommands.CleanerVault:
+                return Cleaner.VaultList();
+
+            case IpcCommands.CleanerVaultRestore:
+                return Cleaner.VaultRestore(Require<CleanerVaultRequest>(data));
+
+            case IpcCommands.CleanerVaultPurge:
+                return Cleaner.VaultPurge(Require<CleanerVaultRequest>(data));
+
+            case IpcCommands.CleanerSettings:
+                return Cleaner.SetSettings(Require<CleanerSettings>(data));
+
+            case IpcCommands.CleanerResult:
+                return Cleaner.Result(Require<CleanerJobRequest>(data));
+
+            case IpcCommands.CitadelGet:
+                return Citadel.GetStatus();
+
+            case IpcCommands.CitadelSetCode:
+            {
+                var req = Require<CitadelCodeRequest>(data);
+                Citadel.SetCode(req.Current, req.New);
+                return Citadel.GetStatus();
+            }
+
+            case IpcCommands.QuarantineDelete:
+            {
+                var req = Require<IdRequest>(data);
+                var item = Quarantine.Get(req.Id);
+                Quarantine.Delete(req.Id);
+                Activity.Publish(new ActivityEvent
+                {
+                    Kind = ActivityKind.Quarantine,
+                    Severity = Severity.Low,
+                    Title = $"Supprimé définitivement : {Path.GetFileName(item?.OriginalPath ?? req.Id)}",
+                    Action = ActionTaken.Deleted,
+                    ThreatName = item?.ThreatName
+                });
+                return true;
+            }
+
+            case IpcCommands.QuarantineFile:
+            {
+                var req = Require<PathRequest>(data);
+                var scan = Scanner.ScanFile(req.Path, ScanOptions.FromSettings(Settings, useCache: false));
+                foreach (var proc in Processes.ByImage(req.Path).Where(p => !Processes.IsCritical(p)))
+                {
+                    Response.TerminateTree(proc, "Mise en quarantaine demandée");
+                }
+
+                var item = Quarantine.Quarantine(req.Path, scan.ThreatName ?? "Rempart:User/ManualQuarantine",
+                    scan.Category == ThreatCategory.None ? ThreatCategory.Heuristic : scan.Category, scan.Score, "Décision de l'utilisateur", scan.Sha256);
+                Activity.Publish(new ActivityEvent
+                {
+                    Kind = ActivityKind.Quarantine,
+                    Severity = Severity.Medium,
+                    Title = $"Mis en quarantaine : {Path.GetFileName(req.Path)}",
+                    Path = req.Path,
+                    Action = ActionTaken.Quarantined,
+                    ThreatName = item.ThreatName
+                });
+                return item;
+            }
+
+            case IpcCommands.ExclusionsList:
+                return Exclusions.List();
+
+            case IpcCommands.ExclusionsAdd:
+            {
+                var req = Require<ExclusionAddRequest>(data);
+                var item = Exclusions.Add(req.Type, req.Value, req.Note);
+                Activity.Publish(new ActivityEvent
+                {
+                    Kind = ActivityKind.System,
+                    Severity = Severity.Low,
+                    Title = $"Exclusion ajoutée : {item.Value}",
+                    Detail = item.Type.ToString()
+                });
+                return item;
+            }
+
+            case IpcCommands.ExclusionsRemove:
+                return Exclusions.Remove(Require<IdRequest>(data).Id);
+
+            case IpcCommands.SettingsGet:
+                return Settings;
+
+            case IpcCommands.SettingsSet:
+            {
+                var settings = Require<AppSettings>(data);
+                SaveSettings(settings);
+                Activity.Publish(new ActivityEvent { Kind = ActivityKind.System, Severity = Severity.Low, Title = "Paramètres enregistrés" });
+                return Settings;
+            }
+
+            case IpcCommands.ActivityRecent:
+                return Activity.Recent(IpcProtocol.FromElement<CountRequest>(data)?.Count ?? 300);
+
+            case IpcCommands.AlertResolve:
+            {
+                var req = Require<AlertResolveRequest>(data);
+                return Response.ResolveAlert(req.Id, req.Action);
+            }
+
+            case IpcCommands.NetworkConnections:
+                return Network.GetConnections();
+
+            case IpcCommands.NetworkRules:
+                return Network.GetRules();
+
+            case IpcCommands.NetworkBlockApp:
+            {
+                string path = Wildcard.NormalizePath(Require<PathRequest>(data).Path);
+                if (!File.Exists(path))
+                {
+                    throw new FileNotFoundException("Application introuvable : " + path);
+                }
+
+                MutateSettings(s =>
+                {
+                    if (!s.BlockedApps.Contains(path, StringComparer.OrdinalIgnoreCase))
+                    {
+                        s.BlockedApps.Add(path);
+                    }
+                });
+                Activity.Publish(new ActivityEvent
+                {
+                    Kind = ActivityKind.Network,
+                    Severity = Severity.Low,
+                    Title = $"Accès réseau bloqué : {Path.GetFileName(path)}",
+                    Path = path,
+                    Action = ActionTaken.NetworkBlocked
+                });
+                return Network.GetRules();
+            }
+
+            case IpcCommands.NetworkUnblockApp:
+            {
+                string path = Require<PathRequest>(data).Path;
+                MutateSettings(s => s.BlockedApps.RemoveAll(a => a.Equals(path, StringComparison.OrdinalIgnoreCase)));
+                Network.UnblockApp(path);
+                return Network.GetRules();
+            }
+
+            case IpcCommands.NetworkBlockIp:
+            {
+                string ip = Require<IpRequest>(data).Ip.Trim();
+                if (!System.Net.IPAddress.TryParse(ip, out var parsed))
+                {
+                    throw new ArgumentException("Adresse IP invalide.");
+                }
+
+                MutateSettings(s =>
+                {
+                    if (!s.BlockedIps.Contains(parsed.ToString()))
+                    {
+                        s.BlockedIps.Add(parsed.ToString());
+                    }
+                });
+                return Network.GetRules();
+            }
+
+            case IpcCommands.NetworkUnblockIp:
+            {
+                string ip = Require<IpRequest>(data).Ip.Trim();
+                MutateSettings(s => s.BlockedIps.RemoveAll(a => a.Equals(ip, StringComparison.OrdinalIgnoreCase)));
+                Network.UnblockIp(ip);
+                return Network.GetRules();
+            }
+
+            case IpcCommands.FirewallGet:
+                return Network.Firewall.Config;
+
+            case IpcCommands.FirewallSet:
+                return Network.Firewall.SetConfig(Require<FirewallConfig>(data));
+
+            case IpcCommands.FirewallState:
+                return Network.Firewall.GetState();
+
+            case IpcCommands.FirewallMode:
+            {
+                var req = Require<FirewallModeRequest>(data);
+                return Network.Firewall.SetMode(req.Mode, req.Minutes);
+            }
+
+            case IpcCommands.FirewallApp:
+                return Network.Firewall.SetApp(Require<FirewallAppRequest>(data).Rule);
+
+            case IpcCommands.FirewallAnswer:
+                return Network.Firewall.Answer(Require<FirewallAnswerRequest>(data));
+
+            case IpcCommands.FirewallJournal:
+                return Network.Firewall.GetJournal(IpcProtocol.FromElement<CountRequest>(data)?.Count ?? 500);
+
+            case IpcCommands.FirewallJournalClear:
+                Network.Firewall.ClearJournal();
+                return true;
+
+            case IpcCommands.FirewallConnections:
+                return Network.Firewall.Connections();
+
+            case IpcCommands.FirewallClose:
+                return Network.Firewall.CloseConnection(Require<FirewallCloseRequest>(data));
+
+            case IpcCommands.FirewallUsage:
+                return Network.Firewall.GetUsage();
+
+            case IpcCommands.FirewallTest:
+            {
+                var req = Require<FirewallTestRequest>(data);
+                return Network.Firewall.Test(req.Program, req.Remote, req.Port, req.Protocol, req.Outgoing);
+            }
+
+            case IpcCommands.MonitorSnapshot:
+                return Monitor.Snapshot(Require<MonitorRequest>(data).Since);
+
+            case IpcCommands.MonitorInspect:
+            {
+                var req = Require<ProcessIdRequest>(data);
+                return Monitor.Inspect(req.Pid, req.Start);
+            }
+
+            case IpcCommands.MonitorAction:
+                return Actions.Execute(Require<ProcessActionRequest>(data));
+
+            case IpcCommands.MonitorEnded:
+                return Monitor.Ended(Require<CountRequest>(data).Count);
+
+            case IpcCommands.MonitorFiles:
+            {
+                var req = Require<FileEventsRequest>(data);
+                return Monitor.Files(req.Since, req.Opens);
+            }
+
+            case IpcCommands.MonitorServices:
+                return Actions.Services();
+
+            case IpcCommands.MonitorServiceAction:
+                return Actions.Execute(Require<ServiceActionRequest>(data));
+
+            case IpcCommands.MonitorDrivers:
+                return Monitor.Drivers();
+
+            case IpcCommands.MonitorStartup:
+                return Actions.Startup();
+
+            case IpcCommands.MonitorStartupToggle:
+                return Actions.Toggle(Require<StartupToggleRequest>(data));
+
+            case IpcCommands.SignaturesUpdate:
+            {
+                var req = IpcProtocol.FromElement<SignatureUpdateRequest>(data);
+                bool started = StartSignatureUpdate(req?.AbuseChKey);
+                if (!started)
+                {
+                    throw new InvalidOperationException("Une mise à jour des signatures est déjà en cours.");
+                }
+
+                return GetStatus();
+            }
+
+            case IpcCommands.SignaturesReload:
+                ReloadSignatures();
+                return GetStatus();
+
+            default:
+                throw new NotSupportedException("Commande inconnue : " + command);
+        }
+    }
+
+    private static T Require<T>(JsonElement? data) =>
+        IpcProtocol.FromElement<T>(data) ?? throw new ArgumentException("Paramètres manquants.");
+
+    public void Dispose() => Stop();
+}

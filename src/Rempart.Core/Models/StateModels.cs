@@ -1,0 +1,207 @@
+namespace Rempart.Core.Models;
+
+/// <summary>Événement du moniteur d'activité en direct.</summary>
+public sealed class ActivityEvent
+{
+    public long Seq { get; set; }
+    public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+    public ActivityKind Kind { get; set; }
+    public Severity Severity { get; set; }
+    public string Title { get; set; } = "";
+    public string? Detail { get; set; }
+    public string? ProcessName { get; set; }
+    public int? Pid { get; set; }
+    public string? Path { get; set; }
+    public string? ShieldId { get; set; }
+    public ActionTaken Action { get; set; }
+    public string? ThreatName { get; set; }
+    public int Score { get; set; }
+
+    /// <summary>Programme arrêté, mis en pause ou signalé : l'interface propose « Faire confiance ».</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanTrustProgram => !string.IsNullOrEmpty(Path) && ThreatName is not null &&
+                                   Action is ActionTaken.Terminated or ActionTaken.Suspended or ActionTaken.Logged or ActionTaken.Blocked;
+
+    /// <summary>Fichier mis en quarantaine : l'interface propose d'ouvrir la quarantaine pour le restaurer.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsQuarantined => Action == ActionTaken.Quarantined;
+}
+
+/// <summary>
+/// Menace traitée par Rempart (page « Menaces bloquées »), reconstituée depuis le journal d'activité et enrichie de
+/// l'état actuel : quarantaine, fichier présent, signature, approbation, et ce que ferait un déblocage.
+/// </summary>
+public sealed class ThreatRecord
+{
+    public string Id { get; set; } = "";
+    public DateTime TimestampUtc { get; set; }
+    public string Title { get; set; } = "";
+    public string? Detail { get; set; }
+    public string? ProcessName { get; set; }
+    public string? Path { get; set; }
+    public string? ShieldId { get; set; }
+    public string? ShieldName { get; set; }
+    public ActionTaken Action { get; set; }
+    public string? ThreatName { get; set; }
+    public int Score { get; set; }
+    public int Occurrences { get; set; } = 1;
+
+    /// <summary>Famille en clair (« Injection de code ») et explication pédagogique.</summary>
+    public string Family { get; set; } = "";
+    public string Explanation { get; set; } = "";
+
+    /// <summary>État actuel en clair (« En quarantaine », « Approuvé »…).</summary>
+    public string State { get; set; } = "";
+    public string? QuarantineId { get; set; }
+    public string? Sha256 { get; set; }
+    public long? Size { get; set; }
+    public bool FileExists { get; set; }
+    public TrustLevel Trust { get; set; }
+    public string? Publisher { get; set; }
+    public bool Trusted { get; set; }
+    public bool SystemTool { get; set; }
+    public bool CanUnblock { get; set; }
+
+    /// <summary>Ce que fera « Débloquer », dit avant d'agir.</summary>
+    public string UnblockHint { get; set; } = "";
+}
+
+public sealed class QuarantineItem
+{
+    public string Id { get; set; } = "";
+    public string OriginalPath { get; set; } = "";
+    public string? Sha256 { get; set; }
+    public long Size { get; set; }
+    public string ThreatName { get; set; } = "";
+    public ThreatCategory Category { get; set; }
+    public int Score { get; set; }
+    public string Source { get; set; } = "";
+    public DateTime QuarantinedUtc { get; set; } = DateTime.UtcNow;
+    public bool PendingDeletion { get; set; }
+}
+
+public sealed class Exclusion
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public ExclusionType Type { get; set; }
+    public string Value { get; set; } = "";
+    public string? Note { get; set; }
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class ShieldInfo
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public bool Enabled { get; set; }
+    public ShieldStatus Status { get; set; }
+    public string StatusText { get; set; } = "";
+    public long EventsProcessed { get; set; }
+    public long ThreatsBlocked { get; set; }
+}
+
+public sealed class Statistics
+{
+    public long FilesScanned { get; set; }
+    public long ThreatsBlocked { get; set; }
+    public long ProcessesMonitored { get; set; }
+    public long ConnectionsMonitored { get; set; }
+    public long ScriptsAnalyzed { get; set; }
+    public DateTime? LastQuickScanUtc { get; set; }
+    public DateTime? LastFullScanUtc { get; set; }
+    public DateTime? LastThreatUtc { get; set; }
+    public DateTime? LastSignatureUpdateUtc { get; set; }
+    public DateTime FirstStartUtc { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class PendingAlert
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    public AlertKind Kind { get; set; }
+    public Severity Severity { get; set; }
+    public string Title { get; set; } = "";
+    public string? Detail { get; set; }
+    public int? Pid { get; set; }
+    public string? ProcessName { get; set; }
+    public string? Path { get; set; }
+    public string? ThreatName { get; set; }
+    public int Score { get; set; }
+    public string? ShieldId { get; set; }
+}
+
+public sealed class ScanProgress
+{
+    public string ScanId { get; set; } = "";
+    public ScanKind Kind { get; set; }
+    public ScanState State { get; set; }
+    public long TotalFiles { get; set; }
+    public long FilesScanned { get; set; }
+    public int ThreatsFound { get; set; }
+    public string? CurrentPath { get; set; }
+    public DateTime StartedUtc { get; set; }
+    public double ElapsedSeconds { get; set; }
+    public List<ScanResult>? Results { get; set; }
+    public string? Message { get; set; }
+}
+
+public sealed class ConnectionInfo
+{
+    public int Pid { get; set; }
+    public string ProcessName { get; set; } = "";
+    public string? ProcessPath { get; set; }
+    public string Protocol { get; set; } = "TCP";
+    public string LocalAddress { get; set; } = "";
+    public int LocalPort { get; set; }
+    public string RemoteAddress { get; set; } = "";
+    public int RemotePort { get; set; }
+    public string State { get; set; } = "";
+    public DateTime FirstSeenUtc { get; set; } = DateTime.UtcNow;
+    public bool Blocked { get; set; }
+    public TrustLevel Trust { get; set; }
+}
+
+public sealed class FirewallRules
+{
+    public List<string> BlockedApps { get; set; } = new();
+    public List<string> BlockedIps { get; set; } = new();
+    public bool FirewallAvailable { get; set; }
+    public string? FirewallStatus { get; set; }
+}
+
+/// <summary>Notification de menace neutralisée (affichée en toast par l'interface).</summary>
+public sealed class DetectionNotice
+{
+    public string ThreatName { get; set; } = "";
+    public string Target { get; set; } = "";
+    public string Action { get; set; } = "";
+    public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class StatusSnapshot
+{
+    public ProtectionState State { get; set; } = ProtectionState.Unknown;
+    public string StateText { get; set; } = "";
+    public List<ShieldInfo> Shields { get; set; } = new();
+    public Statistics Stats { get; set; } = new();
+    public List<PendingAlert> Alerts { get; set; } = new();
+    public ScanProgress? ActiveScan { get; set; }
+    public string Version { get; set; } = "";
+    public bool Elevated { get; set; }
+    public bool RunningAsService { get; set; }
+    public int RuleCount { get; set; }
+    public int YaraRuleCount { get; set; }
+    public int SignatureCount { get; set; }
+    public int BlockedIpCount { get; set; }
+    public bool SignatureUpdateRunning { get; set; }
+    public string? SignatureUpdateMessage { get; set; }
+    public bool HasAbuseChKey { get; set; }
+    public bool DriverConnected { get; set; }
+    public string? DriverStatus { get; set; }
+    public int QuarantineCount { get; set; }
+    public ResponseMode ResponseMode { get; set; }
+    public Sensitivity Sensitivity { get; set; }
+    public DateTime StartedUtc { get; set; }
+    public Dictionary<string, long> EtwCounters { get; set; } = new();
+}

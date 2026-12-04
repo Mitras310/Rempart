@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Rempart.UI</RootNamespace>
+    <AssemblyName>Rempart</AssemblyName>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>$(RempartIcon)</ApplicationIcon>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- WPF déclare la prise en charge DPI par moniteur dans app.manifest (WinForms ne sert qu'à l'icône de notification). -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="$(RempartIcon)" Link="Assets\rempart.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Rempart.Core\Rempart.Core.csproj" />
+  </ItemGroup>
+
+  <!-- L'icône est générée à la compilation (aucun binaire versionné, aucune dépendance externe). -->
+  <Target Name="RempartGenerateIcon" BeforeTargets="PrepareForBuild" Condition="!Exists('$(RempartIcon)')">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\make-icon.ps1&quot; -OutFile &quot;$(RempartIcon)&quot;" />
+  </Target>
+
+</Project>

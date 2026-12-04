@@ -1,0 +1,24 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="src/Rempart.Core/Rempart.Core.csproj" />
+    <Project Path="src/Rempart.Service/Rempart.Service.csproj" />
+    <Project Path="src/Rempart.UI/Rempart.UI.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Rempart.LabSim/Rempart.LabSim.csproj" />
+  </Folder>
+  <Folder Name="/scripts/">
+    <File Path="scripts/build.ps1" />
+    <File Path="scripts/dev-build.ps1" />
+    <File Path="scripts/install.ps1" />
+    <File Path="scripts/prepare-lab.ps1" />
+    <File Path="scripts/uninstall.ps1" />
+  </Folder>
+  <Folder Name="/docs/">
+    <File Path="README.md" />
+    <File Path="docs/ARCHITECTURE.md" />
+  </Folder>
+</Solution>

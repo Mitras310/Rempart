@@ -1,0 +1,482 @@
+﻿using Microsoft.Extensions.Logging;
+using Rempart.Core.Models;
+using Rempart.Service.Native;
+using Rempart.Service.Shields;
+
+namespace Rempart.Service.Core;
+
+/// <summary>
+/// Réponse centralisée aux menaces, en respectant le mode (automatique / surveillance seule) et les garde-fous :
+/// jamais d'arrêt d'un processus critique, jamais de quarantaine d'un binaire Microsoft, réseau coupé avant tout.
+/// </summary>
+public sealed class ResponseManager
+{
+    private readonly ProtectionEngine _engine;
+    private readonly ILogger _log;
+
+    public ResponseManager(ProtectionEngine engine)
+    {
+        _engine = engine;
+        _log = engine.LoggerFactory.CreateLogger<ResponseManager>();
+    }
+
+    private bool AuditOnly => _engine.Settings.ResponseMode == ResponseMode.AuditOnly;
+
+    /// <summary>Arrêts récents de programmes signés Microsoft, par (image, menace) : garde-fou contre les arrêts en boucle.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<DateTime>> _systemTerminations =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly TimeSpan RepeatWindow = TimeSpan.FromMinutes(15);
+
+    private int RecentSystemTerminations(string key)
+    {
+        if (!_systemTerminations.TryGetValue(key, out var list))
+        {
+            return 0;
+        }
+
+        lock (list)
+        {
+            list.RemoveAll(t => DateTime.UtcNow - t > RepeatWindow);
+            return list.Count;
+        }
+    }
+
+    /// <summary>
+    /// Blocage avant démarrage d'un programme signé Microsoft (pilote noyau) : soumis au même garde-fou que les arrêts.
+    /// Retourne false si ce programme a déjà été bloqué 2 fois en 15 minutes pour la même raison (il faut alors demander).
+    /// </summary>
+    public bool TryRecordSystemBlock(string imagePath, string threatName)
+    {
+        string key = imagePath + "|" + threatName;
+        if (RecentSystemTerminations(key) >= 2)
+        {
+            return false;
+        }
+
+        RecordSystemTermination(key);
+        return true;
+    }
+
+    private void RecordSystemTermination(string key)
+    {
+        var list = _systemTerminations.GetOrAdd(key, _ => new List<DateTime>());
+        lock (list)
+        {
+            list.Add(DateTime.UtcNow);
+        }
+    }
+
+    /// <summary>Fichier détecté (temps réel, analyse, lancement). Malveillant → quarantaine ; suspect → alerte.</summary>
+    public ActionTaken HandleFileThreat(ScanResult result, ShieldBase? shield, string source)
+    {
+        if (result.Verdict == Verdict.Clean)
+        {
+            return ActionTaken.None;
+        }
+
+        string fileName = Path.GetFileName(result.Path);
+        if (result.Verdict == Verdict.Suspicious)
+        {
+            _engine.Alerts.Raise(new PendingAlert
+            {
+                Kind = AlertKind.SuspiciousFile,
+                Severity = Severity.Medium,
+                Title = $"Fichier suspect : {fileName}",
+                Detail = $"Rempart n'est pas certain (score {result.Score}/100) : {result.Findings.FirstOrDefault()?.Description} " +
+                         "Si ce fichier fait partie d'un logiciel que vous avez installé vous-même, faites-lui confiance ; sinon, isolez-le.",
+                Path = result.Path,
+                ThreatName = result.ThreatName,
+                Score = result.Score,
+                ShieldId = shield?.Id
+            });
+            Publish(ActivityKind.Detection, Severity.Medium, $"Fichier suspect : {fileName}", result.ThreatName, result.Path,
+                null, null, shield?.Id, ActionTaken.Logged, result.ThreatName, result.Score);
+            result.Action = ActionTaken.Logged;
+            return ActionTaken.Logged;
+        }
+
+        if (AuditOnly)
+        {
+            Publish(ActivityKind.Detection, Severity.High, $"Menace détectée (surveillance seule) : {fileName}",
+                $"{result.ThreatName} — aucune action (mode surveillance).", result.Path, null, null, shield?.Id,
+                ActionTaken.Logged, result.ThreatName, result.Score);
+            result.Action = ActionTaken.Logged;
+            return ActionTaken.Logged;
+        }
+
+        // Arrêter les processus qui exécutent ce fichier avant de le neutraliser.
+        foreach (var proc in _engine.Processes.ByImage(result.Path))
+        {
+            if (!_engine.Processes.IsCritical(proc))
+            {
+                TerminateTree(proc, "Image malveillante");
+            }
+        }
+
+        try
+        {
+            var item = _engine.Quarantine.Quarantine(result.Path, result.ThreatName ?? "Rempart:Unknown", result.Category,
+                result.Score, source, result.Sha256);
+            shield?.CountThreat();
+            _engine.RecordThreat();
+            result.Action = ActionTaken.Quarantined;
+            Publish(ActivityKind.Detection, Severity.Critical, $"Menace neutralisée : {fileName}",
+                $"{result.ThreatName} — mis en quarantaine{(item.PendingDeletion ? " (suppression au redémarrage)" : "")}.",
+                result.Path, null, null, shield?.Id, ActionTaken.Quarantined, result.ThreatName, result.Score);
+            _engine.BroadcastDetection(result.ThreatName ?? "Menace", fileName, "Mis en quarantaine");
+            return ActionTaken.Quarantined;
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Mise en quarantaine impossible : {Path}", result.Path);
+            _engine.Alerts.Raise(new PendingAlert
+            {
+                Kind = AlertKind.SuspiciousFile,
+                Severity = Severity.High,
+                Title = $"Menace non neutralisée : {fileName}",
+                Detail = $"{result.ThreatName}. Mise en quarantaine impossible : {ex.Message}",
+                Path = result.Path,
+                ThreatName = result.ThreatName,
+                Score = result.Score,
+                ShieldId = shield?.Id
+            });
+            Publish(ActivityKind.Detection, Severity.Critical, $"Menace détectée : {fileName}",
+                $"{result.ThreatName} — quarantaine impossible ({ex.Message}).", result.Path, null, null, shield?.Id,
+                ActionTaken.Blocked, result.ThreatName, result.Score);
+            result.Action = ActionTaken.Blocked;
+            return ActionTaken.Blocked;
+        }
+    }
+
+    /// <summary>
+    /// Comportement malveillant d'un processus. Score ≥ seuil malveillant → arrêt de l'arborescence (+ quarantaine de l'image) ;
+    /// score ≥ seuil suspect → suspension et demande de décision (ou simple alerte).
+    /// </summary>
+    public ActionTaken HandleProcessThreat(ProcessRecord proc, int score, string threatName, ThreatCategory category, string reason,
+        ShieldBase shield, bool quarantineImage, bool suspendOnSuspicious, bool blockNetwork = false)
+    {
+        if (proc.Handled)
+        {
+            return ActionTaken.None;
+        }
+
+        lock (proc.Sync)
+        {
+            if (proc.AllowedThreats.Contains(threatName))
+            {
+                return ActionTaken.Allowed; // déjà autorisé par l'utilisateur pour ce programme en cours
+            }
+        }
+
+        var (malicious, suspicious) = _engine.Settings.Thresholds;
+        if (score < suspicious)
+        {
+            return ActionTaken.None;
+        }
+
+        if (_engine.Processes.IsUserTrusted(proc, _engine.Exclusions))
+        {
+            Publish(ActivityKind.Detection, Severity.Low, $"Comportement ignoré (programme approuvé) : {proc.Name}", reason,
+                proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Allowed, threatName, score);
+            return ActionTaken.Allowed;
+        }
+
+        if (_engine.Processes.IsCritical(proc))
+        {
+            Publish(ActivityKind.Detection, Severity.High, $"Activité suspecte d'un processus système : {proc.Name}",
+                reason + " (processus critique : aucune action automatique)", proc.ImagePath, proc.Name, proc.Pid, shield.Id,
+                ActionTaken.Logged, threatName, score);
+            return ActionTaken.Logged;
+        }
+
+        if (score >= malicious)
+        {
+            // Mémoire immunitaire : la ligne de commande de l'attaque est retenue (relancée, elle sera reconnue d'emblée).
+            _engine.Immune?.OnProcessThreat(proc, score, threatName, category);
+        }
+
+        if (AuditOnly)
+        {
+            if (proc.Suspended)
+            {
+                ProcessNative.Resume(proc.Pid);
+                proc.Suspended = false;
+            }
+
+            Publish(ActivityKind.Detection, score >= malicious ? Severity.High : Severity.Medium,
+                $"Comportement {(score >= malicious ? "malveillant" : "suspect")} (surveillance seule) : {proc.Name}", reason,
+                proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Logged, threatName, score);
+            return ActionTaken.Logged;
+        }
+
+        // Garde-fou anti-boucle : un même programme Windows (signé Microsoft) arrêté à répétition pour la même raison est
+        // presque toujours un faux positif (installation, mise à jour…). À partir du 3e cas en 15 minutes, Rempart le met
+        // en pause et demande votre décision au lieu de l'arrêter encore — sans jamais l'ignorer.
+        bool microsoftSigned = _engine.Processes.GetTrust(proc).Level == TrustLevel.Microsoft;
+        string repeatKey = proc.ImagePath + "|" + threatName;
+        if (score >= malicious && microsoftSigned)
+        {
+            int previous = RecentSystemTerminations(repeatKey);
+            if (previous >= 2)
+            {
+                score = malicious - 1;
+                suspendOnSuspicious = true;
+                reason += $" Rempart a déjà arrêté ce programme Windows {previous} fois en quelques minutes : c'est peut-être une " +
+                          "installation ou une mise à jour légitime, votre confirmation est donc demandée.";
+            }
+        }
+
+        if (blockNetwork || (_engine.Settings.AutoBlockNetworkOnThreat && (score >= malicious || suspendOnSuspicious)))
+        {
+            // Anti-exfiltration : le réseau est coupé AVANT toute autre action.
+            _engine.Network.BlockTemporarily(proc.ImagePath);
+        }
+
+        if (score >= malicious)
+        {
+            proc.Handled = true;
+            if (microsoftSigned)
+            {
+                RecordSystemTermination(repeatKey);
+            }
+
+            if (!TerminateTree(proc, reason))
+            {
+                // Rapport fidèle : l'arrêt a échoué (droits insuffisants, processus protégé...).
+                _engine.Alerts.Raise(new PendingAlert
+                {
+                    Kind = AlertKind.SuspiciousActivity,
+                    Severity = Severity.High,
+                    Title = $"Menace détectée mais non arrêtée : {proc.Name}",
+                    Detail = $"{threatName} — {reason} Windows a refusé l'arrêt du processus (droits insuffisants ?). Installez le service Rempart pour une protection complète.",
+                    Pid = proc.Pid,
+                    ProcessName = proc.Name,
+                    Path = proc.ImagePath,
+                    ThreatName = threatName,
+                    Score = score,
+                    ShieldId = shield.Id
+                });
+                Publish(ActivityKind.Detection, Severity.Critical, $"Échec de l'arrêt du processus malveillant : {proc.Name}",
+                    $"{threatName} — {reason}", proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Logged, threatName, score);
+                return ActionTaken.Logged;
+            }
+
+            shield.CountThreat();
+            _engine.RecordThreat();
+            var action = ActionTaken.Terminated;
+            if (quarantineImage && File.Exists(proc.ImagePath) && !ProcessTracker.IsAbusable(proc.ImagePath) &&
+                _engine.Processes.GetTrust(proc).Level != TrustLevel.Microsoft)
+            {
+                try
+                {
+                    // Laisser au système le temps de libérer l'image.
+                    Thread.Sleep(300);
+                    _engine.Quarantine.Quarantine(proc.ImagePath, threatName, category, score, shield.Name, null);
+                    action = ActionTaken.Quarantined;
+                }
+                catch (Exception ex)
+                {
+                    _log.LogWarning(ex, "Quarantaine de l'image impossible : {Path}", proc.ImagePath);
+                }
+            }
+
+            _engine.Alerts.RemoveForPid(proc.Pid);
+            Publish(ActivityKind.Detection, Severity.Critical, $"Processus malveillant arrêté : {proc.Name}",
+                $"{threatName} — {reason}{(action == ActionTaken.Quarantined ? " Fichier mis en quarantaine." : "")}",
+                proc.ImagePath, proc.Name, proc.Pid, shield.Id, action, threatName, score);
+            _engine.BroadcastDetection(threatName, proc.Name, action == ActionTaken.Quarantined ? "Arrêté et mis en quarantaine" : "Arrêté");
+            return action;
+        }
+
+        if (suspendOnSuspicious)
+        {
+            if (!proc.Suspended && ProcessNative.Suspend(proc.Pid))
+            {
+                proc.Suspended = true;
+            }
+
+            _engine.Alerts.Raise(new PendingAlert
+            {
+                Kind = AlertKind.SuspendedProcess,
+                Severity = Severity.High,
+                Title = $"{proc.Name} a été mis en pause",
+                Detail = $"{reason} ({threatName}, score {score}/100). Autorisez-le si vous lui faites confiance, sinon arrêtez-le.",
+                Pid = proc.Pid,
+                ProcessName = proc.Name,
+                Path = proc.ImagePath,
+                ThreatName = threatName,
+                Score = score,
+                ShieldId = shield.Id
+            });
+            Publish(ActivityKind.Detection, Severity.High, $"Processus suspect mis en pause : {proc.Name}", reason,
+                proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Suspended, threatName, score);
+            _engine.BroadcastDetection(threatName, proc.Name, "Mis en pause — votre décision est requise");
+            return ActionTaken.Suspended;
+        }
+
+        _engine.Alerts.Raise(new PendingAlert
+        {
+            Kind = AlertKind.SuspiciousActivity,
+            Severity = Severity.Medium,
+            Title = $"Activité suspecte : {proc.Name}",
+            Detail = $"{reason} ({threatName}, score {score}/100).",
+            Pid = proc.Pid,
+            ProcessName = proc.Name,
+            Path = proc.ImagePath,
+            ThreatName = threatName,
+            Score = score,
+            ShieldId = shield.Id
+        });
+        Publish(ActivityKind.Detection, Severity.Medium, $"Activité suspecte : {proc.Name}", reason, proc.ImagePath, proc.Name,
+            proc.Pid, shield.Id, ActionTaken.Logged, threatName, score);
+        return ActionTaken.Logged;
+    }
+
+    /// <summary>Arrête le processus et ses descendants. Retourne false si le processus racine n'a pas pu être arrêté.</summary>
+    public bool TerminateTree(ProcessRecord root, string reason)
+    {
+        if (_engine.Processes.IsCritical(root))
+        {
+            _log.LogWarning("Arrêt refusé (processus critique ou chemin invérifiable) : {Name} ({Pid})", root.Name, root.Pid);
+            return false;
+        }
+
+        var victims = _engine.Processes.Descendants(root.Pid);
+        victims.Reverse();
+        foreach (var child in victims)
+        {
+            if (!_engine.Processes.IsCritical(child))
+            {
+                child.Handled = true;
+                ProcessNative.Terminate(child.Pid);
+            }
+        }
+
+        // Un programme déjà en train de se terminer refuse l'ordre d'arrêt : on lui laisse un instant avant de conclure à un échec.
+        bool ok = ProcessNative.Terminate(root.Pid) || ProcessNative.WaitForExit(root.Pid, 2000);
+        if (!ok)
+        {
+            ProcessNative.Suspend(root.Pid); // à défaut de l'arrêter, l'empêcher d'agir
+            ok = ProcessNative.Terminate(root.Pid) || ProcessNative.WaitForExit(root.Pid, 1000);
+        }
+
+        if (!ok)
+        {
+            _log.LogWarning("Impossible d'arrêter {Name} ({Pid}) : {Reason}", root.Name, root.Pid, reason);
+        }
+
+        root.Suspended = false;
+        return ok;
+    }
+
+    /// <summary>Décision de l'utilisateur sur une alerte.</summary>
+    public string ResolveAlert(string id, string action)
+    {
+        var alert = _engine.Alerts.Take(id) ?? throw new InvalidOperationException("Alerte introuvable ou déjà traitée.");
+        var proc = alert.Pid is int pid ? _engine.Processes.Get(pid) : null;
+        switch (action.ToLowerInvariant())
+        {
+            case "terminate":
+                if (proc is not null)
+                {
+                    proc.Handled = true;
+                    TerminateTree(proc, "Décision de l'utilisateur");
+                    Publish(ActivityKind.Detection, Severity.High, $"Processus arrêté par l'utilisateur : {proc.Name}", alert.ThreatName,
+                        proc.ImagePath, proc.Name, proc.Pid, alert.ShieldId, ActionTaken.Terminated, alert.ThreatName, alert.Score);
+                }
+
+                return "Processus arrêté.";
+
+            case "resume":
+            case "allow":
+                if (proc is not null)
+                {
+                    // Seul CE comportement est autorisé : si le programme fait autre chose de dangereux, il sera de nouveau jugé.
+                    if (!string.IsNullOrEmpty(alert.ThreatName))
+                    {
+                        lock (proc.Sync)
+                        {
+                            proc.AllowedThreats.Add(alert.ThreatName);
+                        }
+                    }
+
+                    ProcessNative.Resume(proc.Pid);
+                    proc.Suspended = false;
+                    _engine.Network.UnblockTemporary(proc.ImagePath);
+                }
+
+                if (action.Equals("allow", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(alert.Path))
+                {
+                    _engine.Exclusions.Add(ExclusionType.Process, alert.Path, "Autorisé depuis une alerte");
+                }
+
+                Publish(ActivityKind.Detection, Severity.Low, $"Autorisé par l'utilisateur : {alert.ProcessName ?? alert.Path}",
+                    alert.ThreatName, alert.Path, alert.ProcessName, alert.Pid, alert.ShieldId, ActionTaken.Resumed, alert.ThreatName, alert.Score);
+                return action.Equals("allow", StringComparison.OrdinalIgnoreCase) ? "Processus autorisé et ajouté aux exclusions." : "Processus repris.";
+
+            case "quarantine":
+                if (string.IsNullOrEmpty(alert.Path) || !File.Exists(alert.Path))
+                {
+                    throw new InvalidOperationException("Fichier introuvable.");
+                }
+
+                if (proc is not null)
+                {
+                    proc.Handled = true;
+                    TerminateTree(proc, "Mise en quarantaine demandée");
+                    Thread.Sleep(300);
+                }
+
+                _engine.Quarantine.Quarantine(alert.Path, alert.ThreatName ?? "Rempart:UserQuarantine", ThreatCategory.Heuristic,
+                    alert.Score, "Décision de l'utilisateur", null);
+                _engine.RecordThreat();
+                Publish(ActivityKind.Quarantine, Severity.Medium, $"Mis en quarantaine : {Path.GetFileName(alert.Path)}", alert.ThreatName,
+                    alert.Path, null, null, alert.ShieldId, ActionTaken.Quarantined, alert.ThreatName, alert.Score);
+                return "Fichier mis en quarantaine.";
+
+            case "exclude":
+                if (!string.IsNullOrEmpty(alert.Path))
+                {
+                    _engine.Exclusions.Add(alert.Kind == AlertKind.SuspiciousFile ? ExclusionType.File : ExclusionType.Process, alert.Path,
+                        "Exclu depuis une alerte");
+                }
+
+                if (proc is { Suspended: true })
+                {
+                    ProcessNative.Resume(proc.Pid);
+                    proc.Suspended = false;
+                }
+
+                return "Ajouté aux exclusions.";
+
+            default:
+                if (proc is { Suspended: true })
+                {
+                    ProcessNative.Resume(proc.Pid);
+                    proc.Suspended = false;
+                }
+
+                return "Alerte ignorée.";
+        }
+    }
+
+    public void Publish(ActivityKind kind, Severity severity, string title, string? detail, string? path, string? processName,
+        int? pid, string? shieldId, ActionTaken action, string? threatName, int score)
+    {
+        _engine.Activity.Publish(new ActivityEvent
+        {
+            Kind = kind,
+            Severity = severity,
+            Title = title,
+            Detail = detail,
+            Path = path,
+            ProcessName = processName,
+            Pid = pid,
+            ShieldId = shieldId,
+            Action = action,
+            ThreatName = threatName,
+            Score = score
+        });
+    }
+}

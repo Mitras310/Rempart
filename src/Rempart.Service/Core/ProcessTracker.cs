@@ -1,0 +1,305 @@
+using System.Collections.Concurrent;
+using Rempart.Core.Engine;
+using Rempart.Core.Models;
+using Rempart.Service.Native;
+
+namespace Rempart.Service.Core;
+
+public sealed class ProcessRecord
+{
+    public int Pid { get; init; }
+    public int ParentPid { get; set; }
+    public string ImagePath { get; set; } = "";
+    public string Name => string.IsNullOrEmpty(ImagePath) ? $"PID {Pid}" : Path.GetFileName(ImagePath);
+    public string? CommandLine { get; set; }
+    public DateTime StartUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? EndUtc { get; set; }
+    public TrustInfo? Trust { get; set; }
+    public volatile bool Suspended;
+    public volatile bool Handled;
+    public DateTime LastRemoteThreadAlertUtc { get; set; } = DateTime.MinValue;
+    public HashSet<string> SensitiveStores { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public object Sync { get; } = new();
+    public string? ImageSha256 { get; set; }
+    public DateTime LsassAccessUtc { get; set; } = DateTime.MinValue;
+    public uint LsassAccessMask { get; set; }
+
+    /// <summary>Menaces autorisées par l'utilisateur pour ce processus : les AUTRES comportements restent surveillés.</summary>
+    public HashSet<string> AllowedThreats { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Processus en train de télécharger ou de copier des fichiers (outil, script) : ses nouveaux fichiers sont suivis.</summary>
+    public DateTime TransferUntilUtc { get; set; } = DateTime.MinValue;
+}
+
+/// <summary>Table des processus vivants (ETW en temps réel, ou sondage en mode dégradé) enrichie de la confiance Authenticode.</summary>
+public sealed class ProcessTracker
+{
+    private static readonly HashSet<string> CriticalNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "System", "Registry", "Memory Compression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",
+        "lsass.exe", "lsaiso.exe", "svchost.exe", "dwm.exe", "fontdrvhost.exe", "MsMpEng.exe", "NisSrv.exe",
+        "MpDefenderCoreService.exe", "SecurityHealthService.exe", "explorer.exe", "sihost.exe", "ctfmon.exe", "spoolsv.exe",
+        "audiodg.exe", "WUDFHost.exe", "LsaIso.exe", "SgrmBroker.exe", "TrustedInstaller.exe", "TiWorker.exe"
+    };
+
+    /// <summary>Binaires signés Microsoft mais régulièrement détournés : jamais considérés « de confiance » pour le comportement.</summary>
+    private static readonly HashSet<string> AbusableSignedBinaries = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "powershell.exe", "pwsh.exe", "powershell_ise.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe",
+        "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "wmic.exe", "msiexec.exe", "cmstp.exe", "installutil.exe", "msbuild.exe",
+        "regasm.exe", "regsvcs.exe", "forfiles.exe", "hh.exe", "procdump.exe", "procdump64.exe", "psexec.exe", "psexec64.exe",
+        "csc.exe", "vbc.exe", "jsc.exe", "msxsl.exe", "odbcconf.exe", "pcalua.exe", "scriptrunner.exe", "dnscmd.exe", "esentutl.exe",
+        "curl.exe", "tar.exe", "ftp.exe", "bash.exe", "wsl.exe", "python.exe", "pythonw.exe", "node.exe", "java.exe", "javaw.exe",
+        "autoit3.exe", "dotnet.exe", "conhost.exe", "schtasks.exe", "sc.exe", "reg.exe", "vssadmin.exe", "wbadmin.exe", "bcdedit.exe"
+    };
+
+    private readonly ConcurrentDictionary<int, ProcessRecord> _processes = new();
+    private readonly TrustVerifier _trust;
+    private readonly string _windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+    private readonly int _selfPid = Environment.ProcessId;
+
+    public ProcessTracker(TrustVerifier trust)
+    {
+        _trust = trust;
+    }
+
+    public int Count => _processes.Count;
+
+    public int LsassPid { get; private set; }
+
+    public IEnumerable<ProcessRecord> All => _processes.Values;
+
+    public void Initialize()
+    {
+        foreach (var entry in ProcessNative.Snapshot())
+        {
+            var rec = new ProcessRecord
+            {
+                Pid = entry.Pid,
+                ParentPid = entry.ParentPid,
+                ImagePath = ProcessNative.GetImagePath(entry.Pid) ?? entry.ExeName,
+                StartUtc = ProcessNative.GetStartTime(entry.Pid) ?? DateTime.UtcNow.AddMinutes(-10)
+            };
+            _processes[entry.Pid] = rec;
+            if (entry.ExeName.Equals("lsass.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                LsassPid = entry.Pid;
+            }
+        }
+    }
+
+    public ProcessRecord OnStart(int pid, int parentPid, string imagePath, DateTime startUtc)
+    {
+        var rec = new ProcessRecord { Pid = pid, ParentPid = parentPid, ImagePath = imagePath, StartUtc = startUtc };
+        _processes[pid] = rec;
+        if (Path.GetFileName(imagePath).Equals("lsass.exe", StringComparison.OrdinalIgnoreCase) &&
+            imagePath.StartsWith(_windowsDir, StringComparison.OrdinalIgnoreCase))
+        {
+            LsassPid = pid;
+        }
+
+        return rec;
+    }
+
+    public void OnStop(int pid)
+    {
+        if (_processes.TryRemove(pid, out var rec))
+        {
+            Archive(rec);
+        }
+    }
+
+    private readonly ConcurrentQueue<ProcessRecord> _ended = new();
+    private readonly ConcurrentDictionary<int, ProcessRecord> _endedByPid = new();
+
+    private void Archive(ProcessRecord rec)
+    {
+        rec.EndUtc = DateTime.UtcNow;
+        _ended.Enqueue(rec);
+        _endedByPid[rec.Pid] = rec;
+        while (_ended.Count > 3000 && _ended.TryDequeue(out var old))
+        {
+            _endedByPid.TryRemove(new KeyValuePair<int, ProcessRecord>(old.Pid, old));
+        }
+    }
+
+    /// <summary>Processus terminés récemment (les 3000 derniers), y compris ceux qui n'ont vécu qu'un instant.</summary>
+    public IEnumerable<ProcessRecord> Ended => _ended;
+
+    /// <summary>Processus vivant, ou terminé depuis peu (une connexion très brève arrive souvent après la fin de son programme).</summary>
+    public ProcessRecord? GetRecent(int pid)
+    {
+        if (_processes.TryGetValue(pid, out var rec))
+        {
+            return rec;
+        }
+
+        return _endedByPid.TryGetValue(pid, out var ended) && DateTime.UtcNow - ended.EndUtc < TimeSpan.FromSeconds(60) ? ended : Get(pid);
+    }
+
+    public ProcessRecord? Get(int pid)
+    {
+        if (_processes.TryGetValue(pid, out var rec))
+        {
+            return rec;
+        }
+
+        if (pid <= 4)
+        {
+            return null;
+        }
+
+        string? path = ProcessNative.GetImagePath(pid);
+        if (path is null)
+        {
+            return null;
+        }
+
+        rec = new ProcessRecord
+        {
+            Pid = pid,
+            ImagePath = path,
+            StartUtc = ProcessNative.GetStartTime(pid) ?? DateTime.UtcNow
+        };
+        _processes[pid] = rec;
+        return rec;
+    }
+
+    public TrustInfo GetTrust(ProcessRecord rec)
+    {
+        if (rec.Trust is not null)
+        {
+            return rec.Trust;
+        }
+
+        rec.Trust = string.IsNullOrEmpty(rec.ImagePath) || !rec.ImagePath.Contains('\\')
+            ? new TrustInfo(TrustLevel.Unknown, null, "Chemin inconnu")
+            : _trust.Verify(rec.ImagePath);
+        return rec.Trust;
+    }
+
+    public static bool IsAbusable(string imagePath) => AbusableSignedBinaries.Contains(Path.GetFileName(imagePath));
+
+    /// <summary>Terminal (cmd, PowerShell) : c'est l'outil qu'il lance qui est jugé, pas lui.</summary>
+    public static bool IsShell(string imagePath) =>
+        Path.GetFileName(imagePath).ToLowerInvariant() is "cmd.exe" or "powershell.exe" or "pwsh.exe" or "powershell_ise.exe";
+
+    /// <summary>Signé par un éditeur de confiance ET pas un interpréteur / outil système détournable.</summary>
+    public bool IsTrustedForBehavior(ProcessRecord rec)
+    {
+        if (IsAbusable(rec.ImagePath))
+        {
+            return false;
+        }
+
+        var level = GetTrust(rec).Level;
+        return level is TrustLevel.Microsoft or TrustLevel.Signed;
+    }
+
+    public bool IsMicrosoftSigned(ProcessRecord rec) => GetTrust(rec).Level == TrustLevel.Microsoft;
+
+    /// <summary>
+    /// Programme approuvé par l'utilisateur : exclusion de processus / dossier OU empreinte de l'image approuvée
+    /// (ex. fichier restauré depuis la quarantaine). Respecté par TOUS les boucliers comportementaux.
+    /// </summary>
+    public bool IsUserTrusted(ProcessRecord rec, Rempart.Core.Services.ExclusionManager exclusions)
+    {
+        if (exclusions.IsProcessExcluded(rec.ImagePath))
+        {
+            return true;
+        }
+
+        if (!HasVerifiablePath(rec))
+        {
+            return false;
+        }
+
+        if (rec.ImageSha256 is null)
+        {
+            try
+            {
+                using var fs = new FileStream(rec.ImagePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                rec.ImageSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return exclusions.IsHashExcluded(rec.ImageSha256);
+    }
+
+    /// <summary>Chemin complet connu et vérifiable (C:\...) ?</summary>
+    public static bool HasVerifiablePath(ProcessRecord rec) =>
+        rec.ImagePath.Length > 3 && rec.ImagePath[1] == ':' && rec.ImagePath[2] == '\\';
+
+    /// <summary>Processus qu'il ne faut JAMAIS arrêter automatiquement (stabilité du système).</summary>
+    public bool IsCritical(ProcessRecord rec)
+    {
+        if (rec.Pid <= 4 || rec.Pid == _selfPid)
+        {
+            return true;
+        }
+
+        // Garde-fou : un processus dont on ne peut pas lire le chemin n'est jamais une cible d'action automatique.
+        if (!HasVerifiablePath(rec))
+        {
+            return true;
+        }
+
+        if (rec.ImagePath.StartsWith(Rempart.Core.Util.RempartPaths.InstallDirectory.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return CriticalNames.Contains(rec.Name) && rec.ImagePath.StartsWith(_windowsDir, StringComparison.OrdinalIgnoreCase) &&
+               IsMicrosoftSigned(rec);
+    }
+
+    public List<ProcessRecord> Descendants(int pid)
+    {
+        var result = new List<ProcessRecord>();
+        var queue = new Queue<int>();
+        queue.Enqueue(pid);
+        var seen = new HashSet<int> { pid };
+        var root = Get(pid);
+        while (queue.Count > 0)
+        {
+            int current = queue.Dequeue();
+            foreach (var child in _processes.Values.Where(p => p.ParentPid == current && !seen.Contains(p.Pid)))
+            {
+                if (root is not null && child.StartUtc < root.StartUtc)
+                {
+                    continue; // PID recyclé : pas un vrai descendant
+                }
+
+                seen.Add(child.Pid);
+                result.Add(child);
+                queue.Enqueue(child.Pid);
+            }
+        }
+
+        return result;
+    }
+
+    public List<ProcessRecord> ByImage(string imagePath) =>
+        _processes.Values.Where(p => string.Equals(p.ImagePath, imagePath, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    /// <summary>Retire les processus terminés (nécessaire en mode sondage, sans événements d'arrêt ETW).</summary>
+    public List<ProcessRecord> Prune()
+    {
+        var removed = new List<ProcessRecord>();
+        var alive = ProcessNative.Snapshot().Select(e => e.Pid).ToHashSet();
+        foreach (var rec in _processes.Values)
+        {
+            if (!alive.Contains(rec.Pid) && _processes.TryRemove(rec.Pid, out _))
+            {
+                Archive(rec);
+                removed.Add(rec);
+            }
+        }
+
+        return removed;
+    }
+}

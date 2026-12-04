@@ -1,0 +1,1009 @@
+﻿using Microsoft.Diagnostics.Tracing;
+using Microsoft.Extensions.Logging;
+using Microsoft.Win32;
+using Rempart.Core.Models;
+using Rempart.Core.Util;
+using Rempart.Service.Core;
+using Rempart.Service.Etw;
+using Rempart.Service.Native;
+
+namespace Rempart.Service.Shields;
+
+/// <summary>
+/// Bouclier « Démarrage automatique » : surveille les emplacements où un programme s'inscrit pour se relancer à chaque
+/// démarrage ou ouverture de session (presque tous les logiciels malveillants le font pour survivre à un redémarrage).
+/// • Toutes les 2 s, l'état des emplacements est comparé au précédent (registre de la machine ET de chaque utilisateur,
+///   dossiers Démarrage) ; le fournisseur ETW du registre indique quel processus a écrit.
+/// • Chaque nouvelle inscription est jugée (PersistenceAnalyzer) : malveillante → annulée (valeur supprimée ou restaurée,
+///   programme lancé mis en quarantaine) ; suspecte → alerte ; ordinaire (logiciel signé…) → simple journalisation.
+/// Les inscriptions présentes au démarrage du service sont la référence : seules les NOUVELLES sont jugées.
+/// </summary>
+public sealed partial class PersistenceShield : ShieldBase
+{
+    private const string Owner = "persistence";
+    private const int PollMilliseconds = 2000;
+
+    /// <summary>Emplacement de registre surveillé (relatif à HKLM, à la ruche d'un utilisateur ou à ses classes).</summary>
+    private sealed record RegLocation(Scope Scope, string SubKey, PersistenceKind Kind, string Label, int BaseScore,
+        string[]? Values = null, string? Expected = null, bool Recursive = false, string? SubKeyValue = null);
+
+    private enum Scope { Machine, User, UserClasses, MachineClasses }
+
+    /// <summary>Instantané d'une inscription : données lisibles + valeur brute pour pouvoir la restaurer.</summary>
+    private sealed record Entry(string Key, string Root, string SubKey, string ValueName, string Data, object? Raw, RegistryValueKind ValueKind,
+        RegLocation? Location, string? FilePath, TaskInfo? Task = null, DeepInfo? Deep = null);
+
+    /// <summary>Tâche planifiée lue dans C:\Windows\System32\Tasks.</summary>
+    private sealed record TaskInfo(string TaskPath, string XmlPath, string Command, bool Hidden, bool AtLogonOrBoot, bool Repeats,
+        bool RunsAsSystem, bool HighestPrivileges, string Triggers, string Author);
+
+    private static readonly string TasksRoot = Path.Combine(Environment.SystemDirectory, "Tasks");
+
+    /// <summary>Tâches déjà lues (chemin → date de modification) : seules les tâches modifiées sont relues.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Mtime, TaskInfo? Info)> TaskCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private const string ExpectedUserinit = @"C:\Windows\system32\userinit.exe,";
+    private const string Ifeo = @"Software\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
+    private const string RecycleBinShell = @"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell";
+
+    private static readonly RegLocation[] Locations =
+    {
+        // Listes de commandes lancées à l'ouverture de session
+        new(Scope.Machine, @"Software\Microsoft\Windows\CurrentVersion\Run", PersistenceKind.CommandList, "Clé Run (tous les utilisateurs)", 0),
+        new(Scope.Machine, @"Software\Microsoft\Windows\CurrentVersion\RunOnce", PersistenceKind.CommandList, "Clé RunOnce (tous les utilisateurs)", 0),
+        new(Scope.Machine, @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", PersistenceKind.CommandList, "Clé Run 32 bits (tous les utilisateurs)", 0),
+        new(Scope.Machine, @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce", PersistenceKind.CommandList, "Clé RunOnce 32 bits", 0),
+        new(Scope.User, @"Software\Microsoft\Windows\CurrentVersion\Run", PersistenceKind.CommandList, "Clé Run (utilisateur)", 0),
+        new(Scope.User, @"Software\Microsoft\Windows\CurrentVersion\RunOnce", PersistenceKind.CommandList, "Clé RunOnce (utilisateur)", 0),
+        new(Scope.Machine, @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run", PersistenceKind.CommandList, "Clé Run des stratégies (machine)", 55),
+        new(Scope.User, @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run", PersistenceKind.CommandList, "Clé Run des stratégies (utilisateur)", 55),
+        // RunOnceEx : sous-clés (0001\Depend…) dont chaque valeur est une commande ou une DLL chargée.
+        new(Scope.Machine, @"Software\Microsoft\Windows\CurrentVersion\RunOnceEx", PersistenceKind.CommandList, "Clé RunOnceEx", 55, Recursive: true),
+        // Exécutées à chaque ouverture de session Bureau à distance
+        new(Scope.Machine, @"Software\Microsoft\Windows NT\CurrentVersion\Terminal Server\Install\Software\Microsoft\Windows\CurrentVersion\Run",
+            PersistenceKind.CommandList, "Clé Run des sessions Bureau à distance", 55),
+        new(Scope.Machine, @"Software\Microsoft\Windows NT\CurrentVersion\Terminal Server\Install\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+            PersistenceKind.CommandList, "Clé RunOnce des sessions Bureau à distance", 55),
+
+        // Valeurs système à valeur attendue
+        new(Scope.Machine, @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", PersistenceKind.SensitiveValue, "Winlogon Userinit", 90,
+            new[] { "Userinit" }, ExpectedUserinit),
+        new(Scope.Machine, @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", PersistenceKind.SensitiveValue, "Winlogon Shell", 90,
+            new[] { "Shell" }, "explorer.exe"),
+        new(Scope.User, @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", PersistenceKind.SensitiveValue, "Winlogon Shell (utilisateur)", 90,
+            new[] { "Shell", "Userinit" }, ""),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Session Manager", PersistenceKind.SensitiveValue, "BootExecute", 90,
+            new[] { "BootExecute" }, "autocheck autochk *"),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\BootVerificationProgram", PersistenceKind.SensitiveValue, "BootVerificationProgram", 85,
+            new[] { "ImagePath" }, ""),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp", PersistenceKind.SensitiveValue,
+            "Programme initial des sessions Bureau à distance", 75, new[] { "InitialProgram" }, ""),
+        new(Scope.Machine, @"SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services", PersistenceKind.SensitiveValue,
+            "Programme initial Bureau à distance (stratégie)", 75, new[] { "InitialProgram" }, ""),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Terminal Server\Wds\rdpwd", PersistenceKind.SensitiveValue,
+            "Programmes lancés à chaque connexion Bureau à distance", 85, new[] { "StartupPrograms" }, "rdpclip"),
+        new(Scope.Machine, @"Software\Microsoft\Windows NT\CurrentVersion\Windows", PersistenceKind.SensitiveValue, "AppInit_DLLs", 85,
+            new[] { "AppInit_DLLs" }, ""),
+        new(Scope.User, @"Software\Microsoft\Windows NT\CurrentVersion\Windows", PersistenceKind.SensitiveValue, "Windows Load / Run (utilisateur)", 75,
+            new[] { "Load", "Run" }, ""),
+        new(Scope.Machine, @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", PersistenceKind.SensitiveValue,
+            "Emplacement du dossier Démarrage commun", 85, new[] { "Common Startup" }, @"%ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup"),
+        new(Scope.User, @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", PersistenceKind.SensitiveValue,
+            "Emplacement du dossier Démarrage", 85, new[] { "Startup" }, @"%USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"),
+
+        // Commandes du shell (menus contextuels, corbeille)
+        new(Scope.MachineClasses, @"*\shell", PersistenceKind.ShellCommand, "Menu contextuel des fichiers", 20),
+        new(Scope.MachineClasses, @"Directory\Background\shell", PersistenceKind.ShellCommand, "Menu contextuel du bureau / des dossiers", 20),
+        new(Scope.UserClasses, @"*\shell", PersistenceKind.ShellCommand, "Menu contextuel des fichiers (utilisateur)", 20),
+        new(Scope.UserClasses, @"Directory\shell", PersistenceKind.ShellCommand, "Menu contextuel des dossiers (utilisateur)", 20),
+        new(Scope.UserClasses, @"Directory\Background\shell", PersistenceKind.ShellCommand, "Menu contextuel du bureau (utilisateur)", 20),
+        // Détournement de la façon dont Windows ouvre certains types (contournement de l'UAC via eventvwr, compmgmt,
+        // fodhelper, sdclt…) : la ruche de l'UTILISATEUR ne redéfinit jamais ces types légitimement.
+        new(Scope.UserClasses, @"mscfile\shell", PersistenceKind.ShellCommand, "Ouverture des consoles .msc détournée (contournement UAC)", 90),
+        new(Scope.UserClasses, @"ms-settings\shell", PersistenceKind.ShellCommand, "Ouverture des Paramètres Windows détournée (contournement UAC)", 90),
+        new(Scope.UserClasses, @"exefile\shell", PersistenceKind.ShellCommand, "Ouverture des programmes .exe détournée", 90),
+        new(Scope.UserClasses, @"batfile\shell", PersistenceKind.ShellCommand, "Ouverture des scripts .bat détournée", 90),
+        new(Scope.UserClasses, @"cmdfile\shell", PersistenceKind.ShellCommand, "Ouverture des scripts .cmd détournée", 90),
+        new(Scope.UserClasses, @"Folder\shell", PersistenceKind.ShellCommand, "Ouverture des dossiers détournée (contournement UAC)", 90),
+        new(Scope.UserClasses, @"Launcher.SystemSettings\shell", PersistenceKind.ShellCommand, "Ouverture des Paramètres détournée (contournement UAC)", 90),
+        new(Scope.UserClasses, @"AppX82a6gwre4fdg3bt635tn5ctqjf8msdd2\Shell", PersistenceKind.ShellCommand,
+            "Ouverture du Microsoft Store détournée (contournement UAC via wsreset)", 90),
+        new(Scope.UserClasses, @"exefile\shell\runas\command", PersistenceKind.SensitiveValue, "Commande d'élévation détournée (contournement UAC via sdclt)", 90,
+            new[] { "IsolatedCommand" }, ""),
+        // Côté machine, ces commandes existent : on vérifie qu'elles gardent leur valeur Windows.
+        new(Scope.MachineClasses, @"exefile\shell\open\command", PersistenceKind.SensitiveValue, "Ouverture des programmes .exe (machine)", 90,
+            new[] { "" }, "\"%1\" %*"),
+        new(Scope.MachineClasses, @"exefile\shell\runas\command", PersistenceKind.SensitiveValue, "Exécution en administrateur des .exe (machine)", 90,
+            new[] { "" }, "\"%1\" %*"),
+
+        // Détourner l'action « ouvrir » de la corbeille n'a aucun usage légitime.
+        new(Scope.MachineClasses, RecycleBinShell, PersistenceKind.ShellCommand, "Commande de la corbeille", 85),
+        new(Scope.UserClasses, RecycleBinShell, PersistenceKind.ShellCommand, "Commande de la corbeille (utilisateur)", 85),
+
+        // Débogueurs « détournant » un programme au lancement
+        new(Scope.Machine, Ifeo, PersistenceKind.DebuggerHijack, "Débogueur imposé (Image File Execution Options)", 70),
+        new(Scope.Machine, @"Software\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options", PersistenceKind.DebuggerHijack,
+            "Débogueur imposé 32 bits (IFEO)", 70),
+        new(Scope.Machine, Ifeo, PersistenceKind.DebuggerHijack, "Bibliothèque de vérification imposée (IFEO)", 80, new[] { "VerifierDlls" }),
+        new(Scope.Machine, @"Software\Microsoft\Windows NT\CurrentVersion\SilentProcessExit", PersistenceKind.DebuggerHijack,
+            "Programme lancé à la fermeture d'un autre (SilentProcessExit)", 75, new[] { "MonitorProcess" }),
+
+        // Autres démarrages discrets
+        new(Scope.User, @"Environment", PersistenceKind.SensitiveValue, "Script d'ouverture de session caché (UserInitMprLogonScript)", 80,
+            new[] { "UserInitMprLogonScript" }, ""),
+        new(Scope.User, @"Control Panel\Desktop", PersistenceKind.CommandList, "Écran de veille", 15, new[] { "SCRNSAVE.EXE" }),
+        new(Scope.Machine, @"Software\Microsoft\Command Processor", PersistenceKind.SensitiveValue, "Commande lancée à chaque terminal (AutoRun)", 30,
+            new[] { "AutoRun" }, ""),
+        new(Scope.User, @"Software\Microsoft\Command Processor", PersistenceKind.SensitiveValue, "Commande lancée à chaque terminal (AutoRun, utilisateur)", 30,
+            new[] { "AutoRun" }, ""),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Session Manager\AppCertDlls", PersistenceKind.LibraryEntry,
+            "Bibliothèque injectée dans tous les programmes (AppCertDLLs)", 70),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Lsa", PersistenceKind.PackageList, "Modules de mots de passe (LSA)", 0,
+            new[] { "Authentication Packages", "Notification Packages", "Security Packages" }),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Lsa\OSConfig", PersistenceKind.PackageList, "Modules de sécurité (LSA)", 0,
+            new[] { "Security Packages" }),
+        new(Scope.Machine, @"Software\Microsoft\NetSh", PersistenceKind.LibraryEntry, "Extension de netsh", 30),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Print\Monitors", PersistenceKind.LibraryEntry, "Module d'impression (chargé par Windows)", 35,
+            SubKeyValue: "Driver"),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Print\Providers", PersistenceKind.LibraryEntry, "Fournisseur d'impression (chargé par Windows)", 40,
+            SubKeyValue: "Name"),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders", PersistenceKind.LibraryEntry, "Fournisseur d'heure (chargé par Windows)", 45,
+            SubKeyValue: "DllName"),
+        new(Scope.Machine, @"Software\Microsoft\Active Setup\Installed Components", PersistenceKind.CommandList, "Active Setup (une fois par utilisateur)", 15,
+            SubKeyValue: "StubPath"),
+        new(Scope.Machine, @"Software\WOW6432Node\Microsoft\Active Setup\Installed Components", PersistenceKind.CommandList, "Active Setup 32 bits", 15,
+            SubKeyValue: "StubPath")
+    };
+
+    private readonly object _pollLock = new();
+    private readonly Queue<(DateTime When, int Pid, string Key, string Value)> _writes = new();
+    private Dictionary<string, Entry> _snapshot = new(StringComparer.OrdinalIgnoreCase);
+    private Timer? _timer;
+    private int _polling;
+
+    public PersistenceShield(ProtectionEngine engine) : base(engine)
+    {
+    }
+
+    public override string Id => ShieldIds.Persistence;
+    public override string Name => "Démarrage automatique";
+    public override string Description => "Surveille les clés Run, Winlogon, le dossier Démarrage et les autres emplacements de démarrage : annule les inscriptions malveillantes.";
+
+    protected override void OnStart()
+    {
+        if (Engine.Etw.IsRunning)
+        {
+            // 0x100 = SetValueKey : quel processus écrit dans le registre (pour désigner l'auteur d'une inscription).
+            Engine.Etw.Subscribe(Owner, EtwHub.KernelRegistry, 0x100, new[] { 5 }, OnRegistryWrite);
+        }
+
+        _snapshot = AdoptReference(Capture(), "base");
+        _timer = new Timer(_ => Poll(), null, PollMilliseconds, PollMilliseconds);
+        StartDeep();
+        SetStatus(ShieldStatus.Active, $"Actif — {_snapshot.Count} inscription(s) de démarrage surveillée(s)" +
+                                       (Engine.Etw.IsRunning ? "" : " (auteur des modifications non identifiable sans ETW)"));
+    }
+
+    protected override void OnStop()
+    {
+        Engine.Etw.Unsubscribe(Owner);
+        _timer?.Dispose();
+        _timer = null;
+        StopDeep();
+    }
+
+    // ------------------------------------------------------------------ Attribution (thread ETW)
+
+    private static readonly string[] InterestingKeys =
+        { @"\run", "winlogon", "session manager", "user shell folders", "bootverification", "terminal server", @"\shell\", "image file execution",
+          @"currentversion\windows", "policies", @"\services\", "clsid", @"control\lsa", "netsh", "silentprocessexit", "active setup",
+          "command processor", @"\environment", @"control panel\desktop", "appcertdlls", @"control\print" };
+
+    private void OnRegistryWrite(TraceEvent e)
+    {
+        int pid = e.ProcessID;
+        if (pid <= 4 || (pid == Environment.ProcessId || Rempart.Service.Agents.AgentSupervisor.IsAgent(pid)))
+        {
+            return;
+        }
+
+        string key = EtwHub.GetString(e, "KeyName") ?? "";
+        if (key.Length > 0)
+        {
+            string lower = key.ToLowerInvariant();
+            if (!InterestingKeys.Any(lower.Contains))
+            {
+                return;
+            }
+        }
+
+        string value = EtwHub.GetString(e, "ValueName") ?? "";
+        lock (_writes)
+        {
+            _writes.Enqueue((DateTime.UtcNow, pid, key, value));
+            while (_writes.Count > 4096)
+            {
+                _writes.Dequeue();
+            }
+        }
+    }
+
+    /// <summary>Processus qui a écrit cette valeur dans les 30 dernières secondes (0 si inconnu).</summary>
+    private int FindWriter(string subKey, string valueName)
+    {
+        string tail = string.Join('\\', subKey.Split('\\').TakeLast(2));
+        lock (_writes)
+        {
+            foreach (var w in _writes.Reverse())
+            {
+                if ((DateTime.UtcNow - w.When).TotalSeconds > 30)
+                {
+                    break;
+                }
+
+                if (!string.Equals(w.Value, valueName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (w.Key.Length == 0 || w.Key.EndsWith(tail, StringComparison.OrdinalIgnoreCase) ||
+                    w.Key.Contains(tail, StringComparison.OrdinalIgnoreCase))
+                {
+                    return w.Pid;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ Capture de l'état
+
+    /// <summary>
+    /// Audit : toutes les inscriptions de démarrage ACTUELLES, jugées comme si elles venaient d'apparaître
+    /// (Rempart.Service.exe --persistence-audit). Sert à vérifier l'absence de faux positifs sur un vrai PC.
+    /// </summary>
+    public static List<PersistenceChange> CurrentEntries()
+    {
+        return CaptureAll(null).Values.Concat(CaptureDeep(null).Values).Select(e => ToChangeStatic(e, null)).Where(c => c is not null).Select(c => c!).ToList();
+    }
+
+    private Dictionary<string, Entry> Capture() => CaptureAll(m => Log.LogDebug("{Message}", m));
+
+    private static Dictionary<string, Entry> CaptureAll(Action<string>? log)
+    {
+        var map = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (rootLabel, scope, rootKey) in Roots())
+        {
+            using (rootKey)
+            {
+                foreach (var location in Locations.Where(l => l.Scope == scope))
+                {
+                    try
+                    {
+                        CaptureLocation(map, rootLabel, rootKey, location);
+                    }
+                    catch (Exception ex)
+                    {
+                        log?.Invoke($"Lecture impossible : {rootLabel}\\{location.SubKey} ({ex.Message})");
+                    }
+                }
+            }
+        }
+
+        foreach (string folder in StartupFolders())
+        {
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(folder))
+                {
+                    if (Path.GetFileName(file).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var info = new FileInfo(file);
+                    string key = "FILE|" + file;
+                    map[key] = new Entry(key, folder, "", info.Name, $"{info.Length}|{info.LastWriteTimeUtc.Ticks}", null, RegistryValueKind.Unknown, null, file);
+                }
+            }
+            catch
+            {
+                // dossier absent ou inaccessible
+            }
+        }
+
+        CaptureScheduledTasks(map, log);
+        return map;
+    }
+
+    /// <summary>Tâches planifiées : ce qu'elles lancent, quand, sous quel compte, masquées ou non.</summary>
+    private static void CaptureScheduledTasks(Dictionary<string, Entry> map, Action<string>? log)
+    {
+        IEnumerable<string> files;
+        try
+        {
+            files = Directory.EnumerateFiles(TasksRoot, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true });
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke("Tâches planifiées illisibles : " + ex.Message);
+            return;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string file in files)
+        {
+            seen.Add(file);
+            TaskInfo? info;
+            try
+            {
+                var mtime = File.GetLastWriteTimeUtc(file);
+                if (TaskCache.TryGetValue(file, out var cached) && cached.Mtime == mtime)
+                {
+                    info = cached.Info;
+                }
+                else
+                {
+                    info = ParseTask(file);
+                    TaskCache[file] = (mtime, info);
+                }
+            }
+            catch
+            {
+                continue; // tâche illisible (droits, écriture en cours)
+            }
+
+            if (info is null || info.Command.Length == 0)
+            {
+                continue; // tâche sans programme lancé (gestionnaire COM interne de Windows)
+            }
+
+            string key = "TASK|" + info.TaskPath;
+            // L'état activé / désactivé n'entre pas dans la comparaison : désactiver une tâche ne doit pas la faire rejuger.
+            string data = $"{info.Command}|{info.Hidden}|{info.Triggers}|{info.RunsAsSystem}";
+            map[key] = new Entry(key, "Tâches planifiées", "", info.TaskPath, data, null, RegistryValueKind.Unknown, null, null, info);
+        }
+
+        foreach (string gone in TaskCache.Keys.Where(k => !seen.Contains(k)).ToList())
+        {
+            TaskCache.TryRemove(gone, out _);
+        }
+    }
+
+    private static TaskInfo? ParseTask(string xmlPath)
+    {
+        var doc = System.Xml.Linq.XDocument.Load(xmlPath);
+        var root = doc.Root;
+        if (root is null)
+        {
+            return null;
+        }
+
+        IEnumerable<System.Xml.Linq.XElement> Find(string localName) => root.Descendants().Where(e => e.Name.LocalName == localName);
+        string Child(System.Xml.Linq.XElement parent, string localName) =>
+            parent.Elements().FirstOrDefault(e => e.Name.LocalName == localName)?.Value.Trim() ?? "";
+
+        var commands = Find("Exec")
+            .Select(e => (Command: Child(e, "Command"), Arguments: Child(e, "Arguments")))
+            .Where(x => x.Command.Length > 0)
+            .Select(x => (x.Command.Contains(' ') && !x.Command.StartsWith('"') ? $"\"{x.Command}\"" : x.Command) + " " + x.Arguments)
+            .Select(s => s.Trim())
+            .ToList();
+
+        var triggers = Find("Triggers").SelectMany(t => t.Elements()).Select(e => e.Name.LocalName).Distinct().ToList();
+        string userId = Find("UserId").FirstOrDefault()?.Value.Trim() ?? "";
+        string relative = Path.GetRelativePath(TasksRoot, xmlPath);
+        return new TaskInfo(
+            TaskPath: "\\" + relative,
+            XmlPath: xmlPath,
+            Command: string.Join(" && ", commands),
+            Hidden: Find("Hidden").Any(e => e.Value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase)),
+            AtLogonOrBoot: triggers.Any(t => t is "LogonTrigger" or "BootTrigger" or "SessionStateChangeTrigger"),
+            Repeats: Find("Repetition").Any() || triggers.Contains("CalendarTrigger"),
+            RunsAsSystem: userId is "S-1-5-18" or "SYSTEM" || userId.EndsWith("\\SYSTEM", StringComparison.OrdinalIgnoreCase),
+            HighestPrivileges: Find("RunLevel").Any(e => e.Value.Trim() == "HighestAvailable"),
+            Triggers: string.Join(",", triggers),
+            Author: Find("Author").FirstOrDefault()?.Value.Trim() ?? "");
+    }
+
+    private static IEnumerable<(string Label, Scope Scope, RegistryKey Key)> Roots()
+    {
+        yield return ("HKLM", Scope.Machine, RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64));
+        var classes = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).OpenSubKey(@"Software\Classes");
+        if (classes is not null)
+        {
+            yield return (@"HKLM\Software\Classes", Scope.MachineClasses, classes);
+        }
+
+        using var users = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64);
+        foreach (string sid in users.GetSubKeyNames())
+        {
+            if (!sid.StartsWith("S-1-5-21-", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var hive = users.OpenSubKey(sid);
+            if (hive is null)
+            {
+                continue;
+            }
+
+            yield return (sid.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase) ? $"HKU\\{sid}" : $"HKU\\{sid}",
+                sid.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase) ? Scope.UserClasses : Scope.User, hive);
+        }
+    }
+
+    private static void CaptureLocation(Dictionary<string, Entry> map, string rootLabel, RegistryKey root, RegLocation location)
+    {
+        using var key = root.OpenSubKey(location.SubKey);
+        switch (location.Kind)
+        {
+            case PersistenceKind.CommandList:
+            case PersistenceKind.LibraryEntry:
+            case PersistenceKind.PackageList:
+                if (key is null)
+                {
+                    return;
+                }
+
+                if (location.SubKeyValue is { } wanted)
+                {
+                    foreach (string child in key.GetSubKeyNames())
+                    {
+                        using var sub = key.OpenSubKey(child);
+                        if (sub?.GetValue(wanted) is not null)
+                        {
+                            AddValue(map, rootLabel, sub, location, $"{location.SubKey}\\{child}", wanted);
+                        }
+                    }
+
+                    break;
+                }
+
+                foreach (string name in key.GetValueNames())
+                {
+                    if (location.Values is null || location.Values.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        AddValue(map, rootLabel, key, location, location.SubKey, name);
+                    }
+                }
+
+                if (location.Recursive)
+                {
+                    // Deux niveaux de sous-clés (RunOnceEx\0001\Depend).
+                    foreach (string child in key.GetSubKeyNames())
+                    {
+                        using var sub = key.OpenSubKey(child);
+                        if (sub is null)
+                        {
+                            continue;
+                        }
+
+                        foreach (string name in sub.GetValueNames())
+                        {
+                            AddValue(map, rootLabel, sub, location, $"{location.SubKey}\\{child}", name);
+                        }
+
+                        foreach (string grandChild in sub.GetSubKeyNames())
+                        {
+                            using var leaf = sub.OpenSubKey(grandChild);
+                            if (leaf is null)
+                            {
+                                continue;
+                            }
+
+                            foreach (string name in leaf.GetValueNames())
+                            {
+                                AddValue(map, rootLabel, leaf, location, $"{location.SubKey}\\{child}\\{grandChild}", name);
+                            }
+                        }
+                    }
+                }
+
+                break;
+
+            case PersistenceKind.SensitiveValue:
+                foreach (string name in location.Values ?? Array.Empty<string>())
+                {
+                    if (key is null || key.GetValue(name) is null)
+                    {
+                        // Absente : on la note quand même (vide) pour détecter sa création.
+                        string k = $"REG|{rootLabel}\\{location.SubKey}|{name}";
+                        map[k] = new Entry(k, rootLabel, location.SubKey, name, "", null, RegistryValueKind.Unknown, location, null);
+                    }
+                    else
+                    {
+                        AddValue(map, rootLabel, key, location, location.SubKey, name);
+                    }
+                }
+
+                break;
+
+            case PersistenceKind.ShellCommand:
+                if (key is null)
+                {
+                    return;
+                }
+
+                foreach (string verb in key.GetSubKeyNames())
+                {
+                    using var command = key.OpenSubKey(verb + @"\command");
+                    if (command?.GetValue("") is not null)
+                    {
+                        AddValue(map, rootLabel, command, location, $"{location.SubKey}\\{verb}\\command", "");
+                    }
+                }
+
+                break;
+
+            case PersistenceKind.DebuggerHijack:
+                if (key is null)
+                {
+                    return;
+                }
+
+                string hijack = location.Values?.FirstOrDefault() ?? "Debugger";
+                foreach (string image in key.GetSubKeyNames())
+                {
+                    using var sub = key.OpenSubKey(image);
+                    if (sub?.GetValue(hijack) is not null)
+                    {
+                        AddValue(map, rootLabel, sub, location, $"{location.SubKey}\\{image}", hijack);
+                    }
+                }
+
+                break;
+        }
+    }
+
+    private static void AddValue(Dictionary<string, Entry> map, string rootLabel, RegistryKey key, RegLocation location, string subKey, string name)
+    {
+        object? raw = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        if (raw is null)
+        {
+            return;
+        }
+
+        var kind = key.GetValueKind(name);
+        string data = raw switch
+        {
+            string s => s,
+            string[] arr => string.Join("\0", arr),
+            byte[] bytes => Convert.ToHexString(bytes.Take(64).ToArray()),
+            _ => raw.ToString() ?? ""
+        };
+        string k = $"REG|{rootLabel}\\{subKey}|{name}";
+        map[k] = new Entry(k, rootLabel, subKey, name, data, raw, kind, location, null);
+    }
+
+    private static IEnumerable<string> StartupFolders()
+    {
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\Windows\Start Menu\Programs\StartUp")
+        };
+        foreach (var profile in UserProfiles.GetAll())
+        {
+            folders.Add(profile.Startup);
+        }
+
+        return folders.Where(Directory.Exists);
+    }
+
+    // ------------------------------------------------------------------ Comparaison et jugement
+
+    private void Poll()
+    {
+        if (Interlocked.Exchange(ref _polling, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            var current = Capture();
+            var next = new Dictionary<string, Entry>(current, StringComparer.OrdinalIgnoreCase);
+            lock (_pollLock)
+            {
+                foreach (var (key, entry) in current)
+                {
+                    _snapshot.TryGetValue(key, out var previous);
+                    if (previous is not null && previous.Data == entry.Data)
+                    {
+                        continue;
+                    }
+
+                    if (entry.Data.Length == 0 && (previous is null || previous.Data.Length == 0))
+                    {
+                        continue; // valeur sensible toujours absente
+                    }
+
+                    bool reverted = Judge(entry, previous);
+                    if (reverted && entry.Task is not null)
+                    {
+                        // Tâche désactivée (pas supprimée) : son état actuel devient la référence, sans la rejuger.
+                        next[key] = entry;
+                    }
+                    else if (reverted)
+                    {
+                        // Inscription annulée : l'état de référence reste l'ancien.
+                        if (previous is null)
+                        {
+                            next.Remove(key);
+                        }
+                        else
+                        {
+                            next[key] = previous;
+                        }
+                    }
+                }
+
+                bool changed = next.Count != _snapshot.Count || next.Any(p => !_snapshot.TryGetValue(p.Key, out var o) || o.Data != p.Value.Data);
+                _snapshot = next;
+                if (changed)
+                {
+                    SaveReference();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.LogDebug(ex, "Surveillance du démarrage automatique interrompue");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _polling, 0);
+        }
+    }
+
+    /// <summary>Juge une nouvelle inscription ; retourne true si elle a été annulée.</summary>
+    private bool Judge(Entry entry, Entry? previous)
+    {
+        CountEvent();
+        var change = ToChange(entry, previous);
+        if (change is null)
+        {
+            return false;
+        }
+
+        var options = Engine.CurrentScanOptions();
+        var exclusions = new ExclusionManagerView(p => Engine.Exclusions.IsPathExcluded(p) || Engine.Exclusions.IsProcessExcluded(p));
+        var verdict = PersistenceAnalyzer.Evaluate(change, Engine.Scanner, options, exclusions);
+        var (malicious, suspicious) = Engine.Settings.Thresholds;
+
+        int writerPid = entry.FilePath is null && entry.Task is null ? FindWriter(entry.SubKey, entry.ValueName) : 0;
+        var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
+        string who = writer is not null ? $" par {writer.Name} (PID {writer.Pid})" : "";
+        string what = entry.Task is { } task
+            ? $"{change.Label} « {task.TaskPath} » lance : {Truncate(task.Command, 200)}{(task.Author.Length > 0 ? $" (auteur déclaré : {task.Author})" : "")}"
+            : entry.FilePath is not null
+            ? $"{change.Label} : {entry.ValueName}"
+            : $"{change.Label} : « {(entry.ValueName.Length == 0 ? "(par défaut)" : entry.ValueName)} » = {Truncate(entry.Data, 200)}";
+
+        // Programme de confiance (installateur signé, composant Windows) qui inscrit un logiciel signé : rien à signaler.
+        if (writer is not null && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky)
+        {
+            verdict = verdict with { Score = Math.Min(verdict.Score, suspicious - 1) };
+        }
+
+        if (verdict.Score >= malicious)
+        {
+            if (Engine.Settings.ResponseMode == ResponseMode.AuditOnly)
+            {
+                Publish(ActivityKind.Detection, Severity.High, $"Démarrage automatique malveillant (surveillance seule) : {entry.ValueName}",
+                    $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.Logged, verdict.Score);
+                return false;
+            }
+
+            bool reverted = Revert(entry, previous);
+            string extra = "";
+            if (verdict.Target is not null && File.Exists(verdict.Target) &&
+                verdict.TargetTrust is not (TrustLevel.Microsoft or TrustLevel.Signed) &&
+                (verdict.TargetMalicious || verdict.TargetRisky || PersistenceAnalyzer.IsUserWritable(verdict.Target)) &&
+                !Engine.Exclusions.IsBuiltInExcluded(verdict.Target))
+            {
+                try
+                {
+                    Engine.Quarantine.Quarantine(verdict.Target, "Rempart:Persistence/AutoStartPayload", ThreatCategory.Persistence, verdict.Score, Name, null);
+                    extra = " Programme lancé mis en quarantaine.";
+                }
+                catch (Exception ex)
+                {
+                    Log.LogWarning(ex, "Quarantaine impossible : {Path}", verdict.Target);
+                }
+            }
+
+            if (writer is not null && !writer.Handled && ProcessNative.IsAlive(writer.Pid) && !Engine.Processes.IsTrustedForBehavior(writer) &&
+                !Engine.Processes.IsMicrosoftSigned(writer))
+            {
+                Engine.Response.HandleProcessThreat(writer, verdict.Score, "Rempart:Persistence/MaliciousAutoStart", ThreatCategory.Persistence,
+                    $"{writer.Name} a inscrit un programme malveillant au démarrage de Windows ({change.Label}).", this,
+                    quarantineImage: true, suspendOnSuspicious: true);
+            }
+
+            CountThreat();
+            Engine.RecordThreat();
+            Publish(ActivityKind.Detection, Severity.Critical,
+                reverted ? $"Démarrage automatique malveillant annulé : {DisplayName(entry)}" : $"Démarrage automatique malveillant (annulation impossible) : {DisplayName(entry)}",
+                $"{what}{who}. {verdict.Reason}.{(reverted ? " Inscription retirée." : "")}{extra}", verdict.Target, writer,
+                reverted ? ActionTaken.Blocked : ActionTaken.Logged, verdict.Score);
+            Engine.BroadcastDetection("Rempart:Persistence/MaliciousAutoStart", DisplayName(entry), reverted ? "Inscription au démarrage annulée" : "Détecté");
+            return reverted;
+        }
+
+        if (verdict.Score >= suspicious)
+        {
+            bool fileTarget = verdict.Target is not null && File.Exists(verdict.Target) && verdict.TargetTrust != TrustLevel.Microsoft;
+            Engine.Alerts.Raise(new PendingAlert
+            {
+                Kind = fileTarget ? AlertKind.SuspiciousFile : AlertKind.SuspiciousActivity,
+                Severity = Severity.High,
+                Title = $"Nouveau programme au démarrage de Windows : {DisplayName(entry)}",
+                Detail = $"{what}{who}. Rempart n'est pas certain (score {verdict.Score}/100) : {verdict.Reason}. " +
+                         (fileTarget ? "Si vous ne l'avez pas installé vous-même, isolez-le." : "Si vous ne l'avez pas installé vous-même, lancez une analyse complète."),
+                Path = fileTarget ? verdict.Target : entry.FilePath ?? entry.Task?.XmlPath ?? $"{entry.Root}\\{entry.SubKey}",
+                ThreatName = "Rempart:Persistence/SuspiciousAutoStart",
+                Score = verdict.Score,
+                ShieldId = Id
+            });
+            Publish(ActivityKind.Detection, Severity.High, $"Démarrage automatique suspect : {DisplayName(entry)}",
+                $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.Logged, verdict.Score);
+            return false;
+        }
+
+        Publish(ActivityKind.System, Severity.Low, $"{(previous is null ? "Nouveau" : "Modifié")} au démarrage de Windows : {DisplayName(entry)}",
+            $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.None, verdict.Score);
+        return false;
+    }
+
+    private static PersistenceChange? ToChange(Entry entry, Entry? previous) => ToChangeStatic(entry, previous);
+
+    private static PersistenceChange? ToChangeStatic(Entry entry, Entry? previous)
+    {
+        if (entry.Task is { } task)
+        {
+            // Gravité propre à la tâche : masquée (dissimulation) > lancée au démarrage / à la session > compte SYSTEM.
+            int baseScore = 10 + (task.Hidden ? 40 : 0) + (task.AtLogonOrBoot || task.Repeats ? 5 : 0) + (task.RunsAsSystem ? 5 : 0);
+            var traits = new List<string>();
+            if (task.Hidden)
+            {
+                traits.Add("masquée");
+            }
+
+            if (task.AtLogonOrBoot)
+            {
+                traits.Add("au démarrage / à l'ouverture de session");
+            }
+            else if (task.Repeats)
+            {
+                traits.Add("répétée");
+            }
+
+            if (task.RunsAsSystem)
+            {
+                traits.Add("compte SYSTEM");
+            }
+            else if (task.HighestPrivileges)
+            {
+                traits.Add("privilèges les plus élevés");
+            }
+
+            string label = traits.Count == 0 ? "Tâche planifiée" : $"Tâche planifiée ({string.Join(", ", traits)})";
+            return new PersistenceChange(PersistenceKind.ScheduledTask, label, task.TaskPath, task.TaskPath, task.Command, previous?.Data, null, baseScore);
+        }
+
+        if (entry.Deep is { } deep)
+        {
+            return new PersistenceChange(deep.Kind, deep.Label, deep.Where, entry.ValueName, deep.Command, previous?.Data, null,
+                deep.BaseScore + (previous is not null && deep.Kind == PersistenceKind.Service ? 15 : 0));
+        }
+
+        if (entry.FilePath is not null)
+        {
+            string ext = Path.GetExtension(entry.FilePath).ToLowerInvariant();
+            if (ext == ".lnk")
+            {
+                // Raccourci : on juge la commande qu'il lance.
+                string? command = ResolveShortcut(entry.FilePath);
+                return new PersistenceChange(PersistenceKind.CommandList, "Raccourci du dossier Démarrage", Path.GetDirectoryName(entry.FilePath)!,
+                    entry.ValueName, command ?? entry.FilePath, previous?.Data, null, 10);
+            }
+
+            return new PersistenceChange(PersistenceKind.StartupFile, "Fichier du dossier Démarrage", Path.GetDirectoryName(entry.FilePath)!,
+                entry.ValueName, entry.FilePath, previous?.Data, null, ext is ".exe" or ".scr" or ".com" or ".pif" ? 30 : 10);
+        }
+
+        if (entry.Location is null)
+        {
+            return null;
+        }
+
+        string? expected = entry.Location.Expected;
+        if (entry.Location.Kind == PersistenceKind.SensitiveValue && entry.Location.Scope == Scope.User && entry.ValueName.Equals("Shell", StringComparison.OrdinalIgnoreCase))
+        {
+            expected = "";
+        }
+
+        return new PersistenceChange(entry.Location.Kind, entry.Location.Label, $"{entry.Root}\\{entry.SubKey}", entry.ValueName,
+            entry.Data.Replace('\0', ' ').Trim(), previous?.Data, expected, entry.Location.BaseScore);
+    }
+
+    private static string? ResolveShortcut(string lnk)
+    {
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is null)
+            {
+                return null;
+            }
+
+            dynamic shell = Activator.CreateInstance(shellType)!;
+            dynamic link = shell.CreateShortcut(lnk);
+            string target = link.TargetPath ?? "";
+            string args = link.Arguments ?? "";
+            return target.Length == 0 ? null : $"\"{target}\" {args}".Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ Annulation
+
+    /// <summary>Annule une inscription : supprime la nouvelle valeur / le nouveau fichier, ou restaure l'ancienne valeur.</summary>
+    private bool Revert(Entry entry, Entry? previous)
+    {
+        try
+        {
+            if (entry.Task is { } task)
+            {
+                return DisableTask(task.TaskPath);
+            }
+
+            if (entry.Deep is { } deep && RevertDeep(entry, deep, previous) is { } done)
+            {
+                return done;
+            }
+
+            if (entry.FilePath is not null)
+            {
+                if (File.Exists(entry.FilePath))
+                {
+                    Engine.Quarantine.Quarantine(entry.FilePath, "Rempart:Persistence/StartupFile", ThreatCategory.Persistence, 90, Name, null);
+                }
+
+                return true;
+            }
+
+            using var root = OpenRoot(entry.Root);
+            using var key = root?.OpenSubKey(entry.SubKey, writable: true);
+            if (key is null)
+            {
+                return false;
+            }
+
+            if (previous is { Raw: not null })
+            {
+                key.SetValue(entry.ValueName, previous.Raw, previous.ValueKind);
+            }
+            else if (entry.Location is { Kind: PersistenceKind.SensitiveValue, Expected: { Length: > 0 } expected })
+            {
+                // Valeur d'origine inconnue (modifiée pendant que Rempart ne tournait pas) : on remet celle de Windows.
+                key.SetValue(entry.ValueName, entry.ValueKind == RegistryValueKind.MultiString ? new[] { expected } : (object)expected,
+                    entry.ValueKind == RegistryValueKind.MultiString ? RegistryValueKind.MultiString : RegistryValueKind.ExpandString);
+            }
+            else if (entry.Location?.Kind == PersistenceKind.ShellCommand && entry.ValueName.Length == 0)
+            {
+                // Nouveau verbe de menu contextuel : on retire le verbe entier (…\shell\<verbe>).
+                string verbPath = entry.SubKey[..entry.SubKey.LastIndexOf('\\')];
+                string parentPath = verbPath[..verbPath.LastIndexOf('\\')];
+                string verb = verbPath[(verbPath.LastIndexOf('\\') + 1)..];
+                using var parent = root!.OpenSubKey(parentPath, writable: true);
+                parent?.DeleteSubKeyTree(verb, throwOnMissingSubKey: false);
+            }
+            else
+            {
+                key.DeleteValue(entry.ValueName, throwOnMissingValue: false);
+            }
+
+            Log.LogWarning("Inscription au démarrage annulée : {Root}\\{Key} « {Value} »", entry.Root, entry.SubKey, entry.ValueName);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning(ex, "Annulation impossible : {Root}\\{Key} « {Value} »", entry.Root, entry.SubKey, entry.ValueName);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Désactive une tâche planifiée (et arrête ses instances en cours) via le Planificateur de tâches : réversible en un
+    /// clic (Planificateur de tâches → clic droit → Activer), contrairement à une suppression.
+    /// </summary>
+    private bool DisableTask(string taskPath)
+    {
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service") ?? throw new InvalidOperationException("Planificateur de tâches indisponible");
+            dynamic service = Activator.CreateInstance(type)!;
+            service.Connect();
+            int split = taskPath.LastIndexOf('\\');
+            string folderPath = split <= 0 ? "\\" : taskPath[..split];
+            string name = taskPath[(split + 1)..];
+            dynamic folder = service.GetFolder(folderPath);
+            dynamic task = folder.GetTask(name);
+            task.Enabled = false;
+            try
+            {
+                task.Stop(0);
+            }
+            catch
+            {
+                // aucune instance en cours
+            }
+
+            Log.LogWarning("Tâche planifiée désactivée : {Task}", taskPath);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning(ex, "Désactivation impossible de la tâche {Task}", taskPath);
+            return false;
+        }
+    }
+
+    private static RegistryKey? OpenRoot(string rootLabel)
+    {
+        if (rootLabel.Equals("HKLM", StringComparison.OrdinalIgnoreCase))
+        {
+            return RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        }
+
+        if (rootLabel.Equals(@"HKLM\Software\Classes", StringComparison.OrdinalIgnoreCase))
+        {
+            return RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).OpenSubKey(@"Software\Classes", writable: true);
+        }
+
+        if (rootLabel.StartsWith(@"HKU\", StringComparison.OrdinalIgnoreCase))
+        {
+            return RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64).OpenSubKey(rootLabel[4..], writable: true);
+        }
+
+        return null;
+    }
+
+    // ------------------------------------------------------------------ Journal
+
+    private static string DisplayName(Entry entry) =>
+        entry.Deep?.Service is { } service ? service
+        : entry.Deep is { Kind: PersistenceKind.LibraryEntry or PersistenceKind.ShellCommand } library ? $"{library.Label} ({entry.SubKey.Split('\\').Skip(1).FirstOrDefault()})"
+        : entry.Task is { } task ? task.TaskPath.TrimStart('\\')
+        : entry.FilePath is not null ? entry.ValueName
+        : entry.ValueName.Length > 0 ? entry.ValueName
+        : entry.SubKey.Split('\\').Reverse().Skip(1).FirstOrDefault() ?? entry.SubKey;
+
+    private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max] + "…";
+
+    private void Publish(ActivityKind kind, Severity severity, string title, string detail, string? path, ProcessRecord? writer, ActionTaken action, int score)
+    {
+        Engine.Activity.Publish(new ActivityEvent
+        {
+            Kind = kind,
+            Severity = severity,
+            Title = title,
+            Detail = detail,
+            Path = path,
+            ProcessName = writer?.Name,
+            Pid = writer?.Pid,
+            ShieldId = Id,
+            Action = action,
+            ThreatName = severity >= Severity.High ? "Rempart:Persistence/AutoStart" : null,
+            Score = score
+        });
+    }
+}

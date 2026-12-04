@@ -1,0 +1,921 @@
+﻿using System.Buffers;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using Rempart.Core.Engine.Immune;
+using Rempart.Core.Engine.Rules;
+using Rempart.Core.Models;
+using Rempart.Core.Services;
+using Rempart.Core.Util;
+
+namespace Rempart.Core.Engine;
+
+public sealed class ScanOptions
+{
+    public int MaliciousThreshold { get; init; } = 80;
+    public int SuspiciousThreshold { get; init; } = 50;
+    public bool ScanArchives { get; init; } = true;
+    public long MaxFileSizeBytes { get; init; } = 200L * 1024 * 1024;
+    public bool UseCache { get; init; } = true;
+
+    /// <summary>Lecture du disque en priorité basse (patrouilles des sentinelles) : le reste du PC passe toujours devant.</summary>
+    public bool LowPriorityIo { get; init; }
+
+    public static ScanOptions FromSettings(AppSettings settings, bool useCache = true)
+    {
+        var (malicious, suspicious) = settings.Thresholds;
+        return new ScanOptions
+        {
+            MaliciousThreshold = malicious,
+            SuspiciousThreshold = suspicious,
+            ScanArchives = settings.ScanArchives,
+            MaxFileSizeBytes = settings.MaxFileSizeMB * 1024L * 1024L,
+            UseCache = useCache
+        };
+    }
+}
+
+/// <summary>
+/// Moteur d'analyse multicouche :
+/// exclusions → cache → empreinte (liste blanche / signatures) → règles (Aho-Corasick) → analyse PE → analyse de script
+/// → archives (ZIP / Office) → heuristiques de nom → confiance Authenticode → contexte (Internet, emplacement) → verdict.
+/// </summary>
+public sealed class ScanEngine
+{
+    private const long PatternScanLimit = 48L * 1024 * 1024;
+    private const long PatternScanLimitLarge = 16L * 1024 * 1024;
+    private const int MaxArchiveEntries = 2000;
+    private const long MaxArchiveEntryBytes = 64L * 1024 * 1024;
+    private const long MaxArchiveTotalBytes = 512L * 1024 * 1024;
+    private const int MaxArchiveDepth = 2;
+    private const int MaxScriptBytes = 8 * 1024 * 1024;
+
+    private static readonly HashSet<string> DocLikeExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".txt", ".mp3",
+        ".mp4", ".avi", ".mkv", ".mov", ".zip", ".rar", ".7z", ".rtf", ".csv", ".html", ".htm", ".odt", ".wav", ".invoice"
+    };
+
+    private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private long _filesScanned;
+
+    private sealed record CacheEntry(FileStamp Stamp, ScanResult Result, DateTime CachedUtc);
+
+    public ScanEngine(SignatureDatabase signatures, RuleEngine rules, TrustVerifier trust, ExclusionManager exclusions)
+    {
+        Signatures = signatures;
+        Rules = rules;
+        Trust = trust;
+        Exclusions = exclusions;
+        exclusions.Changed += ClearCache;
+    }
+
+    public SignatureDatabase Signatures { get; set; }
+    public RuleEngine Rules { get; set; }
+
+    /// <summary>Règles YARA (signature-base et règles personnalisées), appliquées aux 16 premiers Mo de chaque contenu.</summary>
+    public Yara.YaraEngine Yara { get; set; } = Engine.Yara.YaraEngine.Empty;
+
+    private const int YaraMaxBytes = 16 * 1024 * 1024;
+
+    private ImmuneMatcher _immune = ImmuneMatcher.Empty;
+
+    /// <summary>Mémoire immunitaire : les anticorps des menaces déjà rencontrées (et vos vaccins).</summary>
+    public ImmuneMatcher Immune
+    {
+        get => _immune;
+        set
+        {
+            _immune = value;
+            ClearCache();
+        }
+    }
+
+    public TrustVerifier Trust { get; }
+    public ExclusionManager Exclusions { get; }
+    public long FilesScanned => Interlocked.Read(ref _filesScanned);
+
+    public void ClearCache() => _cache.Clear();
+
+    public void Invalidate(string path) => _cache.TryRemove(path, out _);
+
+    public bool TryGetCachedClean(string path)
+    {
+        try
+        {
+            return _cache.TryGetValue(path, out var entry) && entry.Result.Verdict == Verdict.Clean &&
+                   FileStamp.TryGet(path, out var stamp) && entry.Stamp == stamp;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public ScanResult ScanFile(string path, ScanOptions options, CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch (Exception ex)
+        {
+            return new ScanResult { Path = path, Error = "Chemin invalide : " + ex.Message };
+        }
+
+        if (Exclusions.IsBuiltInExcluded(full))
+        {
+            return ScanResult.SkippedResult(full, "Dossier Rempart");
+        }
+
+        if (Exclusions.IsPathExcluded(full))
+        {
+            return ScanResult.SkippedResult(full, "Exclu par l'utilisateur");
+        }
+
+        FileInfo fi;
+        try
+        {
+            fi = new FileInfo(full);
+            if (!fi.Exists)
+            {
+                return new ScanResult { Path = full, Error = "Fichier introuvable" };
+            }
+
+            // Fichiers « à la demande » (OneDrive...) : ne jamais forcer leur téléchargement.
+            const FileAttributes recallOnDataAccess = (FileAttributes)0x00400000;
+            const FileAttributes recallOnOpen = (FileAttributes)0x00040000;
+            if ((fi.Attributes & (FileAttributes.Offline | recallOnDataAccess | recallOnOpen)) != 0)
+            {
+                return ScanResult.SkippedResult(full, "Fichier cloud non téléchargé");
+            }
+        }
+        catch (Exception ex)
+        {
+            return new ScanResult { Path = full, Error = ex.Message };
+        }
+
+        // Empreinte d'identité prise AVANT la lecture : un fichier modifié pendant l'analyse sera réanalysé.
+        bool stamped = FileStamp.TryGet(full, out var stamp);
+        if (options.UseCache && stamped && _cache.TryGetValue(full, out var cached) && cached.Stamp == stamp &&
+            (DateTime.UtcNow - cached.CachedUtc).TotalHours < 24)
+        {
+            return cached.Result;
+        }
+
+        var result = new ScanResult { Path = full, Size = fi.Length };
+        var findings = new List<ThreatFinding>();
+        string ext = Path.GetExtension(full).ToLowerInvariant();
+        byte[]? yaraBuffer = null;
+        try
+        {
+            using var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16,
+                FileOptions.SequentialScan);
+            if (options.LowPriorityIo)
+            {
+                FileIoPriority.SetLow(fs.SafeFileHandle);
+            }
+
+            byte[] head = new byte[(int)Math.Min(fs.Length, 0x8010)];
+            fs.ReadExactly(head);
+            var kind = FileTypeDetector.Detect(head, ext, out bool ooxml);
+            result.Kind = kind;
+
+            bool tooBig = fi.Length > options.MaxFileSizeBytes;
+            var state = Rules.NewState();
+            fs.Position = 0;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(1 << 20);
+            var yara = Yara;
+            var immune = _immune;
+            var immuneSession = immune.Begin();
+            int yaraCapacity = yara.RuleCount > 0 || immune.NeedsContent ? (int)Math.Min(fi.Length, YaraMaxBytes) : 0;
+            yaraBuffer = yaraCapacity > 0 ? ArrayPool<byte>.Shared.Rent(yaraCapacity) : null;
+            int yaraFilled = 0;
+            void KeepForYara(int count)
+            {
+                if (yaraBuffer is not null && yaraFilled < yaraCapacity)
+                {
+                    int n = Math.Min(count, yaraCapacity - yaraFilled);
+                    Buffer.BlockCopy(buffer, 0, yaraBuffer, yaraFilled, n);
+                    yaraFilled += n;
+                }
+            }
+
+            try
+            {
+                if (!tooBig)
+                {
+                    using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    long fed = 0;
+                    int read;
+                    while ((read = fs.Read(buffer, 0, 1 << 20)) > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        hasher.AppendData(buffer, 0, read);
+                        KeepForYara(read);
+                        immune.Feed(immuneSession, buffer.AsSpan(0, read));
+                        if (fed < PatternScanLimit)
+                        {
+                            int n = (int)Math.Min(read, PatternScanLimit - fed);
+                            Rules.Feed(state, buffer.AsSpan(0, n));
+                            fed += n;
+                        }
+                    }
+
+                    result.Sha256 = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+                }
+                else
+                {
+                    long fed = 0;
+                    int read;
+                    while (fed < PatternScanLimitLarge && (read = fs.Read(buffer, 0, 1 << 20)) > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        KeepForYara(read);
+                        immune.Feed(immuneSession, buffer.AsSpan(0, read));
+                        Rules.Feed(state, buffer.AsSpan(0, read));
+                        fed += read;
+                    }
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            if (result.Sha256 is not null && Exclusions.IsHashExcluded(result.Sha256))
+            {
+                result.Verdict = Verdict.Clean;
+                result.SkipReason = "Empreinte approuvée par l'utilisateur";
+                result.DurationMs = sw.Elapsed.TotalMilliseconds;
+                Interlocked.Increment(ref _filesScanned);
+                return result;
+            }
+
+            if (result.Sha256 is not null && Signatures.TryLookup(result.Sha256, out string sigName))
+            {
+                findings.Add(new ThreatFinding("HASH.KNOWN", sigName, CategoryFromName(sigName), 100,
+                    "Empreinte d'un logiciel malveillant connu (base de signatures locale)."));
+            }
+
+            findings.AddRange(Rules.Evaluate(state, kind, extension: ext));
+            DropQuotedTestFile(findings, kind, fi.Length);
+
+            PeInfo? pe = null;
+            ulong[]? sections = null;
+            string? scriptText = null;
+            if ((kind & FileKind.PE) != 0)
+            {
+                pe = PeAnalyzer.Parse(fs);
+                if (pe is not null)
+                {
+                    if (immune.NeedsSections && !tooBig)
+                    {
+                        sections = Fragments.SectionHashes(fs, pe);
+                    }
+
+                    findings.AddRange(PeAnalyzer.Analyze(pe, fi.Length, IsHighRiskLocation(full)));
+                    if (pe.IsNativeDriver && !IsUnder(full, Environment.GetFolderPath(Environment.SpecialFolder.Windows)))
+                    {
+                        findings.Add(new ThreatFinding("PE.DRIVER.LOCATION", "Rempart:Heur/Driver.UserLocation", ThreatCategory.Rootkit, 25,
+                            "Pilote noyau situé hors des dossiers système."));
+                    }
+                }
+            }
+
+            if ((kind & FileKind.Script) != 0 && fi.Length <= MaxScriptBytes)
+            {
+                fs.Position = 0;
+                byte[] text = new byte[fs.Length];
+                fs.ReadExactly(text);
+                scriptText = ScriptAnalyzer.DecodeText(text);
+                findings.AddRange(ScriptAnalyzer.Analyze(scriptText, ext));
+            }
+
+            if (!immune.IsEmpty)
+            {
+                findings.AddRange(immune.Evaluate(immuneSession, result.Sha256, full, sections, immune.NeedsSketch ? scriptText : null,
+                    yaraBuffer, yaraFilled, fi.Length, kind));
+            }
+
+            if ((kind & FileKind.Archive) != 0 && options.ScanArchives && !tooBig)
+            {
+                fs.Position = 0;
+                ScanArchive(fs, full, options, ct, 1, findings, result, ooxml);
+            }
+
+            findings.AddRange(NameHeuristics(full));
+
+            TrustInfo? trust = null;
+            bool trustRelevant = (kind & FileKind.PE) != 0 || ext is ".msi" or ".ps1" or ".psm1" or ".vbs" or ".js" or ".cab" or ".cat" or ".appx" or ".msix";
+            if (trustRelevant && (findings.Count > 0 || (kind & FileKind.PE) != 0))
+            {
+                trust = Trust.Verify(full);
+            }
+
+            // Règles YARA : traitées comme des heuristiques, donc inutiles là où les heuristiques ne peuvent pas changer
+            // le verdict (binaire Microsoft, application du Store, logiciel signé ou Program Files hors sensibilité élevée).
+            var location = GetLocationTrust(full);
+            bool readableText = kind == FileKind.Text && FileTypeDetector.IsReadableText(ext);
+            if (yaraBuffer is not null && yaraFilled > 0 && !readableText && YaraCanChangeVerdict(trust, location, options))
+            {
+                var stream = fs;
+                var yaraFindings = yara.Scan(yaraBuffer, yaraFilled, fi.Length, (offset, size) =>
+                {
+                    try
+                    {
+                        var bytes = new byte[size];
+                        stream.Seek(offset, SeekOrigin.Begin);
+                        return stream.Read(bytes, 0, size) == size ? bytes : null;
+                    }
+                    catch
+                    {
+                        return null;
+                    }
+                }, kind);
+                findings.AddRange(yaraFindings);
+                if (yaraFindings.Count > 0 && trust is null && trustRelevant)
+                {
+                    trust = Trust.Verify(full);
+                }
+            }
+
+            int preliminary = findings.Sum(f => f.Score);
+            if (preliminary >= 20 && trust?.Level is not (TrustLevel.Signed or TrustLevel.Microsoft))
+            {
+                if (IsHighRiskLocation(full))
+                {
+                    findings.Add(new ThreatFinding("CTX.LOCATION", "Rempart:Heur/RiskyLocation", ThreatCategory.Heuristic, 10,
+                        "Emplacement à risque (Temp, Téléchargements, Public, Corbeille...)."));
+                }
+
+                if (HasInternetZone(full))
+                {
+                    findings.Add(new ThreatFinding("CTX.MOTW", "Rempart:Heur/DownloadedFromInternet", ThreatCategory.Heuristic, 10,
+                        "Fichier téléchargé depuis Internet (marque du Web)."));
+                }
+            }
+
+            Finalize(result, findings, options, trust, location);
+            immune.Report(result);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            result.Error = "Accès refusé";
+        }
+        catch (IOException ex)
+        {
+            result.Error = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            result.Error = "Erreur d'analyse : " + ex.Message;
+        }
+        finally
+        {
+            if (yaraBuffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(yaraBuffer);
+            }
+        }
+
+        result.DurationMs = sw.Elapsed.TotalMilliseconds;
+        Interlocked.Increment(ref _filesScanned);
+        if (result.Error is null && options.UseCache && stamped)
+        {
+            _cache[full] = new CacheEntry(stamp, result, DateTime.UtcNow);
+            if (_cache.Count > 200_000)
+            {
+                _cache.Clear();
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Le fichier de test EICAR est un petit fichier autonome (68 octets, 128 au plus). Un programme ou un gros document qui
+    /// contient cette phrase (bibliothèque antivirus, PowerShell de Microsoft…) la cite : ce n'est pas le fichier de test.
+    /// </summary>
+    private static void DropQuotedTestFile(List<ThreatFinding> findings, FileKind kind, long length)
+    {
+        if ((kind & FileKind.PE) != 0 || length > 8192)
+        {
+            findings.RemoveAll(f => f.RuleId == "TEST.EICAR");
+        }
+    }
+
+    /// <summary>
+    /// Analyse d'un contenu en mémoire (entrée d'archive, contenu AMSI, assemblage chargé en mémoire...).
+    /// <paramref name="executed"/> : contenu en cours d'EXÉCUTION (AMSI, bloc PowerShell). La tolérance accordée aux textes
+    /// « à lire » ne s'y applique jamais : un script peut très bien être lancé depuis un fichier nommé .txt.
+    /// </summary>
+    public ScanResult ScanBuffer(byte[] data, string virtualName, ScanOptions options, string? container = null, int depth = 0,
+        CancellationToken ct = default, bool executed = false)
+    {
+        var sw = Stopwatch.StartNew();
+        var result = new ScanResult
+        {
+            Path = container ?? virtualName,
+            InnerPath = container is null ? null : virtualName,
+            Size = data.Length,
+            Sha256 = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()
+        };
+
+        if (Exclusions.IsHashExcluded(result.Sha256))
+        {
+            result.SkipReason = "Empreinte approuvée par l'utilisateur";
+            return result;
+        }
+
+        var findings = new List<ThreatFinding>();
+        string ext = Path.GetExtension(virtualName).ToLowerInvariant();
+        var kind = FileTypeDetector.Detect(data.AsSpan(0, Math.Min(data.Length, 0x8010)), ext, out bool ooxml);
+        result.Kind = kind;
+
+        if (Signatures.TryLookup(result.Sha256, out string sigName))
+        {
+            findings.Add(new ThreatFinding("HASH.KNOWN", sigName, CategoryFromName(sigName), 100,
+                "Empreinte d'un logiciel malveillant connu (base de signatures locale)."));
+        }
+
+        var state = Rules.NewState();
+        Rules.Feed(state, data.AsSpan(0, (int)Math.Min(data.Length, PatternScanLimit)));
+        var effectiveKind = kind == FileKind.Unknown && depth == 0 ? FileKind.Script : kind;
+        bool readableText = !executed && kind == FileKind.Text && FileTypeDetector.IsReadableText(ext);
+        findings.AddRange(Rules.Evaluate(state, effectiveKind, extension: executed && FileTypeDetector.IsReadableText(ext) ? "" : ext));
+        DropQuotedTestFile(findings, kind, data.Length);
+        if (executed)
+        {
+            // Script en cours qui CITE un outil Windows détourné : l'outil sera jugé (et bloqué) lui-même à son lancement ;
+            // inutile de mettre en pause le terminal entier.
+            foreach (var f in findings.Where(f => f.RuleId == "DOWNLOADER.LOLBIN"))
+            {
+                f.Score = Math.Min(f.Score, 25);
+            }
+        }
+
+        if (Yara.RuleCount > 0 && !readableText)
+        {
+            findings.AddRange(Yara.Scan(data, Math.Min(data.Length, YaraMaxBytes), data.Length, null, effectiveKind));
+        }
+
+        if ((kind & FileKind.PE) != 0)
+        {
+            using var ms = new MemoryStream(data, writable: false);
+            var pe = PeAnalyzer.Parse(ms);
+            if (pe is not null)
+            {
+                findings.AddRange(PeAnalyzer.Analyze(pe, data.Length, riskyLocation: false));
+            }
+        }
+
+        string? bufferText = null;
+        if (((kind & (FileKind.Script | FileKind.Text)) != 0 && !readableText) || (kind == FileKind.Unknown && depth == 0))
+        {
+            if (data.Length <= MaxScriptBytes)
+            {
+                bufferText = ScriptAnalyzer.DecodeText(data);
+                findings.AddRange(ScriptAnalyzer.Analyze(bufferText, ext.Length == 0 ? ".ps1" : ext));
+            }
+        }
+
+        var immune = _immune;
+        if (!immune.IsEmpty)
+        {
+            var session = immune.Begin();
+            immune.Feed(session, data);
+            ulong[]? sections = null;
+            if ((kind & FileKind.PE) != 0 && immune.NeedsSections)
+            {
+                using var pms = new MemoryStream(data, writable: false);
+                var ppe = PeAnalyzer.Parse(pms);
+                sections = ppe is null ? null : Fragments.SectionHashes(pms, ppe);
+            }
+
+            findings.AddRange(immune.Evaluate(session, result.Sha256, result.Path, sections, immune.NeedsSketch ? bufferText : null,
+                data, Math.Min(data.Length, YaraMaxBytes), data.Length, effectiveKind));
+        }
+
+        if ((kind & FileKind.Archive) != 0 && options.ScanArchives && depth < MaxArchiveDepth)
+        {
+            using var ms = new MemoryStream(data, writable: false);
+            ScanArchive(ms, result.Path, options, ct, depth + 1, findings, result, ooxml);
+        }
+
+        findings.AddRange(NameHeuristics(virtualName));
+
+        // Pour un exécutable extrait d'une archive et jugé suspect : vérifier sa signature sur une copie temporaire.
+        TrustInfo? trust = null;
+        if ((kind & FileKind.PE) != 0 && findings.Sum(f => f.Score) >= options.SuspiciousThreshold)
+        {
+            trust = VerifyBufferTrust(data, ext);
+        }
+
+        Finalize(result, findings, options, trust, LocationTrust.None);
+        immune.Report(result);
+        result.DurationMs = sw.Elapsed.TotalMilliseconds;
+        return result;
+    }
+
+    public enum LocationTrust
+    {
+        None,
+
+        /// <summary>Program Files, Windows : modifiables uniquement par un administrateur.</summary>
+        AdminProtected,
+
+        /// <summary>Applications du Microsoft Store (WindowsApps, SystemApps) : modifiables uniquement par Windows (TrustedInstaller).</summary>
+        StorePackage
+    }
+
+    private static readonly string ProgramFilesDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles).TrimEnd('\\') + "\\";
+    private static readonly string ProgramFilesX86Dir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86).TrimEnd('\\') + "\\";
+    private static readonly string WindowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+
+    /// <summary>Sous-dossiers de Windows inscriptibles par les utilisateurs (souvent détournés) : jamais considérés protégés.</summary>
+    private static readonly string[] WritableWindowsSubdirs =
+    {
+        @"\temp\", @"\tasks\", @"\tracing\", @"\spool\", @"\registration\crmlog", @"\microsoft\crypto\", @"\debug\", @"\com\dmp\"
+    };
+
+    public static bool IsStorePackagePath(string path) =>
+        path.StartsWith(ProgramFilesDir + @"WindowsApps\", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(WindowsDir + @"SystemApps\", StringComparison.OrdinalIgnoreCase);
+
+    public static LocationTrust GetLocationTrust(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return LocationTrust.None;
+        }
+
+        if (IsStorePackagePath(path))
+        {
+            return LocationTrust.StorePackage;
+        }
+
+        if (path.StartsWith(ProgramFilesDir, StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith(ProgramFilesX86Dir, StringComparison.OrdinalIgnoreCase))
+        {
+            return LocationTrust.AdminProtected;
+        }
+
+        if (path.StartsWith(WindowsDir, StringComparison.OrdinalIgnoreCase))
+        {
+            string lower = path.ToLowerInvariant();
+            return WritableWindowsSubdirs.Any(lower.Contains) ? LocationTrust.None : LocationTrust.AdminProtected;
+        }
+
+        return LocationTrust.None;
+    }
+
+    private TrustInfo? VerifyBufferTrust(byte[] data, string ext)
+    {
+        string dir = Path.Combine(RempartPaths.DataRoot, "Temp");
+        string temp = Path.Combine(dir, Guid.NewGuid().ToString("N") + (ext.Length > 0 ? ext : ".bin"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(temp, data);
+            return Trust.Verify(temp);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(temp);
+            }
+            catch
+            {
+                // ignoré
+            }
+        }
+    }
+
+    private void ScanArchive(Stream stream, string container, ScanOptions options, CancellationToken ct, int depth,
+        List<ThreatFinding> findings, ScanResult parent, bool ooxml)
+    {
+        ZipArchive zip;
+        try
+        {
+            zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+        }
+        catch
+        {
+            return;
+        }
+
+        using (zip)
+        {
+            int count = 0;
+            long total = 0;
+            ScanResult? worst = null;
+            bool macroFound = false;
+            foreach (var entry in zip.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (++count > MaxArchiveEntries)
+                {
+                    break;
+                }
+
+                if (string.IsNullOrEmpty(entry.Name) || entry.Length == 0)
+                {
+                    continue;
+                }
+
+                string entryExt = Path.GetExtension(entry.Name).ToLowerInvariant();
+                bool isVba = entry.Name.Equals("vbaProject.bin", StringComparison.OrdinalIgnoreCase);
+                bool isRels = ooxml && entry.FullName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase);
+                bool interesting = isVba || isRels || FileTypeDetector.IsInteresting(entry.Name) ||
+                                   (entry.Length <= 4 * 1024 * 1024 && entryExt is "" or ".bin" or ".tmp" or ".dat" or ".txt");
+                if (ooxml && !isVba && !isRels && entryExt is ".xml" or ".png" or ".jpeg" or ".jpg" or ".emf" or ".wmf")
+                {
+                    continue;
+                }
+
+                if (!interesting || entry.Length > MaxArchiveEntryBytes)
+                {
+                    continue;
+                }
+
+                if (total + entry.Length > MaxArchiveTotalBytes)
+                {
+                    break;
+                }
+
+                byte[] data;
+                try
+                {
+                    using var es = entry.Open();
+                    using var ms = new MemoryStream((int)Math.Min(entry.Length, int.MaxValue));
+                    es.CopyTo(ms);
+                    // Tampon de taille exacte : pas de seconde copie (jusqu'à 64 Mo par entrée).
+                    data = ms.Length == ms.Capacity ? ms.GetBuffer() : ms.ToArray();
+                }
+                catch
+                {
+                    if (FileTypeDetector.ExecutableExtensions.Contains(entryExt))
+                    {
+                        findings.Add(new ThreatFinding("ARCHIVE.PROTECTED.EXEC", "Rempart:Heur/ProtectedArchive.Executable",
+                            ThreatCategory.Dropper, 25,
+                            $"Archive protégée par mot de passe contenant un exécutable ({entry.Name}) : technique d'évasion courante."));
+                    }
+
+                    continue;
+                }
+
+                total += data.Length;
+
+                if (isVba)
+                {
+                    if (!macroFound)
+                    {
+                        macroFound = true;
+                        findings.Add(new ThreatFinding("DOC.MACRO", "Rempart:Heur/Document.Macro", ThreatCategory.Trojan, 10,
+                            "Document contenant des macros VBA."));
+                    }
+
+                    var vbaState = Rules.NewState();
+                    Rules.Feed(vbaState, data);
+                    findings.AddRange(Rules.Evaluate(vbaState, FileKind.Document));
+                    continue;
+                }
+
+                if (isRels)
+                {
+                    string rels = Encoding.UTF8.GetString(data).ToLowerInvariant();
+                    if (rels.Contains("attachedtemplate") && (rels.Contains("http://") || rels.Contains("https://") || rels.Contains("file://")))
+                    {
+                        findings.Add(new ThreatFinding("DOC.REMOTETEMPLATE", "Rempart:Exploit/RemoteTemplateInjection", ThreatCategory.Exploit, 55,
+                            "Document chargeant un modèle distant (injection de modèle)."));
+                    }
+
+                    if (rels.Contains("targetmode=\"external\"") && (rels.Contains("mhtml:") || rels.Contains("!x-usc:") || rels.Contains("ms-msdt")))
+                    {
+                        findings.Add(new ThreatFinding("DOC.EXTERNALOLE", "Rempart:Exploit/ExternalOleObject", ThreatCategory.Exploit, 80,
+                            "Objet OLE externe malveillant (MHTML / MSDT)."));
+                    }
+
+                    continue;
+                }
+
+                var inner = ScanBuffer(data, entry.FullName, options, container, depth, ct);
+                if (inner.Score > 0 && (worst is null || inner.Score > worst.Score))
+                {
+                    worst = inner;
+                }
+            }
+
+            if (worst is not null && worst.Score > 0)
+            {
+                parent.InnerPath = worst.InnerPath;
+                var top = worst.Findings.OrderByDescending(f => f.Score).FirstOrDefault();
+                findings.Add(new ThreatFinding("ARCHIVE.CONTENT", worst.ThreatName ?? top?.Name ?? "Rempart:Heur/ArchiveContent",
+                    worst.Category == ThreatCategory.None ? ThreatCategory.Heuristic : worst.Category, worst.Score,
+                    $"Contenu de l'archive « {worst.InnerPath} » : {top?.Description ?? "éléments suspects"}"));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Vrai si des résultats YARA (heuristiques) pourraient modifier le verdict, d'après les réductions appliquées par
+    /// <see cref="Finalize"/> : Microsoft / Store → heuristiques ignorées ; signé ou Program Files → plafonnées à 45.
+    /// </summary>
+    private static bool YaraCanChangeVerdict(TrustInfo? trust, LocationTrust location, ScanOptions options)
+    {
+        if (trust?.Level == TrustLevel.InvalidSignature)
+        {
+            return true;
+        }
+
+        if (trust?.Level == TrustLevel.Microsoft || location == LocationTrust.StorePackage)
+        {
+            return false;
+        }
+
+        bool capped = trust?.Level == TrustLevel.Signed || location == LocationTrust.AdminProtected;
+        // Plafonné à 45 : utile seulement si ce plafond suffit à atteindre le seuil « suspect » (sensibilité Élevée ou Maximale).
+        return !capped || options.SuspiciousThreshold <= HeuristicCap;
+    }
+
+    private const int HeuristicCap = 45;
+
+    private void Finalize(ScanResult result, List<ThreatFinding> findings, ScanOptions options, TrustInfo? trust, LocationTrust location)
+    {
+        result.Trust = trust?.Level ?? TrustLevel.Unknown;
+        result.Signer = trust?.Signer;
+
+        if (trust?.Level == TrustLevel.InvalidSignature)
+        {
+            findings.Add(new ThreatFinding("TRUST.INVALID", "Rempart:Heur/InvalidSignature", ThreatCategory.Trojan, 30,
+                "Signature numérique invalide : " + (trust.Detail ?? "fichier altéré")));
+        }
+
+        bool IsDefinitive(ThreatFinding f) => f.RuleId == "HASH.KNOWN" || Rules.IsDefinitive(f.RuleId) ||
+                                              ImmuneMatcher.IsDefinitiveRule(f.RuleId) ||
+                                              (f.RuleId == "ARCHIVE.CONTENT" && f.Score >= 100);
+
+        // Les reconnaissances floues de la mémoire immunitaire sont traitées comme les règles YARA : la plus forte compte,
+        // et elles restent soumises à la confiance (signature, emplacement protégé) comme toute heuristique.
+        static bool IsYara(ThreatFinding f) => f.RuleId.StartsWith("YARA.", StringComparison.Ordinal) || ImmuneMatcher.IsImmuneRule(f.RuleId);
+
+        int definitive = findings.Where(IsDefinitive).Select(f => f.Score).DefaultIfEmpty(0).Max();
+        // Règles YARA : la plus forte compte entièrement, chaque règle supplémentaire n'ajoute que 10 points (20 au plus) —
+        // plusieurs règles « avertissement » qui se recoupent ne doivent pas suffire, à elles seules, à mettre un fichier en quarantaine.
+        var yaraScores = findings.Where(f => IsYara(f) && !IsDefinitive(f)).Select(f => f.Score).OrderByDescending(s => s).ToList();
+        int yara = yaraScores.Count == 0 ? 0 : yaraScores[0] + Math.Min(20, 10 * (yaraScores.Count - 1));
+        int heuristic = findings.Where(f => !IsDefinitive(f) && !IsYara(f)).Sum(f => f.Score) + yara;
+
+        switch (result.Trust)
+        {
+            case TrustLevel.Microsoft:
+                heuristic = 0;
+                if (!findings.Any(f => f.RuleId == "HASH.KNOWN"))
+                {
+                    definitive = 0;
+                }
+
+                break;
+            case TrustLevel.Signed:
+                heuristic = Math.Min(45, (int)Math.Round(heuristic * 0.3));
+                break;
+        }
+
+        // Emplacements protégés : les heuristiques seules n'y déclenchent jamais d'alerte.
+        if (result.Trust != TrustLevel.InvalidSignature)
+        {
+            if (location == LocationTrust.StorePackage)
+            {
+                heuristic = 0;
+            }
+            else if (location == LocationTrust.AdminProtected)
+            {
+                heuristic = Math.Min(45, (int)Math.Round(heuristic * 0.5));
+            }
+        }
+
+        result.Score = Math.Min(100, definitive + heuristic);
+        result.Findings = findings.OrderByDescending(f => f.Score).ToList();
+        result.Verdict = result.Score >= options.MaliciousThreshold
+            ? Verdict.Malicious
+            : result.Score >= options.SuspiciousThreshold ? Verdict.Suspicious : Verdict.Clean;
+
+        if (result.Verdict != Verdict.Clean)
+        {
+            var top = result.Findings.FirstOrDefault(IsDefinitive) ??
+                      result.Findings.FirstOrDefault(f => !f.RuleId.StartsWith("CTX.", StringComparison.Ordinal)) ??
+                      result.Findings.FirstOrDefault();
+            result.ThreatName = top?.Name ?? "Rempart:Heur/Suspicious.Generic";
+            result.Category = top?.Category ?? ThreatCategory.Heuristic;
+            if (top is not null && top.Score < result.Score && top.RuleId.StartsWith("PE.", StringComparison.Ordinal))
+            {
+                result.ThreatName = "Rempart:Heur/Suspicious.Multi";
+            }
+        }
+    }
+
+    private static IEnumerable<ThreatFinding> NameHeuristics(string path)
+    {
+        string name = Path.GetFileName(path);
+        if (name.Contains('‮'))
+        {
+            yield return new ThreatFinding("NAME.RTLO", "Rempart:Heur/RTLO.Spoofing", ThreatCategory.Trojan, 60,
+                "Nom de fichier inversé par un caractère Unicode RTLO (extension falsifiée).");
+        }
+
+        string ext = Path.GetExtension(name);
+        if (!FileTypeDetector.ExecutableExtensions.Contains(ext))
+        {
+            yield break;
+        }
+
+        string withoutExt = Path.GetFileNameWithoutExtension(name);
+        string inner = Path.GetExtension(withoutExt.TrimEnd());
+        bool isShortcut = ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase);
+        // Windows nomme lui-même ses raccourcis « fichier.zip.lnk » (dossier Récents, Bureau...) : pour un raccourci,
+        // la double extension est normale dans « Récents » et seulement un indice faible ailleurs.
+        bool windowsRecent = path.Contains(@"\Microsoft\Windows\Recent\", StringComparison.OrdinalIgnoreCase);
+        if (DocLikeExtensions.Contains(inner) && !(isShortcut && windowsRecent))
+        {
+            yield return new ThreatFinding("NAME.DOUBLEEXT", "Rempart:Heur/DoubleExtension", ThreatCategory.Trojan, isShortcut ? 25 : 50,
+                $"Double extension trompeuse ({inner}{ext}) : le fichier se fait passer pour un document.");
+        }
+
+        if (withoutExt.Length != withoutExt.TrimEnd().Length && withoutExt.Length - withoutExt.TrimEnd().Length >= 3)
+        {
+            yield return new ThreatFinding("NAME.PADDING", "Rempart:Heur/ExtensionPadding", ThreatCategory.Trojan, 30,
+                "Espaces multiples avant l'extension pour la masquer.");
+        }
+    }
+
+    public static bool IsHighRiskLocation(string path)
+    {
+        string p = path.ToLowerInvariant();
+        return p.Contains(@"\appdata\local\temp\") || p.Contains(@"\downloads\") || p.Contains(@"\users\public\") ||
+               p.Contains(@"\$recycle.bin\") || p.Contains(@"\windows\temp\") || p.Contains(@"\appdata\roaming\") ||
+               p.Contains(@"\inetcache\") || p.Contains(@"\content.outlook\");
+    }
+
+    public static bool HasInternetZone(string path)
+    {
+        try
+        {
+            string ads = path + ":Zone.Identifier";
+            if (!File.Exists(ads))
+            {
+                return false;
+            }
+
+            string content = File.ReadAllText(ads);
+            return content.Contains("ZoneId=3", StringComparison.OrdinalIgnoreCase) ||
+                   content.Contains("ZoneId=4", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsUnder(string path, string folder) =>
+        !string.IsNullOrEmpty(folder) && path.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+
+    private static ThreatCategory CategoryFromName(string name)
+    {
+        string n = name.ToLowerInvariant();
+        if (n.Contains("test/"))
+        {
+            return ThreatCategory.Test;
+        }
+
+        if (n.Contains("ransom"))
+        {
+            return ThreatCategory.Ransomware;
+        }
+
+        if (n.Contains("stealer") || n.Contains("redline") || n.Contains("lumma") || n.Contains("vidar"))
+        {
+            return ThreatCategory.Infostealer;
+        }
+
+        if (n.Contains("rat") || n.Contains("backdoor"))
+        {
+            return ThreatCategory.Backdoor;
+        }
+
+        return ThreatCategory.Trojan;
+    }
+}

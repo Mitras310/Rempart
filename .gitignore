@@ -1,0 +1,32 @@
+bin/
+obj/
+artifacts/
+dist/
+dist-driver/
+publish/
+.vs/
+*.user
+*.suo
+*_wpftmp.csproj
+
+# Clés et certificats : jamais dans le dépôt
+*.pfx
+*.p12
+*.pvk
+*.snk
+*.key
+*.pem
+
+# Programmes compilés et paquets
+*.exe
+*.dll
+*.sys
+*.msi
+*.zip
+*.7z
+
+# Base de signatures téléchargée (régénérée par scripts\build.ps1)
+*.rybin
+
+# Notes privées
+docs/etude-microsoft-store.md

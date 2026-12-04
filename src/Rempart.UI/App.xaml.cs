@@ -1,0 +1,127 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
+using Rempart.Core.Models;
+using Rempart.UI.Services;
+using Rempart.UI.ViewModels;
+
+namespace Rempart.UI;
+
+public partial class App : Application
+{
+    private const string MutexName = @"Local\Rempart.UI.Instance";
+    private const string ShowEventName = @"Local\Rempart.UI.Show";
+
+    private Mutex? _mutex;
+    private EventWaitHandle? _showEvent;
+    private TrayIcon? _tray;
+    private MainViewModel? _vm;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        DispatcherUnhandledException += OnUnhandledException;
+
+        int snapshotIndex = Array.FindIndex(e.Args, a => a.Equals("--snapshot", StringComparison.OrdinalIgnoreCase));
+        if (snapshotIndex >= 0)
+        {
+            string dir = snapshotIndex + 1 < e.Args.Length ? e.Args[snapshotIndex + 1] : Path.Combine(Path.GetTempPath(), "rempart-snapshots");
+            SnapshotRenderer.Run(dir);
+            Shutdown();
+            return;
+        }
+
+        if (e.Args.Any(a => a.Equals("--maintenance", StringComparison.OrdinalIgnoreCase)))
+        {
+            // Arrêt autorisé de la protection (installation, désinstallation) : indépendant de l'interface déjà ouverte.
+            ThemeManager.ApplySaved();
+            _ = Dispatcher.InvokeAsync(async () => Shutdown(await MaintenanceMode.RunAsync()));
+            return;
+        }
+
+        _mutex = new Mutex(true, MutexName, out bool firstInstance);
+        if (!firstInstance)
+        {
+            // Une interface est déjà ouverte : on lui demande de s'afficher.
+            try
+            {
+                using var existing = EventWaitHandle.OpenExisting(ShowEventName);
+                existing.Set();
+            }
+            catch
+            {
+                // ignoré
+            }
+
+            Shutdown();
+            return;
+        }
+
+        bool demo = e.Args.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase));
+        bool startHidden = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+        ThemeManager.ApplySaved();
+
+        _vm = new MainViewModel(demo);
+        var window = new MainWindow { DataContext = _vm };
+        MainWindow = window;
+        _tray = new TrayIcon(window, _vm);
+
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        var listener = new Thread(() =>
+        {
+            while (_showEvent.WaitOne())
+            {
+                Dispatcher.BeginInvoke(window.ShowAndActivate);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "Rempart UI activation"
+        };
+        listener.Start();
+
+        if (!startHidden)
+        {
+            window.Show();
+        }
+
+        _vm.Start();
+    }
+
+    private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Rempart");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "ui-errors.log"), $"{DateTime.Now:O} {e.Exception}{Environment.NewLine}");
+        }
+        catch
+        {
+            // ignoré
+        }
+
+        _vm?.ShowToast("Erreur inattendue", e.Exception.Message, Severity.High);
+        e.Handled = true;
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _tray?.Dispose();
+        _vm?.Client.Dispose();
+        _showEvent?.Dispose();
+        try
+        {
+            _mutex?.ReleaseMutex();
+        }
+        catch
+        {
+            // ignoré
+        }
+
+        base.OnExit(e);
+    }
+}

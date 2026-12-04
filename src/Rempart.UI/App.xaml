@@ -1,0 +1,39 @@
+<Application x:Class="Rempart.UI.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:inf="clr-namespace:Rempart.UI.Infrastructure"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme/Colors.xaml" />
+                <ResourceDictionary Source="Theme/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <inf:BoolToVisibilityConverter x:Key="BoolToVis" />
+            <inf:InverseBoolConverter x:Key="InvBool" />
+            <inf:NullToVisibilityConverter x:Key="NullToVis" />
+            <inf:CountToVisibilityConverter x:Key="CountToVis" />
+            <inf:EqualsToBoolConverter x:Key="EqBool" />
+            <inf:EqualsToVisibilityConverter x:Key="EqVis" />
+            <inf:SeverityToBrushConverter x:Key="SevBrush" />
+            <inf:ActivityGlyphConverter x:Key="ActGlyph" />
+            <inf:ProtectionStateToBrushConverter x:Key="StateBrush" />
+            <inf:ProtectionStateToGlyphConverter x:Key="StateGlyph" />
+            <inf:ProtectionStateToColorConverter x:Key="StateColor" />
+            <inf:ShieldStatusToBrushConverter x:Key="ShieldBrush" />
+            <inf:ShieldStatusToTextConverter x:Key="ShieldText" />
+            <inf:VerdictToBrushConverter x:Key="VerdictBrush" />
+            <inf:VerdictToTextConverter x:Key="VerdictText" />
+            <inf:ActionToTextConverter x:Key="ActionText" />
+            <inf:TrustToTextConverter x:Key="TrustText" />
+            <inf:TrustToBrushConverter x:Key="TrustBrush" />
+            <inf:TimeAgoConverter x:Key="TimeAgo" />
+            <inf:LocalTimeConverter x:Key="LocalTime" />
+            <inf:NumberConverter x:Key="Num" />
+            <inf:BytesConverter x:Key="Bytes" />
+            <inf:FileNameConverter x:Key="FileName" />
+            <inf:ExclusionTypeToTextConverter x:Key="ExclType" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

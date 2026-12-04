@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Rempart.LabSim : banc d'essai INOFFENSIF à exécuter uniquement dans la VM de test.
+    Il imite les comportements des logiciels malveillants (sans charge malveillante) et mesure la réaction de Rempart.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Rempart.LabSim</RootNamespace>
+    <AssemblyName>Rempart.LabSim</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Rempart.Core\Rempart.Core.csproj" />
+  </ItemGroup>
+
+</Project>

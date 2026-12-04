@@ -1,0 +1,443 @@
+﻿<UserControl x:Class="Rempart.UI.Views.SentinelsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <!-- Pastille à cocher : territoire ou type de fichier -->
+        <Style x:Key="Chip" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="Margin" Value="0,0,12,12" />
+            <Setter Property="Width" Value="316" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" CornerRadius="12" Background="{StaticResource Card2Brush}" BorderBrush="{StaticResource BorderStrongBrush}"
+                                BorderThickness="1" Padding="14,12" MinHeight="84">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" />
+                                    <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,8,0" />
+                                    <TextBlock x:Name="StatusText" Text="{Binding Status}" FontSize="11.5" Margin="0,5,0,0" Foreground="{DynamicResource AccentBrush}"
+                                               Visibility="Collapsed" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Border x:Name="Box" Grid.Column="1" Width="20" Height="20" CornerRadius="6" BorderThickness="1.5" VerticalAlignment="Top"
+                                        BorderBrush="{StaticResource BorderStrongBrush}">
+                                    <TextBlock x:Name="Mark" Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="11" Foreground="#FF061018" Visibility="Collapsed" />
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Mark" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="StatusText" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Tuile de mode -->
+        <Style x:Key="ModeTile" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Margin" Value="0,0,12,12" />
+            <Setter Property="Width" Value="316" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="14" Background="{StaticResource Card2Brush}" BorderBrush="{StaticResource BorderStrongBrush}"
+                                BorderThickness="1" Padding="16,14" MinHeight="152">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
+                                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="16" Foreground="{DynamicResource AccentBrush}" />
+                                    </Border>
+                                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14.5" Foreground="{StaticResource TextBrush}" />
+                                        <TextBlock Text="{Binding Inspiration}" FontSize="11.5" FontStyle="Italic" Foreground="{StaticResource TextMutedBrush}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <TextBlock Text="{Binding Description}" Style="{StaticResource Body}" FontSize="12.5" Margin="0,10,0,0" />
+                                <TextBlock Text="{Binding Impact}" FontSize="11.5" FontWeight="SemiBold" Margin="0,8,0,0" Foreground="{DynamicResource AccentBrush}" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHoverBrush}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="GuideTitle" TargetType="TextBlock" BasedOn="{StaticResource CardTitle}">
+            <Setter Property="Margin" Value="0,18,0,4" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="32,18,32,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <TextBlock Text="Sentinelles" Style="{StaticResource PageTitle}" />
+            <TextBlock Text="Vos globules blancs : des gardiennes qui patrouillent dans le PC et examinent les fichiers, sans jamais vous gêner."
+                       Style="{StaticResource PageSubtitle}" />
+        </StackPanel>
+
+        <!-- ============================================== État -->
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,0" Padding="22,18">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="HeroIcon" Width="56" Height="56" CornerRadius="17" Background="{DynamicResource AccentSoftBrush}">
+                    <TextBlock Text="&#xE902;" Style="{StaticResource Icon}" FontSize="25" Foreground="{DynamicResource AccentBrush}" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="18,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding StateText}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding SquadText}" Style="{StaticResource Body}" Margin="0,3,0,0" />
+                    <TextBlock Text="{Binding ImpactText}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Margin="0,0,26,0">
+                        <TextBlock Text="{Binding FilesExamined}" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                        <TextBlock Text="examinés" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,26,0" ToolTip="Fichiers déjà connus et inchangés : ils ne sont pas relus à chaque ronde">
+                        <TextBlock Text="{Binding MemorySize}" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                        <TextBlock Text="en mémoire" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,26,0" ToolTip="Empreintes des menaces isolées, recherchées à l'identique partout ailleurs">
+                        <TextBlock Text="{Binding Antibodies}" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                        <TextBlock Text="signatures" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,28,0">
+                        <TextBlock Text="{Binding ThreatsFound}" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                        <TextBlock Text="menaces" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
+                    </StackPanel>
+                    <ToggleButton Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled, Mode=TwoWay}" ToolTip="Déployer ou rappeler les sentinelles" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ============================================== Onglets -->
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,16,0,14">
+            <RadioButton Style="{StaticResource Segment}" Content="En patrouille" GroupName="SentinelTab"
+                         IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=patrol, Mode=TwoWay}" />
+            <RadioButton Style="{StaticResource Segment}" Content="Nombre et rythme" GroupName="SentinelTab"
+                         IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=mode, Mode=TwoWay}" />
+            <RadioButton Style="{StaticResource Segment}" Content="Où et quoi" GroupName="SentinelTab"
+                         IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=zones, Mode=TwoWay}" />
+            <RadioButton Style="{StaticResource Segment}" GroupName="SentinelTab"
+                         IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=suspects, Mode=TwoWay}">
+                <TextBlock><Run Text="À examiner (" /><Run Text="{Binding SuspectCount, Mode=OneWay}" /><Run Text=")" /></TextBlock>
+            </RadioButton>
+            <RadioButton Style="{StaticResource Segment}" Content="Comment ça marche" GroupName="SentinelTab"
+                         IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=guide, Mode=TwoWay}" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
+            <Grid Margin="0,0,0,24">
+
+                <!-- ====================================== En patrouille -->
+                <StackPanel Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=patrol}">
+                    <Border CornerRadius="14" Background="{StaticResource WarningSoftBrush}" BorderBrush="{StaticResource WarningBrush}" BorderThickness="1"
+                            Padding="18,12" Margin="0,0,0,12" Visibility="{Binding HasDanger, Converter={StaticResource BoolToVis}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" FontSize="19" Foreground="{StaticResource WarningBrush}" VerticalAlignment="Top" />
+                            <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                                <TextBlock Text="Signal de danger" FontWeight="SemiBold" FontSize="13.5" />
+                                <TextBlock Text="Une menace vient d'être neutralisée ici : les sentinelles y examinent tout, avec des renforts pendant 10 minutes."
+                                           Style="{StaticResource Body}" />
+                                <TextBlock Text="{Binding DangerText}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <ItemsControl ItemsSource="{Binding Squad}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border x:Name="Card" Style="{StaticResource Card}" Padding="18,14" Margin="0,0,0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="170" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Width="42" Height="42">
+                                            <Ellipse x:Name="Disc" Fill="{DynamicResource AccentSoftBrush}" />
+                                            <TextBlock x:Name="Mark" Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="17" Foreground="{DynamicResource AccentBrush}" />
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Info.Name}" FontWeight="SemiBold" FontSize="14.5" />
+                                            <TextBlock Text="{Binding Info.Role}" Style="{StaticResource Caption}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Margin="10,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="StateLine" Text="{Binding Info.State}" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Where}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}"
+                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Where}" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="3" VerticalAlignment="Center">
+                                            <TextBlock HorizontalAlignment="Right" FontSize="13">
+                                                <Run Text="{Binding Examined, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" examinés" Foreground="{StaticResource TextMutedBrush}" />
+                                            </TextBlock>
+                                            <TextBlock HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource DangerBrush}" Margin="0,2,0,0"
+                                                       Visibility="{Binding Info.ThreatsFound, Converter={StaticResource CountToVis}}">
+                                                <Run Text="{Binding Info.ThreatsFound, Mode=OneWay}" /><Run Text=" menace(s) trouvée(s)" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Info.Alert}" Value="True">
+                                        <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource WarningBrush}" />
+                                        <Setter TargetName="Disc" Property="Fill" Value="{StaticResource WarningSoftBrush}" />
+                                        <Setter TargetName="Mark" Property="Foreground" Value="{StaticResource WarningBrush}" />
+                                        <Setter TargetName="StateLine" Property="Foreground" Value="{StaticResource WarningBrush}" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Border Style="{StaticResource Card}" Padding="28" Visibility="{Binding Squad.Count, Converter={StaticResource CountToVis}, ConverterParameter=invert}">
+                        <TextBlock Text="Aucune sentinelle en patrouille. Activez-les avec l'interrupteur en haut à droite." Style="{StaticResource Body}" HorizontalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="{Binding LoadText}" Style="{StaticResource Caption}" Margin="4,4,0,0" />
+                </StackPanel>
+
+                <!-- ====================================== Nombre et rythme -->
+                <StackPanel Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=mode}">
+                    <TextBlock Text="Choisissez un mode : il fixe le nombre de sentinelles et leur effort. Plus elles sont nombreuses et rapides, plus vite tout est examiné, et plus le processeur travaille."
+                               Style="{StaticResource Body}" Margin="0,0,0,14" />
+                    <ItemsControl ItemsSource="{Binding Modes}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource ModeTile}" CommandParameter="{Binding}"
+                                        Command="{Binding DataContext.SelectModeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Border Style="{StaticResource Card}" Margin="0,4,12,0" Visibility="{Binding IsCustom, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="Votre réglage" Style="{StaticResource CardTitle}" />
+                            <Grid Margin="0,14,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="210" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="90" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="38" />
+                                    <RowDefinition Height="38" />
+                                    <RowDefinition Height="38" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Nombre de sentinelles" VerticalAlignment="Center" />
+                                <Slider Grid.Column="1" Style="{StaticResource AccentSlider}" Minimum="1" Maximum="{Binding MaxCount, Mode=OneWay}" Value="{Binding Count, Mode=TwoWay}"
+                                        TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2" Text="{Binding Count, StringFormat=0}" FontWeight="SemiBold" FontSize="15" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="1" Text="Rythme de chacune" VerticalAlignment="Center" ToolTip="Part de son temps passée à travailler ; le reste est du repos" />
+                                <Slider Grid.Row="1" Grid.Column="1" Style="{StaticResource AccentSlider}" Minimum="5" Maximum="80" Value="{Binding Pace, Mode=TwoWay}"
+                                        TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding Pace, StringFormat={}{0:0} %}" FontWeight="SemiBold" FontSize="15" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="2" Text="Patience" VerticalAlignment="Center" />
+                                <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ToggleButton Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OnlyWhenCalm, Mode=TwoWay}" />
+                                    <TextBlock Text="Ne patrouiller que lorsque le PC est au calme et branché" Style="{StaticResource Body}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Margin="0,12,12,0" Padding="20,16">
+                        <StackPanel>
+                            <TextBlock Text="{Binding ImpactText}" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap" />
+                            <ProgressBar Style="{StaticResource Progress}" Minimum="0" Maximum="100" Value="{Binding ImpactValue, Mode=OneWay}" Margin="0,10,0,8" />
+                            <TextBlock Text="C'est un plafond. Les sentinelles ralentissent dès que vos programmes travaillent, s'arrêtent si le PC est saturé, lisent le disque en basse priorité et vont deux fois moins vite sur batterie."
+                                       Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ====================================== Où et quoi -->
+                <StackPanel Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=zones}">
+                    <TextBlock Text="Où les déployer" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Text="Cochez les endroits où elles patrouillent. Les zones sensibles sont refaites toutes les 5 minutes, les autres toutes les heures (seuls les fichiers nouveaux ou modifiés sont relus)."
+                               Style="{StaticResource Body}" Margin="0,4,0,12" />
+                    <ItemsControl ItemsSource="{Binding Zones}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <ToggleButton Style="{StaticResource Chip}" IsChecked="{Binding IsOn, Mode=TwoWay}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <ItemsControl ItemsSource="{Binding CustomFolders}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SubCard}" Padding="14,8" Margin="0,0,12,8">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Retirer" CommandParameter="{Binding}"
+                                                Command="{Binding DataContext.RemoveFolderCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                        <TextBlock Text="{Binding}" FontFamily="{StaticResource MonoFont}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Command="{Binding AddFolderCommand}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0" />
+                            <TextBlock Text="Ajouter un dossier" />
+                        </StackPanel>
+                    </Button>
+
+                    <TextBlock Text="Quoi examiner" Style="{StaticResource SectionTitle}" Margin="0,26,0,0" />
+                    <TextBlock Text="Près d'une menace, elles examinent toujours tous les fichiers, quel que soit ce choix." Style="{StaticResource Body}" Margin="0,4,0,12" />
+                    <ItemsControl ItemsSource="{Binding FileGroups}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <ToggleButton Style="{StaticResource Chip}" IsChecked="{Binding IsOn, Mode=TwoWay}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- ====================================== À examiner -->
+                <StackPanel Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=suspects}">
+                    <TextBlock Text="Des fichiers inhabituels, sans certitude. Ils ne sont pas bloqués et ne déclenchent aucune alerte : prenez votre temps. Si vous ne savez pas, laissez-les ici."
+                               Style="{StaticResource Body}" Margin="0,0,0,14" />
+                    <ItemsControl ItemsSource="{Binding Suspects}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Card}" Padding="18,14" Margin="0,0,0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Width="42" Height="42" VerticalAlignment="Top">
+                                            <Ellipse Fill="{StaticResource WarningSoftBrush}" />
+                                            <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="17" Foreground="{StaticResource WarningBrush}" />
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" Margin="14,0">
+                                            <TextBlock TextTrimming="CharacterEllipsis">
+                                                <Run Text="{Binding Path, Mode=OneWay, Converter={StaticResource FileName}}" FontWeight="SemiBold" FontSize="14" />
+                                                <Run Text="{Binding Score, Mode=OneWay, StringFormat=soupçon {0} %}" Foreground="{StaticResource WarningBrush}" FontSize="12" />
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding Reason}" Style="{StaticResource Body}" Margin="0,2,0,0" />
+                                            <TextBlock Text="{Binding Path}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"
+                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" Margin="0,4,0,0" />
+                                            <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0">
+                                                <Run Text="Trouvé par " /><Run Text="{Binding Sentinel, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding FoundUtc, Mode=OneWay, Converter={StaticResource TimeAgo}}" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource SecondaryButton}" Content="Isoler" Margin="0,0,8,0" CommandParameter="{Binding}"
+                                                    Command="{Binding DataContext.IsolateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                            <Button Style="{StaticResource SecondaryButton}" Content="Faire confiance" Margin="0,0,4,0" CommandParameter="{Binding}"
+                                                    Command="{Binding DataContext.TrustCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                            <Button Style="{StaticResource GhostButton}" Content="Ignorer" CommandParameter="{Binding}"
+                                                    Command="{Binding DataContext.IgnoreCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                            <Button Style="{StaticResource GhostButton}" ToolTip="Ouvrir l'emplacement" CommandParameter="{Binding}"
+                                                    Command="{Binding DataContext.OpenLocationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                                                <TextBlock Text="&#xE838;" Style="{StaticResource Icon}" FontSize="14" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Border Style="{StaticResource Card}" Padding="28" Visibility="{Binding SuspectCount, Converter={StaticResource CountToVis}, ConverterParameter=invert}">
+                        <TextBlock Text="Rien à examiner." Style="{StaticResource Body}" HorizontalAlignment="Center" />
+                    </Border>
+                </StackPanel>
+
+                <!-- ====================================== Comment ça marche -->
+                <Border Style="{StaticResource Card}" Padding="28,24" Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=guide}">
+                    <StackPanel MaxWidth="860" HorizontalAlignment="Left">
+                        <TextBlock Text="À quoi servent les sentinelles ?" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Style="{StaticResource Body}" Margin="0,6,0,0"
+                                   Text="Les boucliers de Rempart réagissent quand quelque chose se passe : un fichier arrive, un programme démarre. Les sentinelles, elles, cherchent activement ce qui dort déjà dans le PC. Comme les globules blancs, elles circulent en permanence, reconnaissent l'intrus, préviennent les autres et se souviennent." />
+
+                        <TextBlock Text="Pour commencer (30 secondes)" Style="{StaticResource GuideTitle}" />
+                        <TextBlock Style="{StaticResource Body}" Text="1.  Rien à faire : elles sont déjà en patrouille, en mode Homéostasie." />
+                        <TextBlock Style="{StaticResource Body}" Text="2.  « Nombre et rythme » : choisissez un mode. Homéostasie convient à presque tout le monde, Hibernation aux petits PC, Meute aux PC puissants, Nocturne si vous laissez le PC allumé, Fièvre si vous pensez être infecté." />
+                        <TextBlock Style="{StaticResource Body}" Text="3.  « Où et quoi » : cochez les endroits et les types de fichiers. Vous pouvez ajouter vos propres dossiers." />
+                        <TextBlock Style="{StaticResource Body}" Text="4.  « En patrouille » : regardez-les travailler en direct." />
+                        <TextBlock Style="{StaticResource Body}" Text="5.  « À examiner » : de temps en temps, jetez un œil. Isolez ce que vous ne connaissez pas, faites confiance à ce que vous avez installé, ou ne faites rien." />
+
+                        <TextBlock Text="Que se passe-t-il quand elles trouvent quelque chose ?" Style="{StaticResource GuideTitle}" />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Menace certaine : lue une seconde fois pour confirmer, puis mise en quarantaine (chiffrée, restaurable). Vous recevez une notification. Un fichier ancien qui ne bouge pas n'est isolé que sur preuve forte ; sinon il va dans « À examiner », et les boucliers le jugeront sur ses actes s'il s'exécute." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Simple soupçon : le fichier va dans « À examiner », sans aucune alerte. S'il se trouve près d'une menace avérée, il devient une alerte : deux indices valent mieux qu'un." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Rien : le fichier est mémorisé et ne sera pas relu tant qu'il ne change pas." />
+
+                        <TextBlock Text="Ce que la nature leur a appris" Style="{StaticResource GuideTitle}" />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Chimiotaxie (globules blancs) : une menace laisse un signal dans son dossier. Une sentinelle y accourt et examine tout, même les types de fichiers non cochés. Le signal s'efface en quelques dizaines de minutes." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Pistes (fourmis) : sans chef, elles choisissent les lieux sensibles, agités ou délaissés depuis longtemps." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Mémoire immunitaire (lymphocytes) : un fichier connu et inchangé est passé instantanément. La mémoire s'efface après 14 jours." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Vaccin : de nouvelles règles ou signatures effacent la mémoire, et tout est ré-examiné avec ce nouveau savoir." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Signatures : une menace isolée avec certitude est recherchée à l'identique partout où elles patrouillent." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Quorum (abeilles, bactéries) : plusieurs menaces au même endroit forment un foyer, signalé une seule fois." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Fièvre : après une menace, moitié plus de sentinelles et un rythme plus rapide pendant 10 minutes, même dans les modes discrets." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Homéostasie : elles ralentissent quand vos programmes travaillent, s'arrêtent si le PC est saturé et vont moitié moins vite sur batterie." />
+
+                        <TextBlock Text="Les rôles" Style="{StaticResource GuideTitle}" />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Éclaireuse : passe d'abord sur les nouveautés des zones sensibles, toutes les 5 minutes.  •  Nettoyeuse : parcourt méthodiquement tous les dossiers.  •  Renfort : arrive pendant la fièvre, puis repart." />
+
+                        <TextBlock Text="Ce qu'elles ne font pas" Style="{StaticResource GuideTitle}" />
+                        <TextBlock Style="{StaticResource Body}" Text="Elles ne remplacent pas les boucliers, qui restent la première défense. Elles n'envoient rien sur Internet, ne téléchargent pas vos fichiers stockés dans le cloud et ne vont pas sur les partages réseau. Elles respectent vos exclusions, le mode « surveillance seule », et s'effacent pendant une analyse que vous avez lancée." />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</UserControl>
