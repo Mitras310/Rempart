@@ -1,0 +1,54 @@
+﻿REMPART - PRÉ-VERSION EN COURS DE TEST
+======================================
+
+Rempart est un antivirus 100 % local pour Windows 10 et 11 (64 bits) :
+aucune télémétrie, aucun cloud. Tout reste sur votre PC.
+
+
+ATTENTION
+---------
+- C'est une pré-version : Rempart est encore en cours de test.
+  Essayez-le de préférence dans une machine virtuelle ou sur un PC de test.
+- Les programmes ne sont pas encore signés. Windows peut afficher
+  « Windows a protégé votre ordinateur » : cliquez sur « Informations
+  complémentaires », puis sur « Exécuter quand même ».
+- Rempart fonctionne en complément de Windows Defender, pas à sa place.
+- Rempart se protège lui-même : on ne peut pas l'arrêter comme un programme
+  ordinaire. Pour l'enlever, utilisez Desinstaller.cmd.
+
+
+AVANT DE COMMENCER
+------------------
+Clic droit sur le fichier .zip téléchargé > Propriétés > cochez « Débloquer »
+> OK, puis extrayez-le. Sinon, Windows demandera une confirmation pour
+chaque programme.
+
+
+VOIR L'INTERFACE SANS RIEN INSTALLER
+------------------------------------
+Double-cliquez sur Apercu-sans-installer.cmd : l'interface s'ouvre avec des
+données de démonstration. Rien n'est installé, rien n'est modifié.
+
+
+INSTALLER (protection complète)
+-------------------------------
+Double-cliquez sur Installer.cmd et acceptez la demande d'administrateur.
+Le script :
+  1. copie Rempart dans C:\Program Files\Rempart ;
+  2. crée le service de protection (démarrage automatique) ;
+  3. vous demande si Rempart peut déposer ses fichiers leurres
+     anti-rançongiciel (seulement si l'Accès contrôlé aux dossiers est actif) ;
+  4. ouvre l'interface.
+
+
+DÉSINSTALLER
+------------
+Double-cliquez sur Desinstaller.cmd et acceptez la demande d'administrateur.
+
+
+LIENS
+-----
+Code source, questions et signalements : https://github.com/Mitras310/Rempart
+Licence : GNU GPL version 3 (fichier LICENSE).
+Règles YARA « signature-base » : Florian Roth / Nextron Systems, licence
+DRL 1.1 (fichier Signatures\signature-base-LICENCE.txt).

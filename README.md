@@ -7,6 +7,13 @@ avec une interface sombre, claire et complète.
 > **État du projet : pré-version, en cours de test.** Les versions publiées ne sont pas encore signées : Windows affichera
 > un avertissement à l'installation. Rempart fonctionne en complément de Windows Defender, pas à sa place.
 
+**Télécharger :** page [Releases](https://github.com/Mitras310/Rempart/releases). Le zip contient `Apercu-sans-installer.cmd`
+pour voir l'interface avec des données de démonstration, sans rien installer.
+
+![Tableau de bord de Rempart](docs/captures/tableau-de-bord.png)
+
+![Pare-feu de Rempart](docs/captures/pare-feu.png)
+
 ## Fonctionnalités
 
 | Bouclier | Ce qu'il fait |
@@ -232,7 +239,7 @@ journal d'activité JSONL, 14 et 30 jours), `Signatures\` et `Rules\`.
 src/Rempart.Core      moteur d'analyse, règles, quarantaine, exclusions, protocole IPC (aucune dépendance externe)
 src/Rempart.Service   service Windows : boucliers, ETW, WFP, réponse aux menaces, canal de contrôle
 src/Rempart.UI        interface WPF (Rempart.exe)
-scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1
+scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, package-release.ps1 (zip téléchargeable)
 tools/make-icon.ps1   génération de l'icône (aucun binaire versionné)
 ```
 
