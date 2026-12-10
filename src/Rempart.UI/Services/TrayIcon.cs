@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using Rempart.Core.Ipc;
 using Rempart.Core.Models;
+using Rempart.UI.Infrastructure;
 using Rempart.UI.ViewModels;
 using Forms = System.Windows.Forms;
 
@@ -24,12 +25,18 @@ public sealed class TrayIcon : IDisposable
         _vm = vm;
         _icon = new Forms.NotifyIcon
         {
-            Text = "Rempart — protection active",
+            Text = Loc.T("Rempart — protection active"),
             Icon = LoadIcon(),
             Visible = true,
             ContextMenuStrip = BuildMenu()
         };
         _icon.DoubleClick += (_, _) => _window.ShowAndActivate();
+        Loc.LanguageChanged += () =>
+        {
+            var old = _icon.ContextMenuStrip;
+            _icon.ContextMenuStrip = BuildMenu();
+            old?.Dispose();
+        };
         _icon.BalloonTipClicked += (_, _) => _window.ShowAndActivate();
         _notifications = new NotificationCenter(page =>
         {
@@ -52,7 +59,7 @@ public sealed class TrayIcon : IDisposable
         };
         _vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(MainViewModel.ShortState))
+            if (e.PropertyName is nameof(MainViewModel.ShortState) or "" or null)
             {
                 string text = $"Rempart — {_vm.ShortState}";
                 _icon.Text = text.Length > 63 ? text[..63] : text;
@@ -125,7 +132,7 @@ public sealed class TrayIcon : IDisposable
 
     private static Forms.ToolStripMenuItem Item(string text, Action action, bool bold = false)
     {
-        var item = new Forms.ToolStripMenuItem(text) { ForeColor = Color.FromArgb(232, 236, 243), Padding = new Forms.Padding(6, 4, 6, 4) };
+        var item = new Forms.ToolStripMenuItem(Loc.T(text)) { ForeColor = Color.FromArgb(232, 236, 243), Padding = new Forms.Padding(6, 4, 6, 4) };
         if (bold)
         {
             item.Font = new Font("Segoe UI", 9.5f, System.Drawing.FontStyle.Bold);
@@ -144,7 +151,7 @@ public sealed class TrayIcon : IDisposable
         }
         catch
         {
-            Show($"{notice.Headline} : {notice.Target}", string.Join(" — ", new[] { notice.Family, notice.ActionText }.Where(s => !string.IsNullOrEmpty(s))),
+            Show($"{Loc.T(notice.Headline)} : {notice.Target}", string.Join(" — ", new[] { notice.Family, notice.ActionText }.Where(s => !string.IsNullOrEmpty(s)).Select(s => Loc.T(s))),
                 notice.Kind == NoticeKind.Info ? Forms.ToolTipIcon.Info : Forms.ToolTipIcon.Warning);
         }
     }

@@ -8,7 +8,8 @@ using Rempart.UI.Views;
 namespace Rempart.UI.Services;
 
 /// <summary>
-/// « Rempart.exe --maintenance » (lancé en administrateur par install.ps1, uninstall.ps1 et install-driver.ps1) : demande à
+/// « Rempart.exe --maintenance » (lancé en administrateur par l'installateur Rempart-…-Setup.exe, le programme de
+/// désinstallation Rempart.Setup.exe, install.ps1, uninstall.ps1 et install-driver.ps1) : demande à
 /// l'utilisateur, puis au service, d'ouvrir la forteresse et de s'arrêter proprement.
 /// Codes de sortie : 0 = service en cours d'arrêt, 1 = refusé par l'utilisateur, 2 = service injoignable ou refus du service.
 /// </summary>
@@ -45,7 +46,8 @@ public static class MaintenanceMode
             var window = new CodeWindow("Maintenance de Rempart",
                 (problem is null ? "" : problem + "\n\n") +
                 "Un programme d'installation ou de désinstallation demande d'arrêter la protection quelques instants.\n\n" +
-                "N'acceptez que si c'est VOUS qui venez de lancer install.ps1, uninstall.ps1 ou install-driver.ps1. " +
+                "N'acceptez que si c'est VOUS qui venez de lancer l'installateur de Rempart, sa désinstallation " +
+                "(Paramètres > Applications), install.ps1, uninstall.ps1 ou install-driver.ps1. " +
                 "Sinon, cliquez sur Annuler : un programme essaie peut-être d'éteindre Rempart.",
                 "Arrêter la protection", askCurrent: code, askNew: false);
             if (window.ShowDialog() != true)

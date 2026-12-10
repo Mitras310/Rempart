@@ -4,9 +4,12 @@
   Produit dans %LOCALAPPDATA%\Rempart\release (ou -OutputRoot) :
     Rempart-<version>-win-x64\      Rempart autonome (.NET embarque : rien a installer)
                                     + agents forges (RempartSentinelles.exe...), prets a etre signes avec le reste
+                                    + Rempart.Setup.exe (desinstallation depuis Parametres > Applications)
                                     + Installer.cmd, Desinstaller.cmd, Apercu-sans-installer.cmd, LISEZ-MOI.txt, LICENSE
     Rempart-<version>-win-x64.zip   le meme dossier, compresse (sauf -NoZip)
     Rempart-<version>-win-x64.zip.sha256
+    Rempart-<version>-Setup.exe     installateur complet : le zip embarque, version detectee, mise a jour (sauf -NoZip)
+    Rempart-<version>-Setup.exe.sha256
 
   Le pilote noyau (signe pour les essais seulement) et le banc d'essai LabSim ne sont PAS inclus.
 
@@ -72,6 +75,15 @@ try {
         dotnet publish $proj -c Release -r win-x64 --self-contained true -o $out -nologo -v minimal "-p:Version=$Version"
         if ($LASTEXITCODE -ne 0) { throw "Echec de publication : $proj" }
     }
+
+    # Programme de desinstallation : l'installateur sans paquet (.NET Framework 4.8 de Windows, quelques centaines de Ko).
+    Write-Host "==> Programme de desinstallation (Rempart.Setup.exe)" -ForegroundColor Cyan
+    $setupLite = Join-Path $work 'setup-lite'
+    if (Test-Path $setupLite) { Remove-Item -Recurse -Force $setupLite }
+    dotnet build src\Rempart.Setup\Rempart.Setup.csproj -c Release --no-incremental -o $setupLite -nologo -v minimal "-p:Version=$Version"
+    if ($LASTEXITCODE -ne 0) { throw "Echec de compilation : Rempart.Setup" }
+    Copy-Item (Join-Path $setupLite 'Rempart.Setup.exe') $out -Force
+    Remove-Item -Recurse -Force $setupLite
 }
 finally { Pop-Location }
 
@@ -80,6 +92,8 @@ if ($SelfTest) {
     Write-Host "==> Auto-test du moteur" -ForegroundColor Cyan
     & $service --selftest
     if ($LASTEXITCODE -ne 0) { throw "Auto-test en echec" }
+    $code = Invoke-RempartTool (Join-Path $out 'Rempart.Setup.exe') @('--selftest') 120
+    if ($code -ne 0) { throw "Auto-test de Rempart.Setup.exe en echec (rapport : $env:TEMP\Rempart-Setup-selftest.txt)" }
 }
 
 # Agents : copies du lanceur avec leur icone et leur nom. Forges ICI, avant la signature, pour etre signes avec le reste ;
@@ -119,3 +133,4 @@ if ($NoZip) {
 }
 
 & (Join-Path $PSScriptRoot 'zip-release.ps1') -Folder $out -Name $name -Destination $releaseRoot
+& (Join-Path $PSScriptRoot 'build-setup.ps1') -Zip $zip -Version $Version -Destination $releaseRoot -SourceRoot $mirror

@@ -58,6 +58,10 @@ Write-Host "==> Nettoyage du systeme..." -ForegroundColor Cyan
 Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Rempart' -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Rempart' -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Rempart.lnk') -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Rempart.lnk') -Force -ErrorAction SilentlyContinue
+# Entree de Parametres > Applications (ecrite par l'installateur Rempart-<version>-Setup.exe)
+Remove-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Rempart' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item 'HKLM:\SOFTWARE\Rempart' -Recurse -Force -ErrorAction SilentlyContinue  # langue choisie par l'installateur
 try { Remove-MpPreference -ControlledFolderAccessAllowedApplications (Join-Path $InstallDir 'Rempart.Service.exe') -ErrorAction Stop } catch { }
 
 # Sites bloques par le pare-feu : seule la section de Rempart est retiree du fichier hosts.

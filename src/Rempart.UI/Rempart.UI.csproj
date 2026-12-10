@@ -17,6 +17,11 @@
     <Resource Include="$(RempartIcon)" Link="Assets\rempart.ico" />
   </ItemGroup>
 
+  <!-- Traductions : le texte français est la clé (voir Infrastructure\Loc.cs) -->
+  <ItemGroup>
+    <EmbeddedResource Include="Lang\en.json" LogicalName="Rempart.UI.Lang.en.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Rempart.Core\Rempart.Core.csproj" />
   </ItemGroup>

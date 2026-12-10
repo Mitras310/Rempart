@@ -70,63 +70,160 @@
                 </Grid>
             </Border>
 
-            <!-- ============================================== Alertes en attente -->
-            <ItemsControl ItemsSource="{Binding Shell.Alerts}" Margin="0,16,0,0"
-                          Visibility="{Binding Shell.Alerts.Count, Converter={StaticResource CountToVis}}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Margin="0,0,0,10" CornerRadius="14" BorderThickness="1" Padding="18,14"
-                                Background="{Binding Severity, Converter={StaticResource SevBrush}, ConverterParameter=soft}"
-                                BorderBrush="{Binding Severity, Converter={StaticResource SevBrush}}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="20" VerticalAlignment="Top" Margin="0,2,0,0"
-                                           Foreground="{Binding Severity, Converter={StaticResource SevBrush}}" />
-                                <StackPanel Grid.Column="1" Margin="14,0,16,0">
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
-                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Body}" Margin="0,3,0,0" />
-                                    <TextBlock Text="{Binding Path}" Style="{StaticResource Caption}" Margin="0,4,0,0" FontFamily="{StaticResource MonoFont}" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <!-- Processus en pause -->
-                                    <Button Style="{StaticResource DangerButton}" Content="Arrêter" Margin="0,0,8,0"
-                                            Command="{Binding DataContext.Shell.TerminateAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding}"
-                                            Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspendedProcess}" />
-                                    <Button Style="{StaticResource SecondaryButton}" Content="Autoriser" Margin="0,0,8,0"
-                                            Command="{Binding DataContext.Shell.AllowAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding}"
-                                            Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspendedProcess}" />
-                                    <!-- Fichier suspect : « suspect » n'est pas « dangereux », aucune action destructrice mise en avant -->
-                                    <Button Style="{StaticResource SecondaryButton}" Content="Faire confiance" Margin="0,0,8,0"
-                                            ToolTip="Le fichier ne sera plus jamais signalé (tant qu'il n'est pas modifié)."
-                                            Command="{Binding DataContext.Shell.ExcludeAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding}"
-                                            Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspiciousFile}" />
-                                    <Button Style="{StaticResource SecondaryButton}" Content="Isoler" Margin="0,0,8,0" Foreground="{StaticResource DangerBrush}"
-                                            ToolTip="Chiffre le fichier et le retire de son emplacement (restaurable). Peut empêcher un logiciel installé de fonctionner."
-                                            Command="{Binding DataContext.Shell.QuarantineAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding}"
-                                            Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspiciousFile}" />
-                                    <!-- Activité suspecte -->
-                                    <Button Style="{StaticResource DangerButton}" Content="Arrêter" Margin="0,0,8,0"
-                                            Command="{Binding DataContext.Shell.TerminateAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding}"
-                                            Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspiciousActivity}" />
-                                    <Button Style="{StaticResource GhostButton}" Content="Ignorer"
-                                            Command="{Binding DataContext.Shell.IgnoreAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding}"
-                                            Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=!SuspendedProcess}" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <!-- ============================================== Situation : une seule carte, quel que soit le nombre de menaces.
+                 Le détail (et les décisions à prendre) est dans « Menaces bloquées » ; le menu y attire l'œil avec un « ! ». -->
+            <Border Margin="0,16,0,0" CornerRadius="16" BorderThickness="1" Padding="20,18" ClipToBounds="True"
+                    Visibility="{Binding Shell.HasSituation, Converter={StaticResource BoolToVis}}">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{StaticResource CardBrush}" />
+                        <Setter Property="BorderBrush" Value="#59FFB547" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Shell.SituationTone}" Value="danger">
+                                <Setter Property="BorderBrush" Value="#66FF4D6A" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Shell.SituationTone}" Value="info">
+                                <Setter Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Grid>
+                    <!-- Teinte douce venue du coin supérieur gauche : même arrondi que la carte, rien ne dépasse -->
+                    <Border Margin="-20,-18" IsHitTestVisible="False">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background">
+                                    <Setter.Value>
+                                        <RadialGradientBrush Center="0,0" GradientOrigin="0,0" RadiusX="0.9" RadiusY="1.8">
+                                            <GradientStop Color="#2EFFB547" Offset="0" />
+                                            <GradientStop Color="#00FFB547" Offset="1" />
+                                        </RadialGradientBrush>
+                                    </Setter.Value>
+                                </Setter>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Shell.SituationTone}" Value="danger">
+                                        <Setter Property="Background">
+                                            <Setter.Value>
+                                                <RadialGradientBrush Center="0,0" GradientOrigin="0,0" RadiusX="0.9" RadiusY="1.8">
+                                                    <GradientStop Color="#38FF4D6A" Offset="0" />
+                                                    <GradientStop Color="#00FF4D6A" Offset="1" />
+                                                </RadialGradientBrush>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Shell.SituationTone}" Value="info">
+                                        <Setter Property="Background" Value="Transparent" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                    </Border>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Pastille : bouclier, avec un halo qui respire pendant une attaque -->
+                        <Grid Width="48" Height="48" VerticalAlignment="Top">
+                            <Border CornerRadius="17" Margin="-5" Background="#40FF4D6A">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Opacity" Value="0" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Shell.UnderAttack}" Value="True">
+                                                <DataTrigger.EnterActions>
+                                                    <BeginStoryboard x:Name="Breath">
+                                                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.15" To="0.9" Duration="0:0:1.4">
+                                                                <DoubleAnimation.EasingFunction>
+                                                                    <SineEase EasingMode="EaseInOut" />
+                                                                </DoubleAnimation.EasingFunction>
+                                                            </DoubleAnimation>
+                                                        </Storyboard>
+                                                    </BeginStoryboard>
+                                                </DataTrigger.EnterActions>
+                                                <DataTrigger.ExitActions>
+                                                    <StopStoryboard BeginStoryboardName="Breath" />
+                                                </DataTrigger.ExitActions>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                            </Border>
+                            <Border CornerRadius="14">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{StaticResource WarningSoftBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Shell.SituationTone}" Value="danger">
+                                                <Setter Property="Background" Value="{StaticResource DangerSoftBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Shell.SituationTone}" Value="info">
+                                                <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock FontSize="21">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                            <Setter Property="Text" Value="&#xE769;" />
+                                            <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Shell.SituationTone}" Value="danger">
+                                                    <Setter Property="Text" Value="&#xEA18;" />
+                                                    <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Shell.SituationTone}" Value="info">
+                                                    <Setter Property="Text" Value="&#xEA18;" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                        </Grid>
+
+                        <StackPanel Grid.Column="1" Margin="16,0,20,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Shell.SituationTitle}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Shell.SituationText}" Style="{StaticResource Body}" Margin="0,4,0,0" />
+                            <WrapPanel Margin="0,10,0,0">
+                                <Border Style="{StaticResource Pill}" Background="{StaticResource DangerSoftBrush}" Margin="0,0,6,4"
+                                        Visibility="{Binding Shell.HasRecentBlocks, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Style="{StaticResource PillText}" Foreground="{StaticResource DangerBrush}">
+                                        <Run Text="{Binding Shell.BlockedSummary, Mode=OneWay}" /><Run Text=" · 15 dernières minutes" />
+                                    </TextBlock>
+                                </Border>
+                                <Border Style="{StaticResource Pill}" Background="{StaticResource WarningSoftBrush}" Margin="0,0,6,4"
+                                        Visibility="{Binding Shell.PendingCount, Converter={StaticResource CountToVis}}">
+                                    <TextBlock Text="{Binding Shell.PendingSummary}" Style="{StaticResource PillText}" Foreground="{StaticResource WarningBrush}" />
+                                </Border>
+                                <Border Style="{StaticResource Pill}" Margin="0,0,6,4" Visibility="{Binding Shell.HasRecentBlocks, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Style="{StaticResource PillText}" Foreground="{StaticResource TextSecondaryBrush}">
+                                        <Run Text="Dernière : " /><Run Text="{Binding Shell.LastBlockedText, Mode=OneWay}" /><Run Text=", " /><Run Text="{Binding Shell.LastBlockedTime, Mode=OneWay}" />
+                                    </TextBlock>
+                                </Border>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource GhostButton}" Content="Masquer" Margin="0,0,6,0" Command="{Binding Shell.DismissSituationCommand}"
+                                    ToolTip="Masque ce message jusqu'à la prochaine menace"
+                                    Visibility="{Binding Shell.PendingCount, Converter={StaticResource CountToVis}, ConverterParameter=invert}" />
+                            <Button Style="{StaticResource SecondaryButton}" Content="Quarantaine" Margin="0,0,8,0" Command="{Binding OpenCommand}" CommandParameter="quarantine"
+                                    Visibility="{Binding Shell.Quarantine.Count, Converter={StaticResource CountToVis}}" />
+                            <Button Style="{StaticResource PrimaryButton}" Command="{Binding OpenCommand}" CommandParameter="threats" MinWidth="150">
+                                <TextBlock Text="{Binding Shell.SituationAction}" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
 
             <!-- ============================================== Statistiques -->
             <UniformGrid Columns="4" Margin="-7,16,-7,0">
@@ -150,9 +247,9 @@
                         <TextBlock Text="{Binding Shell.Status.Stats.ThreatsBlocked, Converter={StaticResource Num}}" FontFamily="{StaticResource DisplayFont}"
                                    FontSize="28" FontWeight="SemiBold" Margin="0,10,0,0" />
                         <Button Style="{StaticResource LinkButton}" HorizontalAlignment="Left" FontSize="12"
-                                Command="{Binding OpenCommand}" CommandParameter="threats"
-                                Content="{Binding Shell.Status.Stats.LastThreatUtc, Converter={StaticResource TimeAgo}}"
-                                ContentStringFormat="Dernière : {0} · voir le détail" />
+                                Command="{Binding OpenCommand}" CommandParameter="threats">
+                            <TextBlock><Run Text="Dernière : " /><Run Text="{Binding Shell.Status.Stats.LastThreatUtc, Converter={StaticResource TimeAgo}, Mode=OneWay}" /><Run Text=" · voir le détail" /></TextBlock>
+                        </Button>
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource Card}" Margin="7" Padding="20,18">
@@ -175,8 +272,7 @@
                         </Grid>
                         <TextBlock Text="{Binding Shell.Status.Stats.ProcessesMonitored, Converter={StaticResource Num}}" FontFamily="{StaticResource DisplayFont}"
                                    FontSize="28" FontWeight="SemiBold" Margin="0,10,0,0" />
-                        <TextBlock Text="{Binding Shell.Status.Stats.ConnectionsMonitored, Converter={StaticResource Num}, StringFormat='{}{0} connexions inspectées'}"
-                                   Style="{StaticResource Caption}" />
+                        <TextBlock Style="{StaticResource Caption}"><Run Text="{Binding Shell.Status.Stats.ConnectionsMonitored, Converter={StaticResource Num}, Mode=OneWay}" /><Run Text=" connexions inspectées" /></TextBlock>
                     </StackPanel>
                 </Border>
             </UniformGrid>
@@ -214,7 +310,7 @@
                                     <Ellipse Width="7" Height="7" Fill="{Binding Status, Converter={StaticResource ShieldBrush}}" VerticalAlignment="Center" />
                                     <TextBlock Text="{Binding Status, Converter={StaticResource ShieldText}}" FontSize="12.5" FontWeight="SemiBold" Margin="7,0,0,0"
                                                Foreground="{Binding Status, Converter={StaticResource ShieldBrush}}" />
-                                    <TextBlock Text="{Binding ThreatsBlocked, StringFormat='· {0} bloquée(s)'}" Style="{StaticResource Caption}" Margin="4,0,0,0" />
+                                    <TextBlock Text="{Binding ThreatsBlocked, Converter={StaticResource Tr}, ConverterParameter='· {0} bloquée(s)'}" Style="{StaticResource Caption}" Margin="4,0,0,0" />
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -247,8 +343,8 @@
                                                    Foreground="{Binding Severity, Converter={StaticResource SevBrush}}" />
                                     </Grid>
                                     <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" />
+                                        <TextBlock Text="{Binding Title, Converter={StaticResource Tr}}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Detail, Converter={StaticResource Tr}}" Style="{StaticResource Caption}" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="2" Text="{Binding TimestampUtc, Converter={StaticResource TimeAgo}}" Style="{StaticResource Caption}"
                                                VerticalAlignment="Center" />

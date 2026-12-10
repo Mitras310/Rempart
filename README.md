@@ -5,11 +5,13 @@ Il combine un moteur d'analyse multicouche et six boucliers temps réel aliment�
 avec une interface sombre, claire et complète.
 
 > **État du projet : pré-version, en cours de test.** Les versions publiées jusqu'ici ne sont pas signées : Windows affichera
-> un avertissement à l'installation. La signature gratuite de SignPath Foundation est en préparation (voir
-> [Signature du code](#signature-du-code)). Rempart fonctionne en complément de Windows Defender, pas à sa place.
+> un avertissement à l'installation (voir [Signature du code](#signature-du-code)). Rempart fonctionne en complément de
+> Windows Defender, pas à sa place. Interface en français ou en anglais (Paramètres > Interface > Langue).
 
-**Télécharger :** page [Releases](https://github.com/Mitras310/Rempart/releases). Le zip contient `Apercu-sans-installer.cmd`
-pour voir l'interface avec des données de démonstration, sans rien installer.
+**Télécharger :** page [Releases](https://github.com/Mitras310/Rempart/releases). Le plus simple est l'installateur
+`Rempart-<version>-Setup.exe` : il voit quelle version est déjà installée et propose d'installer, de mettre à jour, de
+réparer ou de désinstaller. Le zip contient `Apercu-sans-installer.cmd` pour voir l'interface avec des données de
+démonstration, sans rien installer.
 
 ![Tableau de bord de Rempart](docs/captures/tableau-de-bord.png)
 
@@ -149,6 +151,26 @@ Résultat : `%LOCALAPPDATA%\Rempart\dist` (service + interface).
 
 ## Installer (protection complète)
 
+### Avec l'installateur
+
+`Rempart-<version>-Setup.exe` (français ou anglais) contient la version complète et son empreinte SHA-256, vérifiée avant
+toute copie. Il détecte la version installée :
+
+* **rien d'installé** : licence, choix des raccourcis, de l'icône au démarrage de Windows et, si l'Accès contrôlé aux
+  dossiers est actif, de l'autorisation des leurres (désactivée par défaut) ;
+* **version plus ancienne** : mise à jour en gardant les réglages, la quarantaine et la mémoire immunitaire ;
+* **même version** : réparer ou désinstaller ; **version plus récente** : retour en arrière seulement si vous le confirmez.
+
+Rempart se protégeant lui-même, l'arrêt de l'ancienne version passe par sa fenêtre de maintenance : c'est vous qui
+acceptez. Si une étape échoue, l'ancienne version est remise en place et redémarrée. L'installateur ajoute aussi Rempart
+à **Paramètres > Applications** (désinstallation par `Rempart.Setup.exe`). Journal : `C:\ProgramData\Rempart\Logs\setup-*.log`.
+
+Déploiement par script : `Rempart-<version>-Setup.exe /quiet` (options : `/?`). Codes de sortie : 0 réussi, 1602 annulé
+ou refusé, 1603 échec, 1638 version plus récente déjà installée. Sans `/allowcfa`, l'Accès contrôlé aux dossiers n'est
+jamais modifié.
+
+### Avec le script
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
@@ -157,7 +179,8 @@ Le script demande l'élévation administrateur, copie Rempart dans `C:\Program F
 (LocalSystem, démarrage automatique, redémarrage en cas d'échec), propose d'autoriser Rempart dans l'Accès contrôlé aux
 dossiers (nécessaire aux leurres), ajoute le raccourci du menu Démarrer et lance l'interface.
 
-Désinstaller : `C:\Program Files\Rempart\uninstall.ps1` (ajoutez `-Purge` pour supprimer aussi la quarantaine).
+Désinstaller : **Paramètres > Applications > Rempart**, ou `C:\Program Files\Rempart\uninstall.ps1` (ajoutez `-Purge`
+pour supprimer aussi la quarantaine).
 
 ## Essayer sans installer
 
@@ -240,7 +263,9 @@ journal d'activité JSONL, 14 et 30 jours), `Signatures\` et `Rules\`.
 src/Rempart.Core      moteur d'analyse, règles, quarantaine, exclusions, protocole IPC (aucune dépendance externe)
 src/Rempart.Service   service Windows : boucliers, ETW, WFP, réponse aux menaces, canal de contrôle
 src/Rempart.UI        interface WPF (Rempart.exe)
+src/Rempart.Setup     installateur et programme de désinstallation (.NET Framework 4.8, fourni avec Windows)
 scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, package-release.ps1 + zip-release.ps1 (zip téléchargeable)
+                      + build-setup.ps1 (Rempart-<version>-Setup.exe)
 .github/workflows/    release.yml (version compilée par GitHub et signée par SignPath Foundation)
 tools/make-icon.ps1   génération de l'icône (aucun binaire versionné)
 ```
@@ -278,11 +303,12 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
   Une contribution extérieure passe par une *pull request*, relue avant d'être fusionnée. Tous les membres utilisent
   l'authentification à plusieurs facteurs sur GitHub et sur SignPath.
-* **Modifications du système :** `Installer.cmd` / `install.ps1` annoncent ce qu'ils font (voir [Installer](#installer-protection-complète)) :
-  copie dans `C:\Program Files\Rempart`, service `Rempart`, raccourci du menu Démarrer et, si vous l'acceptez, autorisation
-  dans l'Accès contrôlé aux dossiers. En fonctionnement, Rempart pose des filtres de pare-feu (session dynamique, retirés
+* **Modifications du système :** l'installateur, `Installer.cmd` et `install.ps1` annoncent ce qu'ils font (voir
+  [Installer](#installer-protection-complète)) : copie dans `C:\Program Files\Rempart`, service `Rempart`, raccourci du menu
+  Démarrer, entrée de Paramètres > Applications (installateur) et, si vous l'acceptez, autorisation dans l'Accès contrôlé
+  aux dossiers. En fonctionnement, Rempart pose des filtres de pare-feu (session dynamique, retirés
   à l'arrêt), une section balisée dans le fichier `hosts` si vous bloquez des sites, et des fichiers leurres invisibles.
-  `Desinstaller.cmd` / `uninstall.ps1` retirent tout cela.
+  La désinstallation (Paramètres > Applications), `Desinstaller.cmd` et `uninstall.ps1` retirent tout cela.
 
 ### Confidentialité
 

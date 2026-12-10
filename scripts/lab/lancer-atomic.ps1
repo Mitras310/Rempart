@@ -527,7 +527,10 @@ function Hide-SkipWindow {
 # Processus nés depuis $Since dont TOUS les threads sont suspendus : mis en pause (par Rempart, le plus souvent).
 # Repère une pause même si le journal de Rempart ne l'a pas encore écrite.
 $PlmApps = @('SearchApp', 'SearchHost', 'SearchUI', 'StartMenuExperienceHost', 'ShellExperienceHost', 'TextInputHost', 'LockApp', 'CalculatorApp', 'Calculator',
-    'YourPhone', 'PhoneExperienceHost', 'SystemSettings', 'WinStore.App', 'Microsoft.Photos', 'HxTsr', 'GameBar', 'Video.UI', 'Music.UI')
+    'YourPhone', 'PhoneExperienceHost', 'SystemSettings', 'WinStore.App', 'Microsoft.Photos', 'HxTsr', 'GameBar', 'Video.UI', 'Music.UI',
+    # Hôtes de tâches d'arrière-plan des applications : System32, donc pas repérés par le chemin ; Windows les fige lui-même.
+    # Le 10/12, backgroundTaskHost.exe pris pour une pause de Rempart a écourté 9 tests (dont T1555.003-4 et T1105-32 notés « RIEN VU »).
+    'backgroundTaskHost', 'WWAHost')
 function Get-SuspendedSince([datetime]$Since) {
     $found = @()
     foreach ($p in (Get-Process -ErrorAction SilentlyContinue)) {

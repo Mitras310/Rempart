@@ -44,23 +44,24 @@ public sealed class ThreatItem : ObservableObject
 
     public string DisplayName => Record.ProcessName ?? (string.IsNullOrEmpty(Record.Path) ? Record.Title : Path.GetFileName(Record.Path));
     public string Family => Record.Family;
-    public string State => Record.State;
+    public string FamilyText => Loc.T(Record.Family);
+    public string State => Loc.T(Record.State);
     public DateTime TimestampUtc => Record.TimestampUtc;
     public ActionTaken Action => Record.Action;
     public bool Trusted => Record.Trusted;
     public bool InQuarantine => Record.QuarantineId is not null;
     public bool Selectable => Record.CanUnblock && !Record.Trusted;
     public bool HasHash => Record.Sha256 is not null;
-    public string ScoreText => Record.Score > 0 ? $"certitude {Record.Score} %" : "";
-    public string OccurrencesText => Record.Occurrences > 1 ? $"· {Record.Occurrences} réactions" : "";
+    public string ScoreText => Record.Score > 0 ? Loc.F("certitude {0} %", Record.Score) : "";
+    public string OccurrencesText => Record.Occurrences > 1 ? Loc.F("· {0} réactions", Record.Occurrences) : "";
     public int Score => Record.Score;
     public string AgoText => QuarantineRow.Ago(Record.TimestampUtc);
     public bool HasPath => !string.IsNullOrEmpty(Record.Path);
     public bool CanDelete => InQuarantine && !Record.Trusted;
     public bool HasDetail => !string.IsNullOrWhiteSpace(Record.Detail);
-    public string ShieldText => string.IsNullOrWhiteSpace(Record.ShieldName) ? "Rempart" : Record.ShieldName!;
+    public string ShieldText => string.IsNullOrWhiteSpace(Record.ShieldName) ? "Rempart" : Loc.T(Record.ShieldName!);
     public string Folder => Record.Path is { Length: > 0 } p ? Path.GetDirectoryName(p) ?? p : "";
-    public string SeenText => Record.Occurrences > 1 ? $"{Record.Occurrences} fois" : "1 fois";
+    public string SeenText => Record.Occurrences > 1 ? Loc.F("{0} fois", Record.Occurrences) : Loc.T("1 fois");
     public string ThreatId => string.IsNullOrWhiteSpace(Record.ThreatName) ? "—" : Record.ThreatName!;
 
     private bool _isExpanded;
@@ -73,13 +74,13 @@ public sealed class ThreatItem : ObservableObject
     }
 
     /// <summary>Gravité lisible, d'après la certitude de Rempart.</summary>
-    public string Severity => Record.Trusted ? "Autorisée" : Record.Score switch
+    public string Severity => Loc.T(Record.Trusted ? "Autorisée" : Record.Score switch
     {
         >= 90 => "Critique",
         >= 70 => "Élevée",
         >= 45 => "Modérée",
         _ => "Faible"
-    };
+    });
 
     /// <summary>« danger », « warning », « info » ou « accent » (autorisée par vous) : couleur de la carte.</summary>
     public string Tone => Record.Trusted ? "accent" : Record.Score switch
@@ -90,7 +91,7 @@ public sealed class ThreatItem : ObservableObject
     };
 
     /// <summary>Ce que Rempart a fait, en une phrase courte.</summary>
-    public string ActionSentence => Record.Action switch
+    public string ActionSentence => Loc.T(Record.Action switch
     {
         ActionTaken.Quarantined => "Isolé en quarantaine",
         ActionTaken.Terminated => "Processus arrêté",
@@ -99,28 +100,10 @@ public sealed class ThreatItem : ObservableObject
         ActionTaken.NetworkBlocked => "Accès à Internet coupé",
         ActionTaken.Deleted => "Supprimé",
         _ => "Signalé"
-    };
+    });
 
     /// <summary>Jour de la menace, pour regrouper la liste (« Aujourd'hui », « Hier », « Lundi 30 novembre »…).</summary>
-    public string DayGroup
-    {
-        get
-        {
-            var day = Record.TimestampUtc.ToLocalTime().Date;
-            if (day == DateTime.Today)
-            {
-                return "Aujourd'hui";
-            }
-
-            if (day == DateTime.Today.AddDays(-1))
-            {
-                return "Hier";
-            }
-
-            string text = day.ToString("dddd d MMMM", Res.Fr);
-            return char.ToUpper(text[0]) + text[1..];
-        }
-    }
+    public string DayGroup => DayLabel.Of(Record.TimestampUtc);
 
     public DateTime Day => Record.TimestampUtc.ToLocalTime().Date;
 
@@ -208,6 +191,9 @@ public sealed class ThreatsViewModel : ObservableObject
         });
     }
 
+    /// <summary>Fenêtre principale : éléments en attente de décision, affichés en tête de cette page.</summary>
+    public MainViewModel Shell => _shell;
+
     public ObservableCollection<ThreatItem> Items { get; } = new();
     public ListCollectionView ItemsView { get; }
     public ObservableCollection<FamilyChip> Families { get; } = new();
@@ -278,16 +264,16 @@ public sealed class ThreatsViewModel : ObservableObject
 
     public string HeroTitle => Count switch
     {
-        0 => "Rien à signaler depuis 30 jours",
-        _ when DayCount == 1 => "1 menace neutralisée ces dernières 24 h",
-        _ when DayCount > 1 => $"{DayCount} menaces neutralisées ces dernières 24 h",
-        1 => "1 menace neutralisée en 30 jours",
-        _ => $"{Count} menaces neutralisées en 30 jours"
+        0 => Loc.T("Rien à signaler depuis 30 jours"),
+        _ when DayCount == 1 => Loc.T("1 menace neutralisée ces dernières 24 h"),
+        _ when DayCount > 1 => Loc.F("{0} menaces neutralisées ces dernières 24 h", DayCount),
+        1 => Loc.T("1 menace neutralisée en 30 jours"),
+        _ => Loc.F("{0} menaces neutralisées en 30 jours", Count)
     };
 
     public string HeroText => Count == 0
-        ? "Rempart veille : tout ce qu'il bloque, arrête ou isole apparaîtra ici, avec une explication."
-        : $"La plus fréquente : {TopFamily.ToLowerInvariant()}. Aucune n'a pu agir : elles ont été arrêtées, bloquées ou isolées à temps.";
+        ? Loc.T("Rempart veille : tout ce qu'il bloque, arrête ou isole apparaîtra ici, avec une explication.")
+        : Loc.F("La plus fréquente : {0}. Aucune n'a pu agir : elles ont été arrêtées, bloquées ou isolées à temps.", Loc.T(TopFamily).ToLowerInvariant());
 
     private void Refresh()
     {
@@ -513,12 +499,12 @@ public sealed class ThreatsViewModel : ObservableObject
             return;
         }
 
-        string names = string.Join(", ", candidates.Take(4).Select(i => i.DisplayName)) + (candidates.Count > 4 ? $" et {candidates.Count - 4} autre(s)" : "");
+        string names = string.Join(", ", candidates.Take(4).Select(i => i.DisplayName)) + (candidates.Count > 4 ? Loc.F(" et {0} autre(s)", candidates.Count - 4) : "");
         string what = candidates.Count == 1
-            ? candidates[0].Record.UnblockHint
-            : "Les fichiers en quarantaine seront remis à leur place, les programmes seront approuvés et leur accès réseau rétabli.";
-        if (!await _shell.ConfirmAsync(candidates.Count == 1 ? $"Débloquer {names} ?" : $"Débloquer {candidates.Count} menaces ?",
-                $"{what}\n\nNe le faites que si vous êtes certain qu'il s'agit d'une erreur de Rempart.\n\n{names}", "Débloquer"))
+            ? Loc.T(candidates[0].Record.UnblockHint)
+            : Loc.T("Les fichiers en quarantaine seront remis à leur place, les programmes seront approuvés et leur accès réseau rétabli.");
+        if (!await _shell.ConfirmAsync(candidates.Count == 1 ? Loc.F("Débloquer {0} ?", names) : Loc.F("Débloquer {0} menaces ?", candidates.Count),
+                $"{what}\n\n{Loc.T("Ne le faites que si vous êtes certain qu'il s'agit d'une erreur de Rempart.")}\n\n{names}", "Débloquer"))
         {
             return;
         }
@@ -528,15 +514,16 @@ public sealed class ThreatsViewModel : ObservableObject
         if (systemTools.Count > 0)
         {
             allowSystem = await _shell.ConfirmAsync("Approuver un outil de Windows ?",
-                $"{string.Join(", ", systemTools.Select(i => i.DisplayName).Distinct())} : ce sont des outils de Windows que les logiciels malveillants " +
-                "détournent souvent. Les approuver revient à ne plus surveiller du tout leur comportement, sur tout le PC.\n\n" +
-                "Choisissez « Approuver quand même » seulement si Rempart les bloque à tort de façon répétée.", "Approuver quand même");
+                Loc.F("{0} : ce sont des outils de Windows que les logiciels malveillants " +
+                      "détournent souvent. Les approuver revient à ne plus surveiller du tout leur comportement, sur tout le PC.\n\n" +
+                      "Choisissez « Approuver quand même » seulement si Rempart les bloque à tort de façon répétée.",
+                      string.Join(", ", systemTools.Select(i => i.DisplayName).Distinct())), "Approuver quand même");
         }
 
         List<string> report;
         if (_shell.DemoMode)
         {
-            report = candidates.Where(i => allowSystem || !i.Record.SystemTool).Select(i => $"{i.DisplayName} : approuvé").ToList();
+            report = candidates.Where(i => allowSystem || !i.Record.SystemTool).Select(i => Loc.F("{0} : approuvé", i.DisplayName)).ToList();
         }
         else
         {
@@ -544,7 +531,7 @@ public sealed class ThreatsViewModel : ObservableObject
                 new ThreatsUnblockRequest(candidates.Select(i => i.Record.Id).ToList(), allowSystem)) ?? new List<string>();
         }
 
-        _shell.ShowToast(candidates.Count == 1 ? "Déblocage" : $"Déblocage de {candidates.Count} éléments",
+        _shell.ShowToast(candidates.Count == 1 ? "Déblocage" : Loc.F("Déblocage de {0} éléments", candidates.Count),
             report.Count == 0 ? "Aucun changement." : string.Join("\n", report.Take(5)), Severity.Low);
         await RefreshAsync();
     }
@@ -557,7 +544,7 @@ public sealed class ThreatsViewModel : ObservableObject
             return;
         }
 
-        if (!await _shell.ConfirmAsync($"Supprimer {item.DisplayName} définitivement ?",
+        if (!await _shell.ConfirmAsync(Loc.F("Supprimer {0} définitivement ?", item.DisplayName),
                 "Le fichier isolé sera détruit pour de bon : vous ne pourrez plus le restaurer. La mémoire immunitaire garde ses fragments, " +
                 "ses variantes resteront reconnues.", "Supprimer"))
         {
@@ -637,7 +624,7 @@ public sealed class ThreatsViewModel : ObservableObject
             Id = "demo-1", TimestampUtc = now.AddMinutes(-12), Title = "Processus malveillant arrêté : InjectView.exe", ProcessName = "InjectView.exe",
             Path = @"C:\Users\Public\Downloads\InjectView.exe", ShieldId = "process", ShieldName = "Contrôle des processus", Action = ActionTaken.Quarantined,
             ThreatName = "Rempart:Behavior/CodeInjection", Score = 95, Family = "Injection de code",
-            Explanation = "Un programme a fait exécuter son propre code à l'intérieur d'un autre programme, pour se cacher derrière lui.",
+            Explanation = Rempart.Core.Models.ThreatExplainer.Explain("CodeInjection").Explanation,
             Detail = "InjectView.exe (programme non signé) : a fait exécuter dans notepad.exe du code qui n'appartient à aucun fichier. Conclusion : injection de code (certitude 95 %).",
             State = "En quarantaine (chiffré, inoffensif)", QuarantineId = "q1", Sha256 = "9f2c1e5b7a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b",
             Size = 18432, Trust = TrustLevel.Unsigned, CanUnblock = true,
@@ -648,7 +635,7 @@ public sealed class ThreatsViewModel : ObservableObject
             Id = "demo-2", TimestampUtc = now.AddHours(-3), Title = "Lancement bloqué avant démarrage : cmd.exe", ProcessName = "cmd.exe",
             Path = @"C:\Windows\System32\cmd.exe", ShieldId = "process", ShieldName = "Contrôle des processus", Action = ActionTaken.Blocked,
             ThreatName = "Rempart:HackTool/Mimikatz", Score = 100, Family = "Vol de mots de passe",
-            Explanation = "Outil qui extrait les mots de passe et identifiants de Windows.", State = "Lancement empêché : la commande n'a jamais été exécutée",
+            Explanation = Rempart.Core.Models.ThreatExplainer.Explain("Mimikatz").Explanation, State = "Lancement empêché : la commande n'a jamais été exécutée",
             FileExists = true, SystemTool = true, Trust = TrustLevel.Microsoft, Publisher = "Microsoft Windows", CanUnblock = true,
             UnblockHint = "Ce blocage visait une COMMANDE lancée avec cmd.exe, un outil de Windows : déconseillé."
         };

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Rempart.UI.Infrastructure;
 using Rempart.UI.ViewModels;
 
 namespace Rempart.UI.Services;
@@ -30,6 +31,8 @@ public static class SnapshotRenderer
         Directory.CreateDirectory(directory);
         MainWindow.DisableAnimations = true;
         Infrastructure.LayoutStore.Disabled = true;
+        InterfacePrefs.ReadOnly = true;
+        Loc.MissingLog = Loc.IsEnglish ? new HashSet<string>() : null;
         var vm = new MainViewModel(demoMode: true);
         vm.Start();
         vm.DismissToastCommand.Execute(null);
@@ -211,134 +214,243 @@ public static class SnapshotRenderer
             Pump();
         }
 
-        if (!Wanted("activity"))
+        if (Wanted("activity"))
         {
-            window.Close();
-            return;
-        }
-
-        vm.CurrentPageKey = "activity";
-        vm.ActivityPage.Processes.Selected = vm.ActivityPage.Processes.Rows.First(r => r.Item is ProcRow { Title: null } p && p.FriendlyName.StartsWith("Visual"));
-        Pump();
-        Render(window, Path.Combine(directory, "activity-details.png"));
-        vm.ActivityPage.Processes.Selected = null;
-        foreach (string mode in new[] { "tree", "list", "groups" })
-        {
-            vm.ActivityPage.Processes.Mode = mode;
+            vm.CurrentPageKey = "activity";
+            vm.ActivityPage.Processes.Selected = vm.ActivityPage.Processes.Rows.First(r => r.Item is ProcRow { Title: null } p && p.FriendlyName.StartsWith("Visual"));
             Pump();
-            Render(window, Path.Combine(directory, $"activity-{mode}.png"));
-        }
-
-        vm.ActivityPage.Processes.Query = "cpu>1 ou signe:non";
-        Pump();
-        Render(window, Path.Combine(directory, "activity-search.png"));
-        vm.ActivityPage.Processes.Query = "";
-        foreach (string tab in new[] { "performance", "network", "files", "ended", "services", "startup", "drivers", "journal" })
-        {
-            vm.ActivityPage.Tab = tab;
-            Pump();
-            Render(window, Path.Combine(directory, $"activity-{tab}.png"));
-        }
-
-        vm.ActivityPage.Tab = "performance";
-        foreach (var tile in vm.ActivityPage.Performance.Tiles.ToList())
-        {
-            vm.ActivityPage.Performance.Selected = tile;
-            vm.ActivityPage.Performance.PerCore = tile.Kind == "cpu";
-            Pump();
-            Render(window, Path.Combine(directory, $"perf-{tile.Kind}.png"));
-        }
-
-        vm.CurrentPageKey = "firewall";
-        foreach (string tab in new[] { "apps", "protections", "rules", "connections", "journal", "lists", "sites", "usage", "test" })
-        {
-            vm.Firewall.Tab = tab;
-            if (tab == "apps")
+            Render(window, Path.Combine(directory, "activity-details.png"));
+            vm.ActivityPage.Processes.Selected = null;
+            foreach (string mode in new[] { "tree", "list", "groups" })
             {
-                vm.Firewall.Apps.Selected = vm.Firewall.Apps.Rows[0];
-            }
-            else if (tab == "rules")
-            {
-                vm.Firewall.EditRuleCommand.Execute(vm.Firewall.Rules[0]);
-            }
-            else if (tab == "lists")
-            {
-                vm.Firewall.EditListCommand.Execute(vm.Firewall.Lists[0]);
+                vm.ActivityPage.Processes.Mode = mode;
+                Pump();
+                Render(window, Path.Combine(directory, $"activity-{mode}.png"));
             }
 
+            vm.ActivityPage.Processes.Query = "cpu>1 ou signe:non";
             Pump();
-            Render(window, Path.Combine(directory, $"firewall-{tab}.png"));
+            Render(window, Path.Combine(directory, "activity-search.png"));
+            vm.ActivityPage.Processes.Query = "";
+            foreach (string tab in new[] { "performance", "network", "files", "ended", "services", "startup", "drivers", "journal" })
+            {
+                vm.ActivityPage.Tab = tab;
+                Pump();
+                Render(window, Path.Combine(directory, $"activity-{tab}.png"));
+            }
+
+            vm.ActivityPage.Tab = "performance";
+            foreach (var tile in vm.ActivityPage.Performance.Tiles.ToList())
+            {
+                vm.ActivityPage.Performance.Selected = tile;
+                vm.ActivityPage.Performance.PerCore = tile.Kind == "cpu";
+                Pump();
+                Render(window, Path.Combine(directory, $"perf-{tile.Kind}.png"));
+            }
         }
 
-        vm.CurrentPageKey = "sentinels";
-        foreach (string tab in new[] { "mode", "zones", "suspects", "guide" })
+        if (Wanted("firewall"))
         {
-            vm.Sentinels.Tab = tab;
-            Pump();
-            Render(window, Path.Combine(directory, $"sentinels-{tab}.png"));
+            vm.CurrentPageKey = "firewall";
+            foreach (string tab in new[] { "apps", "protections", "rules", "connections", "journal", "lists", "sites", "usage", "test" })
+            {
+                vm.Firewall.Tab = tab;
+                if (tab == "apps")
+                {
+                    vm.Firewall.Apps.Selected = vm.Firewall.Apps.Rows[0];
+                }
+                else if (tab == "rules")
+                {
+                    vm.Firewall.EditRuleCommand.Execute(vm.Firewall.Rules[0]);
+                }
+                else if (tab == "lists")
+                {
+                    vm.Firewall.EditListCommand.Execute(vm.Firewall.Lists[0]);
+                }
+
+                Pump();
+                Render(window, Path.Combine(directory, $"firewall-{tab}.png"));
+            }
         }
 
-        vm.Sentinels.Tab = "mode";
-        vm.Sentinels.Mode = Rempart.Core.Models.SentinelMode.Personnalise;
-        Pump();
-        Render(window, Path.Combine(directory, "sentinels-custom.png"));
-
-        // Notifications de bureau
-        Views.NotificationWindow.DisableAnimations = true;
-        var samples = new[]
+        if (Wanted("sentinels"))
         {
-            ("notification-bloquee.png", new DesktopNotice(NoticeKind.Blocked, "Menace bloquée", "InjectView.exe", "Injection de code",
-                "Arrêté et mis en quarantaine", "Rempart:Behavior/CodeInjection", 95, "threats")),
+            vm.CurrentPageKey = "sentinels";
+            foreach (string tab in new[] { "mode", "zones", "suspects", "guide" })
+            {
+                vm.Sentinels.Tab = tab;
+                Pump();
+                Render(window, Path.Combine(directory, $"sentinels-{tab}.png"));
+            }
+
+            vm.Sentinels.Tab = "mode";
+            vm.Sentinels.Mode = Rempart.Core.Models.SentinelMode.Personnalise;
+            Pump();
+            Render(window, Path.Combine(directory, "sentinels-custom.png"));
+        }
+
+        if (Wanted("notification"))
+        {
+            // Notifications de bureau
+            Views.NotificationWindow.DisableAnimations = true;
+            var samples = new[]
+            {
+                ("notification-bloquee.png", new DesktopNotice(NoticeKind.Blocked, "Menace bloquée", "InjectView.exe", "Injection de code",
+                    "Arrêté et mis en quarantaine", "Rempart:Behavior/CodeInjection", 95, "threats")),
+                ("notification-lsass.png", new DesktopNotice(NoticeKind.Blocked, "Menace bloquée", "powershell.exe", "Vol de mots de passe",
+                "Arrêté", "Rempart:HackTool/LsassDump.Tool", 0, "threats")),
+            ("notification-attaque.png", new DesktopNotice(NoticeKind.Blocked, "Attaque en cours", Loc.F("{0} menaces bloquées en {1} min", 7, 2), null,
+                "Rempart s'en occupe : tout est arrêté", Loc.F("Dernière : {0} — {1}", "powershell.exe", Loc.T("Vol de mots de passe")), 0, "threats")),
+            ("notification-veille.png", new DesktopNotice(NoticeKind.Info, "Toujours en veille", "Rempart vous protège en arrière-plan",
+                Detail: "Double-cliquez sur l'icône près de l'horloge pour rouvrir Rempart.")),
             ("notification-pause.png", new DesktopNotice(NoticeKind.Decision, "Programme mis en pause", "powershell.exe", "Téléchargeur",
-                "En pause : rien ne s'exécute tant que vous n'avez pas décidé",
-                "Téléchargement puis exécution de code PowerShell en mémoire. Autorisez-le si vous lui faites confiance, sinon arrêtez-le.", 75)),
-            ("notification-parefeu.png", new DesktopNotice(NoticeKind.Decision, "Pare-feu : autoriser ce programme ?", "OutilMaison.exe", "Non signé", "veut se connecter à 51.91.12.40:443", @"D:\Outils\OutilMaison.exe", 0, "firewall")
+                    "En pause : rien ne s'exécute tant que vous n'avez pas décidé",
+                    "Téléchargement puis exécution de code PowerShell en mémoire. Autorisez-le si vous lui faites confiance, sinon arrêtez-le.", 75)),
+                ("notification-parefeu.png", new DesktopNotice(NoticeKind.Decision, "Pare-feu : autoriser ce programme ?", "OutilMaison.exe", "Non signé", Loc.T("veut se connecter à") + " 51.91.12.40:443", @"D:\Outils\OutilMaison.exe", 0, "firewall")
+                {
+                    Choices = new[] { new NoticeChoice("Autoriser", () => System.Threading.Tasks.Task.CompletedTask), new NoticeChoice("1 heure", () => System.Threading.Tasks.Task.CompletedTask), new NoticeChoice("Bloquer", () => System.Threading.Tasks.Task.CompletedTask, true) }
+                })
+            };
+            foreach (var (file, notice) in samples)
             {
-                Choices = new[] { new NoticeChoice("Autoriser", () => System.Threading.Tasks.Task.CompletedTask), new NoticeChoice("1 heure", () => System.Threading.Tasks.Task.CompletedTask), new NoticeChoice("Bloquer", () => System.Threading.Tasks.Task.CompletedTask, true) }
-            })
-        };
-        foreach (var (file, notice) in samples)
-        {
-            var popup = new Views.NotificationWindow(notice) { Left = -30000, Top = -30000 };
-            popup.Show();
-            Pump();
-            Render(popup, Path.Combine(directory, file));
-            popup.Close();
+                var popup = new Views.NotificationWindow(notice) { Left = -30000, Top = -30000 };
+                popup.Show();
+                Pump();
+                Render(popup, Path.Combine(directory, file));
+                popup.Close();
+            }
         }
 
-        // Forteresse : choix du code et demande de maintenance
-        foreach (var (file, code) in new[]
-                 {
-                     ("forteresse-code.png", new Views.CodeWindow("Choisir un code de protection", "Rempart le demandera avant toute action qui affaiblit la protection.", "Enregistrer", false, true)),
-                     ("forteresse-maintenance.png", new Views.CodeWindow("Maintenance de Rempart", "Un programme d'installation demande d'arrêter la protection quelques instants.", "Arrêter la protection", true, false))
-                 })
+        if (Wanted("forteresse"))
         {
-            code.WindowStartupLocation = WindowStartupLocation.Manual;
-            code.Left = code.Top = -30000;
-            code.ShowActivated = false;
-            code.Show();
-            Pump();
-            Render(code, Path.Combine(directory, file));
-            code.Close();
+            // Forteresse : choix du code et demande de maintenance
+            foreach (var (file, code) in new[]
+                     {
+                         ("forteresse-code.png", new Views.CodeWindow("Choisir un code de protection", "Rempart le demandera avant toute action qui affaiblit la protection.", "Enregistrer", false, true)),
+                         ("forteresse-maintenance.png", new Views.CodeWindow("Maintenance de Rempart", "Un programme d'installation demande d'arrêter la protection quelques instants.", "Arrêter la protection", true, false))
+                     })
+            {
+                code.WindowStartupLocation = WindowStartupLocation.Manual;
+                code.Left = code.Top = -30000;
+                code.ShowActivated = false;
+                code.Show();
+                Pump();
+                Render(code, Path.Combine(directory, file));
+                code.Close();
+            }
         }
 
-        // Un autre thème
-        ThemeManager.ApplyPreset(ThemeManager.Presets[2], save: false);
-        vm.CurrentPageKey = "settings";
-        Pump();
-        Render(window, Path.Combine(directory, "theme-amethyste-settings.png"));
-        vm.CurrentPageKey = "dashboard";
-        Pump();
-        Render(window, Path.Combine(directory, "theme-amethyste-dashboard.png"));
-        ThemeManager.ApplyPreset(ThemeManager.Presets[0], save: false);
+        if (Wanted("theme"))
+        {
+            // Un autre thème
+            ThemeManager.ApplyPreset(ThemeManager.Presets[2], save: false);
+            vm.CurrentPageKey = "settings";
+            Pump();
+            Render(window, Path.Combine(directory, "theme-amethyste-settings.png"));
+            vm.CurrentPageKey = "dashboard";
+            Pump();
+            Render(window, Path.Combine(directory, "theme-amethyste-dashboard.png"));
+            ThemeManager.ApplyPreset(ThemeManager.Presets[0], save: false);
+        }
 
-        vm.CurrentPageKey = "dashboard";
-        _ = vm.ConfirmAsync("Restaurer ce fichier ?", "Exemple de boîte de confirmation intégrée à l'interface.", "Restaurer");
-        vm.ShowToast("Menace bloquée : facture.pdf.exe", "Rempart:Heur/DoubleExtension — Mis en quarantaine", Rempart.Core.Models.Severity.Critical);
-        Pump();
-        Render(window, Path.Combine(directory, "overlays.png"));
+        // Changement de langue à chaud, comme depuis Paramètres : page ouverte retraduite, puis retour à la langue de départ
+        if (Wanted("langswitch"))
+        {
+            string start = Loc.Language, other = Loc.IsEnglish ? "fr" : "en";
+            vm.CurrentPageKey = "settings";
+            Pump();
+            ScrollTo(window, fe => fe is System.Windows.Controls.RadioButton { GroupName: "UiLanguage" });
+            Pump();
+            Render(window, Path.Combine(directory, $"langswitch-settings-{start}.png"));
+            Loc.SetLanguage(other, save: false);
+            Pump();
+            Render(window, Path.Combine(directory, $"langswitch-settings-{other}.png"));
+            vm.CurrentPageKey = "threats";
+            Pump();
+            Render(window, Path.Combine(directory, $"langswitch-threats-{other}.png"));
+            Loc.SetLanguage(start, save: false);
+            Pump();
+            Render(window, Path.Combine(directory, $"langswitch-threats-{start}.png"));
+            vm.CurrentPageKey = "dashboard";
+            Pump();
+        }
+
+        if (Wanted("overlays"))
+        {
+            vm.CurrentPageKey = "dashboard";
+            _ = vm.ConfirmAsync(Loc.F("Restaurer {0} ?", "facture.pdf.exe"),
+                "Il sera remis à son emplacement d'origine, sans être approuvé : si Rempart l'analyse à nouveau, il pourra le bloquer encore.", "Restaurer");
+            vm.ShowToast(Loc.F("Menace bloquée : {0}", "facture.pdf.exe"), "Rempart:Heur/DoubleExtension — " + Loc.T("Mis en quarantaine"), Rempart.Core.Models.Severity.Critical);
+            Pump();
+            Render(window, Path.Combine(directory, "overlays.png"));
+        }
+
+        // Attaque en cours : une seule carte sur le tableau de bord, décisions en tête de « Menaces bloquées », « ! » au menu
+        if (Wanted("situation"))
+        {
+            vm.SimulateBlocks(("powershell.exe", "Vol de mots de passe"), ("rundll32.exe", "Vol de mots de passe"), ("InjectView.exe", "Injection de code"),
+                ("svchost.exe", "Injection de code"));
+            vm.Alerts.Add(new Rempart.Core.Models.PendingAlert
+            {
+                Kind = Rempart.Core.Models.AlertKind.SuspendedProcess,
+                Severity = Rempart.Core.Models.Severity.High,
+                Title = "Programme mis en pause : setup-crack.exe",
+                Detail = "Programme non signé lancé depuis le dossier Téléchargements, qui tente d'ouvrir la mémoire d'autres programmes.",
+                Path = @"C:\Users\Vous\Downloads\setup-crack.exe",
+                ProcessName = "setup-crack.exe",
+                Score = 74
+            });
+            vm.Quarantine.Set(vm.Quarantine.Rows.Select(r => r.Item).Append(new Rempart.Core.Models.QuarantineItem
+            {
+                Id = "q-new", OriginalPath = @"C:\Users\Vous\AppData\Local\Temp\svchost.exe", ThreatName = "Rempart:Behavior/CodeInjection", Score = 95,
+                Size = 88_064, Source = "Contrôle des processus", QuarantinedUtc = DateTime.UtcNow.AddMinutes(1)
+            }).ToList());
+            vm.CurrentPageKey = "dashboard";
+            Pump();
+            Render(window, Path.Combine(directory, "situation-dashboard.png"));
+            vm.CurrentPageKey = "threats";
+            Pump();
+            Render(window, Path.Combine(directory, "situation-threats.png"));
+            vm.CurrentPageKey = "dashboard";
+        }
+
+        if (Loc.MissingLog is { Count: > 0 } missing)
+        {
+            File.WriteAllLines(Path.Combine(directory, "missing-en.txt"), missing.OrderBy(s => s));
+        }
 
         window.Close();
+    }
+
+    /// <summary>Fait défiler la page jusqu'au premier élément voulu (le laisse à ~140 px du haut).</summary>
+    private static void ScrollTo(DependencyObject root, Func<FrameworkElement, bool> match)
+    {
+        var target = Descendants(root).OfType<FrameworkElement>().FirstOrDefault(match);
+        DependencyObject? up = target;
+        while (up is not null and not System.Windows.Controls.ScrollViewer)
+        {
+            up = VisualTreeHelper.GetParent(up);
+        }
+
+        if (target is not null && up is System.Windows.Controls.ScrollViewer viewer)
+        {
+            double y = target.TransformToAncestor(viewer).Transform(new Point(0, 0)).Y;
+            viewer.ScrollToVerticalOffset(Math.Max(0, viewer.VerticalOffset + y - 140));
+        }
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var grand in Descendants(child))
+            {
+                yield return grand;
+            }
+        }
     }
 
     private static void Pump()

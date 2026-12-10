@@ -138,12 +138,26 @@
                             <TextBlock Text="SURVEILLANCE" Style="{StaticResource NavGroup}" />
                             <RadioButton Style="{StaticResource NavItem}" Tag="&#xE9D9;" Content="Activité en direct"
                                          IsChecked="{Binding CurrentPageKey, Converter={StaticResource EqBool}, ConverterParameter=activity, Mode=TwoWay}" />
-                            <RadioButton Style="{StaticResource NavItem}" Tag="&#xE7BA;" Content="Menaces bloquées"
-                                         IsChecked="{Binding CurrentPageKey, Converter={StaticResource EqBool}, ConverterParameter=threats, Mode=TwoWay}" />
+                            <RadioButton Style="{StaticResource NavItem}" Tag="&#xE7BA;"
+                                         IsChecked="{Binding CurrentPageKey, Converter={StaticResource EqBool}, ConverterParameter=threats, Mode=TwoWay}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Menaces bloquées" VerticalAlignment="Center" />
+                                    <Border Width="16" Height="16" CornerRadius="8" Margin="8,0,0,0" Background="{StaticResource DangerBrush}" VerticalAlignment="Center"
+                                            ToolTip="Nouvelles menaces bloquées ou décision attendue"
+                                            Visibility="{Binding ThreatsAttention, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="!" FontSize="11" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                                    </Border>
+                                </StackPanel>
+                            </RadioButton>
                             <RadioButton Style="{StaticResource NavItem}" Tag="&#xE72E;"
                                          IsChecked="{Binding CurrentPageKey, Converter={StaticResource EqBool}, ConverterParameter=quarantine, Mode=TwoWay}">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="Quarantaine" VerticalAlignment="Center" />
+                                    <Border Width="16" Height="16" CornerRadius="8" Margin="8,0,0,0" Background="{StaticResource DangerBrush}" VerticalAlignment="Center"
+                                            ToolTip="Nouveaux fichiers isolés depuis votre dernière visite"
+                                            Visibility="{Binding QuarantineAttention, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="!" FontSize="11" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                                    </Border>
                                     <Border CornerRadius="8" Padding="6,1" Margin="8,0,0,0" Background="{StaticResource NeutralSoftBrush}" VerticalAlignment="Center"
                                             Visibility="{Binding Quarantine.Count, Converter={StaticResource CountToVis}}">
                                         <TextBlock Text="{Binding Quarantine.Count}" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
@@ -223,33 +237,44 @@
                 </ContentControl>
             </Grid>
 
-            <!-- ======================================================== Notification (toast) -->
-            <Border Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,26,26" Width="400"
-                    CornerRadius="14" Background="#FF161E2B" BorderThickness="1" Padding="16,14"
-                    BorderBrush="{Binding ToastSeverity, Converter={StaticResource SevBrush}}"
-                    Visibility="{Binding ToastVisible, Converter={StaticResource BoolToVis}}">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="32" ShadowDepth="0" Opacity="0.55" Color="Black" />
-                </Border.Effect>
-                <Grid>
+            <!-- ======================================================== Notification (toast) : même carte que les notifications de bureau.
+                 Fond, teinte de gravité et liseré partagent le même arrondi ; l'ombre est sur un calque à part (texte net). -->
+            <Grid Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,26,26" Width="392"
+                  Visibility="{Binding ToastVisible, Converter={StaticResource BoolToVis}}">
+                <Border CornerRadius="14" Background="#FF141A24">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="30" ShadowDepth="6" Direction="270" Opacity="0.55" Color="Black" />
+                    </Border.Effect>
+                </Border>
+                <Border CornerRadius="14" Background="{Binding ToastSeverity, Converter={StaticResource SevBrush}, ConverterParameter=tint}" />
+                <Border CornerRadius="14" BorderThickness="1">
+                    <Border.BorderBrush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#FF364154" Offset="0" />
+                            <GradientStop Color="#FF222B39" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.BorderBrush>
+                </Border>
+                <Grid Margin="14,14,10,14">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Grid Width="34" Height="34" VerticalAlignment="Top">
-                        <Ellipse Fill="{Binding ToastSeverity, Converter={StaticResource SevBrush}, ConverterParameter=soft}" />
+                    <Border Width="36" Height="36" CornerRadius="11" VerticalAlignment="Top"
+                            Background="{Binding ToastSeverity, Converter={StaticResource SevBrush}, ConverterParameter=soft}">
                         <TextBlock Text="&#xEA18;" Style="{StaticResource Icon}" FontSize="15" Foreground="{Binding ToastSeverity, Converter={StaticResource SevBrush}}" />
-                    </Grid>
-                    <StackPanel Grid.Column="1" Margin="12,0,8,0">
-                        <TextBlock Text="{Binding ToastTitle}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding ToastMessage}" Style="{StaticResource Body}" Margin="0,3,0,0" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="12,1,8,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ToastTitle}" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding ToastMessage}" Style="{StaticResource Body}" FontSize="12.5" Margin="0,2,0,0" />
                     </StackPanel>
-                    <Button Grid.Column="2" Style="{StaticResource GhostButton}" Padding="6" VerticalAlignment="Top" Command="{Binding DismissToastCommand}">
-                        <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="11" />
+                    <Button Grid.Column="2" Style="{StaticResource GhostButton}" Width="28" Height="28" Padding="0" VerticalAlignment="Top"
+                            Foreground="{StaticResource TextMutedBrush}" Command="{Binding DismissToastCommand}" ToolTip="Fermer">
+                        <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="10" />
                     </Button>
                 </Grid>
-            </Border>
+            </Grid>
 
             <!-- ======================================================== Confirmation -->
             <Grid Grid.ColumnSpan="2" Background="#B3050709" Visibility="{Binding ConfirmVisible, Converter={StaticResource BoolToVis}}">

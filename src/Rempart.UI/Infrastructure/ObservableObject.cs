@@ -9,6 +9,46 @@ namespace Rempart.UI.Infrastructure;
 
 public abstract class ObservableObject : INotifyPropertyChanged
 {
+    // Changement de langue à chaud : chaque objet encore en vie renotifie tous ses textes (références faibles, aucune fuite).
+    private static readonly List<WeakReference<ObservableObject>> Live = new();
+    private static int _sinceCleanup;
+
+    protected ObservableObject()
+    {
+        lock (Live)
+        {
+            if (++_sinceCleanup >= 4096)
+            {
+                _sinceCleanup = 0;
+                Live.RemoveAll(w => !w.TryGetTarget(out _));
+            }
+
+            Live.Add(new WeakReference<ObservableObject>(this));
+        }
+    }
+
+    /// <summary>Toutes les liaisons de tous les objets se réévaluent (textes calculés avec <see cref="Loc.T"/>).</summary>
+    public static void RefreshAll()
+    {
+        List<ObservableObject> alive = new();
+        lock (Live)
+        {
+            Live.RemoveAll(w => !w.TryGetTarget(out _));
+            foreach (var w in Live)
+            {
+                if (w.TryGetTarget(out var o))
+                {
+                    alive.Add(o);
+                }
+            }
+        }
+
+        foreach (var o in alive)
+        {
+            o.OnPropertyChanged(string.Empty);
+        }
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     protected void OnPropertyChanged([CallerMemberName] string? name = null) =>

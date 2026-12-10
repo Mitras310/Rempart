@@ -34,6 +34,7 @@
             <inf:BytesConverter x:Key="Bytes" />
             <inf:FileNameConverter x:Key="FileName" />
             <inf:ExclusionTypeToTextConverter x:Key="ExclType" />
+            <inf:TranslateConverter x:Key="Tr" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

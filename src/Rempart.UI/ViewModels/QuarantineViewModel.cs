@@ -37,13 +37,18 @@ public sealed class QuarantineRow : ObservableObject
     public string ThreatName => Item.ThreatName;
     public string Family { get; }
     public string Explanation { get; }
+    public string FamilyText => Loc.T(Family);
+    public string ExplanationText => Loc.T(Explanation);
     public int Score => Item.Score;
     public long Size => Item.Size;
     public string SizeText => BytesConverter.Format(Item.Size);
-    public string Source => string.IsNullOrWhiteSpace(Item.Source) ? "Rempart" : Item.Source;
+    public string Source => string.IsNullOrWhiteSpace(Item.Source) ? "Rempart" : Loc.T(Item.Source);
     public DateTime QuarantinedUtc => Item.QuarantinedUtc;
-    public string DateText => Item.QuarantinedUtc.ToLocalTime().ToString("dd/MM/yyyy à HH:mm", Res.Fr);
+    public string DateText => Item.QuarantinedUtc.ToLocalTime().ToString(Loc.IsEnglish ? "MM/dd/yyyy 'at' h:mm tt" : "dd/MM/yyyy 'à' HH:mm", Loc.Culture);
     public string AgoText => Ago(Item.QuarantinedUtc);
+    public string TimeText => Item.QuarantinedUtc.ToLocalTime().ToString("HH:mm", Res.Fr);
+    public DateTime Day => Item.QuarantinedUtc.ToLocalTime().Date;
+    public string DayGroup => DayLabel.Of(Item.QuarantinedUtc);
     public bool PendingDeletion => Item.PendingDeletion;
     public string? Sha256 => Item.Sha256;
     public bool HasHash => !string.IsNullOrEmpty(Item.Sha256);
@@ -54,7 +59,7 @@ public sealed class QuarantineRow : ObservableObject
     /// <summary>« danger » (certitude forte), « warning » (soupçon), « info » (fichier de test).</summary>
     public string Tone => IsTest ? "info" : Item.Score >= 80 ? "danger" : "warning";
 
-    public string Verdict => IsTest ? "Fichier de test" : Item.Score >= 80 ? "Menace avérée" : Item.Score >= 50 ? "Fortement suspect" : "Suspect";
+    public string Verdict => Loc.T(IsTest ? "Fichier de test" : Item.Score >= 80 ? "Menace avérée" : Item.Score >= 50 ? "Fortement suspect" : "Suspect");
 
     public string Glyph => Item.Category switch
     {
@@ -90,10 +95,10 @@ public sealed class QuarantineRow : ObservableObject
         set => Set(ref _isExpanded, value);
     }
 
-    public string SourceText => $"Isolé par {Source}";
+    public string SourceText => Loc.F("Isolé par {0}", Source);
     public string Situation => PendingDeletion
-        ? "Sera effacé pour de bon au prochain redémarrage."
-        : "Chiffré et renommé : il ne peut ni s'exécuter ni être ouvert. Vous pouvez le remettre à sa place à tout moment.";
+        ? Loc.T("Sera effacé pour de bon au prochain redémarrage.")
+        : Loc.T("Chiffré et renommé : il ne peut ni s'exécuter ni être ouvert. Vous pouvez le remettre à sa place à tout moment.");
 
     public bool Matches(string search) =>
         FileName.Contains(search, StringComparison.OrdinalIgnoreCase) || OriginalPath.Contains(search, StringComparison.OrdinalIgnoreCase) ||
@@ -105,32 +110,32 @@ public sealed class QuarantineRow : ObservableObject
         var span = DateTime.UtcNow - utc;
         if (span.TotalMinutes < 1)
         {
-            return "à l'instant";
+            return Loc.T("à l'instant");
         }
 
         if (span.TotalHours < 1)
         {
-            return $"il y a {(int)span.TotalMinutes} min";
+            return Loc.F("il y a {0} min", (int)span.TotalMinutes);
         }
 
         if (span.TotalDays < 1)
         {
-            return $"il y a {(int)span.TotalHours} h";
+            return Loc.F("il y a {0} h", (int)span.TotalHours);
         }
 
         if (span.TotalDays < 2)
         {
-            return "hier";
+            return Loc.T("hier");
         }
 
-        return span.TotalDays < 30 ? $"il y a {(int)span.TotalDays} jours" : utc.ToLocalTime().ToString("dd/MM/yyyy", Res.Fr);
+        return span.TotalDays < 30 ? Loc.F("il y a {0} jours", (int)span.TotalDays) : utc.ToLocalTime().ToString("d", Loc.Culture);
     }
 }
 
 /// <summary>Une famille de menaces présente en quarantaine (puce de filtre).</summary>
 public sealed record FamilyChip(string Name, int Count)
 {
-    public string Label => $"{Name} · {Count}";
+    public string Label => $"{Loc.T(Name)} · {Count}";
 }
 
 /// <summary>
@@ -253,7 +258,7 @@ public sealed class QuarantineViewModel : ObservableObject
 
     public IReadOnlyList<Pick<string>> SortChoices { get; } = new[]
     {
-        new Pick<string>("recent", "Les plus récents"), new Pick<string>("old", "Les plus anciens"), new Pick<string>("score", "Les plus dangereux"),
+        new Pick<string>("recent", "Par jour, récents d'abord"), new Pick<string>("old", "Par jour, anciens d'abord"), new Pick<string>("score", "Les plus dangereux"),
         new Pick<string>("size", "Les plus lourds"), new Pick<string>("name", "Par nom")
     };
 
@@ -332,8 +337,8 @@ public sealed class QuarantineViewModel : ObservableObject
     public bool Filtered => Search.Length > 0 || FamilyFilter.Length > 0 || Period != "all";
 
     public string ListSummary => Filtered
-        ? $"{VisibleCount} sur {Count} fichier(s) · {BytesConverter.Format(RowsView.Cast<QuarantineRow>().Sum(r => r.Size))}"
-        : $"{Count} fichier(s) · {BytesConverter.Format(TotalBytes)}";
+        ? Loc.F("{0} sur {1} fichier(s) · {2}", VisibleCount, Count, BytesConverter.Format(RowsView.Cast<QuarantineRow>().Sum(r => r.Size)))
+        : Loc.F("{0} fichier(s) · {1}", Count, BytesConverter.Format(TotalBytes));
 
     // ------------------------------------------------------------------ Statistiques
 
@@ -347,9 +352,9 @@ public sealed class QuarantineViewModel : ObservableObject
 
     public string HeroTitle => Count switch
     {
-        0 => "Rien en quarantaine",
-        1 => "1 fichier isolé, totalement inoffensif",
-        _ => $"{Count} fichiers isolés, totalement inoffensifs"
+        0 => Loc.T("Rien en quarantaine"),
+        1 => Loc.T("1 fichier isolé, totalement inoffensif"),
+        _ => Loc.F("{0} fichiers isolés, totalement inoffensifs", Count)
     };
 
     public string HeroText
@@ -358,12 +363,12 @@ public sealed class QuarantineViewModel : ObservableObject
         {
             if (Count == 0)
             {
-                return "Aucun fichier n'a dû être isolé. Si Rempart en bloque un, il apparaîtra ici, chiffré.";
+                return Loc.T("Aucun fichier n'a dû être isolé. Si Rempart en bloque un, il apparaîtra ici, chiffré.");
             }
 
             var oldest = Rows.Min(r => r.QuarantinedUtc);
-            return $"Chiffrés et renommés, ils ne peuvent plus s'exécuter ni être ouverts. Le plus ancien date de {QuarantineRow.Ago(oldest).Replace("il y a ", "")}" +
-                   (Rows.Any(r => r.PendingDeletion) ? " · certains seront effacés au prochain redémarrage." : ".");
+            return Loc.F("Chiffrés et renommés, ils ne peuvent plus s'exécuter ni être ouverts. Le plus ancien a été isolé {0}", QuarantineRow.Ago(oldest)) +
+                   Loc.T(Rows.Any(r => r.PendingDeletion) ? " · certains seront effacés au prochain redémarrage." : ".");
         }
     }
 
@@ -451,10 +456,17 @@ public sealed class QuarantineViewModel : ObservableObject
         using (RowsView.DeferRefresh())
         {
             RowsView.SortDescriptions.Clear();
+            RowsView.GroupDescriptions.Clear();
             switch (Sort)
             {
+                case "recent":
+                    // Comme « Menaces bloquées » : regroupé par jour, le plus récent en haut.
+                    RowsView.SortDescriptions.Add(new SortDescription(nameof(QuarantineRow.Day), ListSortDirection.Descending));
+                    RowsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(QuarantineRow.DayGroup)));
+                    break;
                 case "old":
                     RowsView.SortDescriptions.Add(new SortDescription(nameof(QuarantineRow.QuarantinedUtc), ListSortDirection.Ascending));
+                    RowsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(QuarantineRow.DayGroup)));
                     break;
                 case "score":
                     RowsView.SortDescriptions.Add(new SortDescription(nameof(QuarantineRow.Score), ListSortDirection.Descending));
@@ -511,7 +523,7 @@ public sealed class QuarantineViewModel : ObservableObject
     };
 
     private static string Names(IReadOnlyList<QuarantineRow> rows) =>
-        string.Join(", ", rows.Take(4).Select(r => r.FileName)) + (rows.Count > 4 ? $" et {rows.Count - 4} autre(s)" : "");
+        string.Join(", ", rows.Take(4).Select(r => r.FileName)) + (rows.Count > 4 ? Loc.F(" et {0} autre(s)", rows.Count - 4) : "");
 
     private void RemoveRows(IEnumerable<QuarantineRow> rows)
     {
@@ -538,20 +550,19 @@ public sealed class QuarantineViewModel : ObservableObject
             return;
         }
 
-        string title = rows.Count == 1 ? $"Restaurer {rows[0].FileName} ?" : $"Restaurer {rows.Count} fichiers ?";
-        string body = trust
-            ? "Ils seront remis à leur emplacement d'origine et ajoutés aux fichiers de confiance : Rempart ne les bloquera plus."
-            : "Ils seront remis à leur emplacement d'origine, sans être approuvés : si Rempart les analyse à nouveau, il pourra les bloquer encore.";
-        if (rows.Count == 1)
+        string title = rows.Count == 1 ? Loc.F("Restaurer {0} ?", rows[0].FileName) : Loc.F("Restaurer {0} fichiers ?", rows.Count);
+        string body = Loc.T((trust, rows.Count == 1) switch
         {
-            body = body.Replace("Ils seront", "Il sera").Replace("ajoutés", "ajouté").Replace("approuvés", "approuvé").Replace("les bloquera", "le bloquera")
-                .Replace("les analyse", "l'analyse").Replace("les bloquer", "le bloquer");
-        }
+            (true, true) => "Il sera remis à son emplacement d'origine et ajouté aux fichiers de confiance : Rempart ne le bloquera plus.",
+            (true, false) => "Ils seront remis à leur emplacement d'origine et ajoutés aux fichiers de confiance : Rempart ne les bloquera plus.",
+            (false, true) => "Il sera remis à son emplacement d'origine, sans être approuvé : si Rempart l'analyse à nouveau, il pourra le bloquer encore.",
+            _ => "Ils seront remis à leur emplacement d'origine, sans être approuvés : si Rempart les analyse à nouveau, il pourra les bloquer encore."
+        });
 
         if (rows.Any(r => !r.IsTest && r.Score >= 80))
         {
-            body += "\n\nAttention : Rempart était très sûr de lui pour " + Names(rows.Where(r => !r.IsTest && r.Score >= 80).ToList()) +
-                    ". Ne restaurez que si vous êtes certain qu'il s'agit d'une erreur.";
+            body += "\n\n" + Loc.F("Attention : Rempart était très sûr de lui pour {0}. Ne restaurez que si vous êtes certain qu'il s'agit d'une erreur.",
+                Names(rows.Where(r => !r.IsTest && r.Score >= 80).ToList()));
         }
 
         if (!await _shell.ConfirmAsync(title, $"{body}\n\n{Names(rows)}", trust ? "Restaurer" : "Restaurer sans approuver"))
@@ -580,7 +591,7 @@ public sealed class QuarantineViewModel : ObservableObject
         RemoveRows(done);
         if (done.Count > 0)
         {
-            _shell.ShowToast(done.Count == 1 ? "Fichier restauré" : $"{done.Count} fichiers restaurés",
+            _shell.ShowToast(done.Count == 1 ? "Fichier restauré" : Loc.F("{0} fichiers restaurés", done.Count),
                 done.Count == 1 ? lastPath ?? done[0].OriginalPath : (trust ? "Remis en place et approuvés." : "Remis en place."), Severity.Low);
         }
 
@@ -597,9 +608,9 @@ public sealed class QuarantineViewModel : ObservableObject
             return;
         }
 
-        if (!await _shell.ConfirmAsync(rows.Count == 1 ? $"Supprimer {rows[0].FileName} définitivement ?" : $"Supprimer {rows.Count} fichiers définitivement ?",
-                $"{(rows.Count == 1 ? "Il sera détruit" : "Ils seront détruits")} pour de bon : cette action est irréversible. " +
-                $"Libère {BytesConverter.Format(rows.Sum(r => r.Size))}.\n\n{Names(rows)}", "Supprimer"))
+        if (!await _shell.ConfirmAsync(rows.Count == 1 ? Loc.F("Supprimer {0} définitivement ?", rows[0].FileName) : Loc.F("Supprimer {0} fichiers définitivement ?", rows.Count),
+                Loc.F(rows.Count == 1 ? "Il sera détruit pour de bon : cette action est irréversible. Libère {0}." : "Ils seront détruits pour de bon : cette action est irréversible. Libère {0}.",
+                    BytesConverter.Format(rows.Sum(r => r.Size))) + $"\n\n{Names(rows)}", "Supprimer"))
         {
             return;
         }
@@ -632,8 +643,8 @@ public sealed class QuarantineViewModel : ObservableObject
         RemoveRows(done);
         if (done.Count > 0)
         {
-            _shell.ShowToast(done.Count == 1 ? "Supprimé définitivement" : $"{done.Count} fichiers supprimés",
-                done.Count == 1 ? done[0].FileName : $"{BytesConverter.Format(freed)} libérés.", Severity.Low);
+            _shell.ShowToast(done.Count == 1 ? "Supprimé définitivement" : Loc.F("{0} fichiers supprimés", done.Count),
+                done.Count == 1 ? done[0].FileName : Loc.F("{0} libérés.", BytesConverter.Format(freed)), Severity.Low);
         }
 
         if (failures.Count > 0)
@@ -646,8 +657,9 @@ public sealed class QuarantineViewModel : ObservableObject
     {
         var rows = Rows.ToList();
         if (rows.Count == 0 || !await _shell.ConfirmAsync("Vider la quarantaine ?",
-                $"Les {rows.Count} fichier(s) isolé(s) seront détruits pour de bon ({BytesConverter.Format(rows.Sum(r => r.Size))}). " +
-                "Vous ne pourrez plus en restaurer aucun. La mémoire immunitaire, elle, garde leurs fragments : leurs variantes resteront reconnues.",
+                Loc.F("Les {0} fichier(s) isolé(s) seront détruits pour de bon ({1}). " +
+                      "Vous ne pourrez plus en restaurer aucun. La mémoire immunitaire, elle, garde leurs fragments : leurs variantes resteront reconnues.",
+                      rows.Count, BytesConverter.Format(rows.Sum(r => r.Size))),
                 "Tout supprimer"))
         {
             return;
@@ -659,14 +671,14 @@ public sealed class QuarantineViewModel : ObservableObject
     /// <summary>Isole un fichier choisi par l'utilisateur : le service l'analyse, arrête ses processus éventuels puis le chiffre.</summary>
     private async Task IsolateAsync()
     {
-        var dialog = new OpenFileDialog { Title = "Fichier à mettre en quarantaine", Filter = "Tous les fichiers|*.*", CheckFileExists = true };
+        var dialog = new OpenFileDialog { Title = Loc.T("Fichier à mettre en quarantaine"), Filter = Loc.T("Tous les fichiers") + "|*.*", CheckFileExists = true };
         if (dialog.ShowDialog() != true)
         {
             return;
         }
 
         string path = dialog.FileName;
-        if (!await _shell.ConfirmAsync($"Isoler {Path.GetFileName(path)} ?",
+        if (!await _shell.ConfirmAsync(Loc.F("Isoler {0} ?", Path.GetFileName(path)),
                 "Le fichier sera chiffré et déplacé en quarantaine ; s'il est en cours d'exécution, ses processus seront arrêtés (jamais un processus " +
                 "vital de Windows). Vous pourrez le restaurer à tout moment.", "Isoler"))
         {
@@ -689,7 +701,7 @@ public sealed class QuarantineViewModel : ObservableObject
         }
 
         Selected = Rows.FirstOrDefault(r => string.Equals(r.OriginalPath, path, StringComparison.OrdinalIgnoreCase)) ?? Selected;
-        _shell.ShowToast("Fichier isolé", $"{Path.GetFileName(path)} est en quarantaine, chiffré et inoffensif.", Severity.Low);
+        _shell.ShowToast("Fichier isolé", Loc.F("{0} est en quarantaine, chiffré et inoffensif.", Path.GetFileName(path)), Severity.Low);
     }
 
     private void OpenFolder(QuarantineRow? row)

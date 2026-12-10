@@ -44,9 +44,15 @@ Le script :
   4. ouvre l'interface.
 
 
+Autre possibilité : l'installateur Rempart-<version>-Setup.exe, publié à côté
+du zip. Il détecte la version déjà installée et la met à jour.
+
+
 DÉSINSTALLER
 ------------
-Double-cliquez sur Desinstaller.cmd et acceptez la demande d'administrateur.
+Paramètres > Applications > Rempart > Désinstaller (si Rempart a été installé
+avec Rempart-<version>-Setup.exe), ou double-cliquez sur Desinstaller.cmd et
+acceptez la demande d'administrateur.
 
 
 LIENS

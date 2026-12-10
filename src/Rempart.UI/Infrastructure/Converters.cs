@@ -15,6 +15,17 @@ internal static class Res
     public static readonly CultureInfo Fr = new("fr-FR");
 }
 
+/// <summary>Traduit à l'affichage un texte venu du service (explications, conseils) quand il figure dans le dictionnaire.</summary>
+public sealed class TranslateConverter : IValueConverter
+{
+    /// <summary>Sans paramètre : traduit le texte lié. Avec un modèle en paramètre (« · {0} bloquée(s) ») : le modèle traduit, rempli avec la valeur.</summary>
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => parameter is string format
+        ? Loc.F(format, value)
+        : value is string s ? Loc.T(s) : value;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
 public sealed class BoolToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
@@ -121,6 +132,11 @@ public sealed class SeverityToBrushConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
+        if (parameter as string == "tint")
+        {
+            return Tint(value);
+        }
+
         bool soft = parameter as string == "soft";
         return value switch
         {
@@ -129,6 +145,17 @@ public sealed class SeverityToBrushConverter : IValueConverter
             Severity.Low => Res.Brush(soft ? "InfoSoftBrush" : "InfoBrush"),
             _ => Res.Brush(soft ? "NeutralSoftBrush" : "TextMutedBrush")
         };
+    }
+
+    /// <summary>Teinte douce de la couleur de gravité, depuis le coin supérieur gauche (fond des bandeaux et notifications).</summary>
+    private object Tint(object value)
+    {
+        var c = Convert(value, typeof(Brush), "", CultureInfo.InvariantCulture) is SolidColorBrush b ? b.Color : Colors.Gray;
+        var tint = new RadialGradientBrush { Center = new Point(0, 0), GradientOrigin = new Point(0, 0), RadiusX = 0.95, RadiusY = 1.3 };
+        tint.GradientStops.Add(new GradientStop(Color.FromArgb(0x2E, c.R, c.G, c.B), 0));
+        tint.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, c.R, c.G, c.B), 1));
+        tint.Freeze();
+        return tint;
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
@@ -231,14 +258,14 @@ public sealed class ShieldStatusToBrushConverter : IValueConverter
 
 public sealed class ShieldStatusToTextConverter : IValueConverter
 {
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => Loc.T(value switch
     {
         ShieldStatus.Active => "Actif",
         ShieldStatus.Degraded => "Mode dégradé",
-        ShieldStatus.Starting => "Démarrage",
+        ShieldStatus.Starting => Loc.IsEnglish ? "Starting" : "Démarrage", // « Démarrage » seul se traduit « Startup » ailleurs
         ShieldStatus.Error => "Erreur",
         _ => "Désactivé"
-    };
+    });
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
 }
@@ -293,7 +320,7 @@ public sealed class ActionToTextConverter : IValueConverter
 
 public sealed class TrustToTextConverter : IValueConverter
 {
-    public static string Format(TrustLevel trust) => trust switch
+    public static string Format(TrustLevel trust) => Loc.T(trust switch
     {
         TrustLevel.Microsoft => "Microsoft",
         TrustLevel.Signed => "Signé",
@@ -301,7 +328,7 @@ public sealed class TrustToTextConverter : IValueConverter
         TrustLevel.InvalidSignature => "Signature invalide",
         TrustLevel.UntrustedSignature => "Signature non approuvée",
         _ => "—"
-    };
+    });
 
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value is TrustLevel trust ? Format(trust) : "—";
 
@@ -328,36 +355,36 @@ public sealed class TimeAgoConverter : IValueConverter
     {
         if (utc is null || utc.Value == default)
         {
-            return "jamais";
+            return Loc.T("jamais");
         }
 
         var span = DateTime.UtcNow - DateTime.SpecifyKind(utc.Value, DateTimeKind.Utc);
         if (span.TotalSeconds < 45)
         {
-            return "à l'instant";
+            return Loc.T("à l'instant");
         }
 
         if (span.TotalMinutes < 60)
         {
-            return $"il y a {(int)Math.Max(1, span.TotalMinutes)} min";
+            return Loc.F("il y a {0} min", (int)Math.Max(1, span.TotalMinutes));
         }
 
         if (span.TotalHours < 24)
         {
-            return $"il y a {(int)span.TotalHours} h";
+            return Loc.F("il y a {0} h", (int)span.TotalHours);
         }
 
         if (span.TotalDays < 2)
         {
-            return "hier";
+            return Loc.T("hier");
         }
 
         if (span.TotalDays < 30)
         {
-            return $"il y a {(int)span.TotalDays} jours";
+            return Loc.F("il y a {0} jours", (int)span.TotalDays);
         }
 
-        return DateTime.SpecifyKind(utc.Value, DateTimeKind.Utc).ToLocalTime().ToString("d MMM yyyy", Res.Fr);
+        return DateTime.SpecifyKind(utc.Value, DateTimeKind.Utc).ToLocalTime().ToString(Loc.IsEnglish ? "MMM d, yyyy" : "d MMM yyyy", Loc.Culture);
     }
 
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => Format(value as DateTime?);
@@ -374,8 +401,8 @@ public sealed class LocalTimeConverter : IValueConverter
             return "";
         }
 
-        string format = parameter as string ?? "HH:mm:ss";
-        return DateTime.SpecifyKind(dt, DateTimeKind.Utc).ToLocalTime().ToString(format, Res.Fr);
+        string format = Loc.T(parameter as string ?? "HH:mm:ss"); // le format de date lui-même a sa version anglaise
+        return DateTime.SpecifyKind(dt, DateTimeKind.Utc).ToLocalTime().ToString(format, Loc.Culture);
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
@@ -428,7 +455,7 @@ public sealed class BytesConverter : IValueConverter
 {
     public static string Format(long bytes)
     {
-        string[] units = { "o", "Ko", "Mo", "Go", "To" };
+        string[] units = Loc.IsEnglish ? new[] { "B", "KB", "MB", "GB", "TB" } : new[] { "o", "Ko", "Mo", "Go", "To" };
         double size = bytes;
         int unit = 0;
         while (size >= 1024 && unit < units.Length - 1)
@@ -437,7 +464,7 @@ public sealed class BytesConverter : IValueConverter
             unit++;
         }
 
-        return unit == 0 ? $"{bytes} o" : $"{size.ToString("0.#", Res.Fr)} {units[unit]}";
+        return unit == 0 ? $"{bytes} {units[0]}" : $"{size.ToString("0.#", Loc.Culture)} {units[unit]}";
     }
 
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value is long l ? Format(l) : "";

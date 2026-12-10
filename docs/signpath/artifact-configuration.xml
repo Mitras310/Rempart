@@ -18,6 +18,8 @@
       <include path="Rempart.Service.exe" />
       <include path="Rempart.Service.dll" />
       <include path="Rempart.Core.dll" />
+      <!-- Programme de désinstallation, lancé par Paramètres > Applications -->
+      <include path="Rempart.Setup.exe" />
       <!-- Agents : copies du lanceur forgées au moment du paquet (icône et nom propres) -->
       <include path="RempartSentinelles.exe" />
       <include path="RempartDendritique.exe" />

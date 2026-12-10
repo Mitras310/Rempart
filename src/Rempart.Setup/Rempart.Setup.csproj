@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Installateur de Rempart (Rempart-<version>-Setup.exe) et programme de désinstallation (Rempart.Setup.exe).
+
+    .NET Framework 4.8 est livré avec Windows 10 (22H2) et Windows 11 : l'installateur ne télécharge rien et ne pèse que
+    le poids de Rempart. Rempart lui-même embarque son propre .NET.
+
+    Deux compilations du même projet :
+      * sans paquet : Rempart.Setup.exe (quelques centaines de Ko), copié dans le dossier de Rempart. C'est lui que Windows
+        lance depuis Paramètres > Applications > Désinstaller ;
+      * avec paquet (-p:RempartPayload=<zip> -p:RempartPayloadSha256=<empreinte>) : l'installateur complet, qui contient
+        le zip de la version. Voir scripts\package-release.ps1.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Rempart.Setup</RootNamespace>
+    <AssemblyName>Rempart.Setup</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>$(RempartIcon)</ApplicationIcon>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- N'importe quelle architecture : sur un Windows 32 bits, l'installateur s'ouvre et explique que Rempart exige 64 bits. -->
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <AssemblyTitle>Installation de Rempart</AssemblyTitle>
+    <Description>Installation, mise à jour et désinstallation de Rempart</Description>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Management" />
+    <Reference Include="System.ServiceProcess" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\LICENSE" LogicalName="LICENSE.txt" />
+  </ItemGroup>
+
+  <!-- Installateur complet : le zip de la version et son empreinte, vérifiée avant toute copie. -->
+  <ItemGroup Condition="'$(RempartPayload)' != ''">
+    <EmbeddedResource Include="$(RempartPayload)" LogicalName="payload.zip" />
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>PayloadSha256</_Parameter1>
+      <_Parameter2>$(RempartPayloadSha256)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <!-- Même icône que Rempart, générée à la compilation (aucun binaire versionné). -->
+  <Target Name="RempartGenerateIcon" BeforeTargets="PrepareForBuild" Condition="!Exists('$(RempartIcon)')">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\make-icon.ps1&quot; -OutFile &quot;$(RempartIcon)&quot;" />
+  </Target>
+
+</Project>

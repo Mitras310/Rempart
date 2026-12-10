@@ -82,19 +82,22 @@ public sealed class SettingsViewModel : ObservableObject
             var s = _shell.Status;
             if (!_shell.IsOnline)
             {
-                return "Service non connecté.";
+                return Loc.T("Service non connecté.");
             }
 
-            string last = s.Stats.LastSignatureUpdateUtc is { } d ? d.ToLocalTime().ToString("dd/MM/yyyy HH:mm") : "jamais (base livrée avec Rempart)";
-            return $"{s.YaraRuleCount:N0} règles YARA · {s.SignatureCount:N0} empreintes · {s.BlockedIpCount:N0} adresses IP malveillantes · dernière mise à jour : {last}";
+            string last = s.Stats.LastSignatureUpdateUtc is { } d
+                ? d.ToLocalTime().ToString(Loc.IsEnglish ? "MM/dd/yyyy h:mm tt" : "dd/MM/yyyy HH:mm", Loc.Culture)
+                : Loc.T("jamais (base livrée avec Rempart)");
+            return Loc.F("{0:N0} règles YARA · {1:N0} empreintes · {2:N0} adresses IP malveillantes · dernière mise à jour : {3}",
+                s.YaraRuleCount, s.SignatureCount, s.BlockedIpCount, last);
         }
     }
 
     public string SignatureUpdateText => _shell.Status.SignatureUpdateMessage ?? "";
 
-    public string AbuseChKeyText => _shell.Status.HasAbuseChKey
+    public string AbuseChKeyText => Loc.T(_shell.Status.HasAbuseChKey
         ? "Clé abuse.ch enregistrée (chiffrée, lisible uniquement par le service) : les empreintes MalwareBazaar sont incluses."
-        : "Facultatif : avec une clé gratuite abuse.ch (auth.abuse.ch), des centaines de milliers d'empreintes MalwareBazaar sont ajoutées.";
+        : "Facultatif : avec une clé gratuite abuse.ch (auth.abuse.ch), des centaines de milliers d'empreintes MalwareBazaar sont ajoutées.");
 
     private async Task UpdateSignaturesAsync()
     {
@@ -144,12 +147,12 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
-    public string SensitivityHelp => Sensitivity switch
+    public string SensitivityHelp => Loc.T(Sensitivity switch
     {
         Sensitivity.High => "Élevée : détecte davantage de menaces inconnues. Quelques alertes supplémentaires possibles sur des outils peu courants.",
         Sensitivity.Maximum => "Maximale : vigilance extrême, idéale en cas de doute ou d'infection suspectée. Davantage de faux positifs.",
         _ => "Standard (recommandé) : excellent équilibre — aucun logiciel signé n'est bloqué sur simple soupçon."
-    };
+    });
 
     public ResponseMode ResponseMode
     {
@@ -176,12 +179,12 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
-    public string ScriptDownloadsHelp => ScriptDownloads switch
+    public string ScriptDownloadsHelp => Loc.T(ScriptDownloads switch
     {
         TransferPolicy.Isolate => "Isoler : le téléchargement passe, mais tout programme ou script non signé qu'il dépose part aussitôt en quarantaine (restaurable en un clic).",
         TransferPolicy.Block => "Bloquer : l'outil qui télécharge est refusé, et un script PowerShell qui télécharge est mis en pause le temps de votre décision. Gênant si vous développez.",
         _ => "Surveiller (recommandé) : le téléchargement est noté, et le fichier est suivi pendant 24 h. S'il est lancé, Rempart le juge avec sévérité et peut vous demander votre avis."
-    };
+    });
 
     public bool LaunchBlocking
     {
@@ -276,6 +279,22 @@ public sealed class SettingsViewModel : ObservableObject
             {
                 MarkDirty();
             }
+        }
+    }
+
+    /// <summary>Langue de l'interface (« fr », « en ») : appliquée immédiatement, mémorisée pour l'utilisateur.</summary>
+    public string Language
+    {
+        get => Loc.Language;
+        set
+        {
+            if (value is null || value == Loc.Language)
+            {
+                return;
+            }
+
+            Loc.SetLanguage(value);
+            OnPropertyChanged();
         }
     }
 
@@ -439,7 +458,7 @@ public sealed class SettingsViewModel : ObservableObject
         string content = string.Join("-", "REMPART", "ANTIVIRUS", "TEST", "FILE", "7F3A9C") + Environment.NewLine +
                          "Fichier de test inoffensif généré par Rempart. Il doit être mis en quarantaine automatiquement." + Environment.NewLine;
         await File.WriteAllTextAsync(path, content, Encoding.UTF8);
-        _shell.ShowToast("Fichier test créé", $"{Path.GetFileName(path)} vient d'être déposé dans Téléchargements. Rempart doit le neutraliser en quelques secondes.", Severity.Low);
+        _shell.ShowToast("Fichier test créé", Loc.F("{0} vient d'être déposé dans Téléchargements. Rempart doit le neutraliser en quelques secondes.", Path.GetFileName(path)), Severity.Low);
     }
 
     private void OpenFolder(string path)

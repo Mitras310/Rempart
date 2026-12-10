@@ -5,6 +5,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 using Rempart.Core.Models;
+using Rempart.UI.Infrastructure;
 using Rempart.UI.Services;
 using Rempart.UI.ViewModels;
 
@@ -25,9 +26,11 @@ public partial class App : Application
         base.OnStartup(e);
         DispatcherUnhandledException += OnUnhandledException;
 
+        Loc.Hook();
         int snapshotIndex = Array.FindIndex(e.Args, a => a.Equals("--snapshot", StringComparison.OrdinalIgnoreCase));
         if (snapshotIndex >= 0)
         {
+            Loc.Initialize(Environment.GetEnvironmentVariable("REMPART_SNAPSHOT_LANG") ?? "fr");
             string dir = snapshotIndex + 1 < e.Args.Length ? e.Args[snapshotIndex + 1] : Path.Combine(Path.GetTempPath(), "rempart-snapshots");
             SnapshotRenderer.Run(dir);
             Shutdown();
@@ -37,6 +40,7 @@ public partial class App : Application
         if (e.Args.Any(a => a.Equals("--maintenance", StringComparison.OrdinalIgnoreCase)))
         {
             // Arrêt autorisé de la protection (installation, désinstallation) : indépendant de l'interface déjà ouverte.
+            Loc.Initialize();
             ThemeManager.ApplySaved();
             _ = Dispatcher.InvokeAsync(async () => Shutdown(await MaintenanceMode.RunAsync()));
             return;
@@ -62,6 +66,7 @@ public partial class App : Application
 
         bool demo = e.Args.Any(a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase));
         bool startHidden = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+        Loc.Initialize();
         ThemeManager.ApplySaved();
 
         _vm = new MainViewModel(demo);

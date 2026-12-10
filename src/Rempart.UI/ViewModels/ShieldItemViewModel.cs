@@ -18,14 +18,18 @@ public sealed class ShieldItemViewModel : ObservableObject
     {
         _shell = shell;
         Id = info.Id;
-        Name = info.Name;
-        Description = info.Description;
+        _name = info.Name;
+        _description = info.Description;
         Update(info);
     }
 
     public string Id { get; }
-    public string Name { get; }
-    public string Description { get; }
+    private readonly string _name;
+    private readonly string _description;
+
+    // Noms et descriptions envoyés par le service (en français) : traduits à l'affichage.
+    public string Name => Loc.T(_name);
+    public string Description => Loc.T(_description);
 
     public string Glyph => Id switch
     {

@@ -107,8 +107,8 @@
                                                                 <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="12" Foreground="White" />
                                                             </Border>
                                                         </Grid>
-                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" Margin="2,10,0,0" Foreground="{StaticResource TextBrush}" />
-                                                        <TextBlock Text="{Binding Tagline}" Style="{StaticResource Caption}" Margin="2,2,0,0" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Name, Converter={StaticResource Tr}}" FontWeight="SemiBold" FontSize="13.5" Margin="2,10,0,0" Foreground="{StaticResource TextBrush}" />
+                                                        <TextBlock Text="{Binding Tagline, Converter={StaticResource Tr}}" Style="{StaticResource Caption}" Margin="2,2,0,0" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                 </Border>
                                                 <ControlTemplate.Triggers>
@@ -231,7 +231,7 @@
 
                         <Grid>
                             <TextBlock Text="Taille maximale des fichiers analysés en entier" Style="{StaticResource SettingTitle}" />
-                            <TextBlock Text="{Binding MaxFileSizeMB, StringFormat='{}{0} Mo'}" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                            <TextBlock Text="{Binding MaxFileSizeMB, Converter={StaticResource Tr}, ConverterParameter='{}{0} Mo'}" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                         </Grid>
                         <Slider Style="{StaticResource AccentSlider}" Minimum="10" Maximum="1024" TickFrequency="10" IsSnapToTickEnabled="True"
                                 Value="{Binding MaxFileSizeMB, Mode=TwoWay}" Margin="0,10,0,0" />
@@ -349,6 +349,24 @@
                 <Border Style="{StaticResource Card}" Margin="0,16,0,0">
                     <StackPanel>
                         <TextBlock Text="Interface" Style="{StaticResource SectionTitle}" Margin="0,0,0,14" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,20,0">
+                                <TextBlock Text="Langue" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}" Text="Langue de l'interface de Rempart. Le changement est immédiat." />
+                            </StackPanel>
+                            <!-- Chaque langue s'écrit dans sa propre langue : jamais traduit -->
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <RadioButton Style="{StaticResource Segment}" Content="Français" GroupName="UiLanguage"
+                                             IsChecked="{Binding Language, Converter={StaticResource EqBool}, ConverterParameter=fr, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Segment}" Content="English" GroupName="UiLanguage"
+                                             IsChecked="{Binding Language, Converter={StaticResource EqBool}, ConverterParameter=en, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Grid>
+                        <Border Style="{StaticResource Separator}" />
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

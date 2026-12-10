@@ -66,6 +66,18 @@ public sealed class MainViewModel : ObservableObject
         Immune = new ImmuneViewModel(this);
         Cleaner = new CleanerViewModel(this);
         _currentPage = Dashboard;
+        if (!DemoMode)
+        {
+            // Dernières visites mémorisées : un fichier isolé pendant que l'interface était fermée garde son « ! ».
+            _threatsSeenUtc = InterfacePrefs.GetUtc("ThreatsSeenUtc") ?? Remember("ThreatsSeenUtc");
+            _quarantineSeenUtc = InterfacePrefs.GetUtc("QuarantineSeenUtc") ?? Remember("QuarantineSeenUtc");
+        }
+
+        Alerts.CollectionChanged += (_, _) => RaiseSituation();
+        Loc.LanguageChanged += OnLanguageChanged;
+        Threats.Items.CollectionChanged += (_, _) => OnListChanged("threats");
+        Quarantine.Rows.CollectionChanged += (_, _) => OnListChanged("quarantine");
+        DismissSituationCommand = new RelayCommand(DismissSituation);
 
         AsyncCommand.ErrorHandler = ex => ShowToast("Opération impossible", ex.Message, Severity.High);
 
@@ -117,6 +129,7 @@ public sealed class MainViewModel : ObservableObject
     public ICommand QuarantineAlertCommand { get; }
     public ICommand ExcludeAlertCommand { get; }
     public ICommand IgnoreAlertCommand { get; }
+    public ICommand DismissSituationCommand { get; }
     public ICommand InstallServiceCommand { get; }
     public ICommand StartServiceCommand { get; }
     public ICommand RefreshServiceStateCommand { get; }
@@ -149,7 +162,7 @@ public sealed class MainViewModel : ObservableObject
         private set => Set(ref _serviceInstalled, value);
     }
 
-    public string ConnectionText => DemoMode ? "Mode démonstration" : IsConnected ? "Service connecté" : "Service arrêté";
+    public string ConnectionText => Loc.T(DemoMode ? "Mode démonstration" : IsConnected ? "Service connecté" : "Service arrêté");
 
     public StatusSnapshot Status
     {
@@ -164,7 +177,7 @@ public sealed class MainViewModel : ObservableObject
 
     public ProtectionState State => IsOnline ? Status.State : ProtectionState.Unknown;
 
-    public string StateText => IsOnline ? Status.StateText : "Protection inactive";
+    public string StateText => Loc.T(IsOnline ? Status.StateText : "Protection inactive");
 
     public string StateDetail
     {
@@ -172,25 +185,36 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!IsOnline)
             {
-                return "Le service de protection Rempart n'est pas démarré. Installez-le ou démarrez-le pour être protégé.";
+                return Loc.T("Le service de protection Rempart n'est pas démarré. Installez-le ou démarrez-le pour être protégé.");
             }
 
             int active = Status.Shields.Count(s => s.Enabled && s.Status == ShieldStatus.Active);
             string scan = TimeAgoConverter.Format(Status.Stats.LastQuickScanUtc);
-            return $"{active} bouclier{(active > 1 ? "s" : "")} sur {Status.Shields.Count} pleinement actif{(active > 1 ? "s" : "")} · Dernière analyse : {scan}";
+            return active > 1
+                ? Loc.F("{0} boucliers sur {1} pleinement actifs · Dernière analyse : {2}", active, Status.Shields.Count, scan)
+                : Loc.F("{0} bouclier sur {1} pleinement actif · Dernière analyse : {2}", active, Status.Shields.Count, scan);
         }
     }
 
     public string EngineDetail => IsOnline
-        ? $"Moteur {Status.Version} · {Status.RuleCount:N0} règles{(Status.YaraRuleCount > 0 ? $" (dont {Status.YaraRuleCount:N0} YARA)" : "")} · {Status.SignatureCount:N0} signature{(Status.SignatureCount > 1 ? "s" : "")} d'empreintes{(Status.DriverConnected ? " · pilote noyau actif" : "")} · 100 % local, aucune télémétrie"
-        : "100 % local, aucune télémétrie";
+        ? string.Join(" · ", new[]
+          {
+              Loc.F("Moteur {0}", Status.Version),
+              Status.YaraRuleCount > 0
+                  ? Loc.F("{0:N0} règles (dont {1:N0} YARA)", Status.RuleCount, Status.YaraRuleCount)
+                  : Loc.F("{0:N0} règles", Status.RuleCount),
+              Loc.Plural(Status.SignatureCount, "{0:N0} signature d'empreintes", "{0:N0} signatures d'empreintes"),
+              Status.DriverConnected ? Loc.T("pilote noyau actif") : null,
+              Loc.T("100 % local, aucune télémétrie")
+          }.Where(p => p is not null))
+        : Loc.T("100 % local, aucune télémétrie");
 
     public string ShortState => State switch
     {
-        ProtectionState.Protected => "Protégé",
-        ProtectionState.Threat => "Action requise",
-        ProtectionState.AtRisk => "Partiel",
-        _ => "Inactif"
+        ProtectionState.Protected => Loc.T("Protégé"),
+        ProtectionState.Threat => Loc.T("Action requise"),
+        ProtectionState.AtRisk => Loc.T("Partiel"),
+        _ => Loc.T("Inactif")
     };
 
     public bool HasAlerts => Alerts.Count > 0;
@@ -234,6 +258,7 @@ public sealed class MainViewModel : ObservableObject
                 "cleaner" => Cleaner,
                 _ => Dashboard
             };
+            MarkSeen(value);
             _ = OnPageActivatedAsync(value);
         }
     }
@@ -371,6 +396,7 @@ public sealed class MainViewModel : ObservableObject
 
             await Settings.LoadAsync();
             await Quarantine.RefreshAsync();
+            await Threats.RefreshAsync(); // pour le « ! » du menu : menaces arrivées depuis la dernière visite
             ActivityPage.Processes.Reset();
             switch (CurrentPageKey) // service redémarré pendant que la page était ouverte
             {
@@ -456,7 +482,7 @@ public sealed class MainViewModel : ObservableObject
                     if (IpcProtocol.FromElement<NetPrompt>(data) is { } prompt)
                     {
                         Firewall.OnPrompt(prompt);
-                        string way = prompt.Direction == NetDirection.In ? "veut recevoir une connexion de" : "veut se connecter à";
+                        string way = Loc.T(prompt.Direction == NetDirection.In ? "veut recevoir une connexion de" : "veut se connecter à");
                         SystemNotification?.Invoke(new DesktopNotice(
                             NoticeKind.Decision,
                             "Pare-feu : autoriser ce programme ?",
@@ -469,9 +495,9 @@ public sealed class MainViewModel : ObservableObject
                         {
                             Choices = new[]
                             {
-                                new NoticeChoice("Autoriser", () => Firewall.AnswerAsync(prompt.Id, "allow")),
-                                new NoticeChoice("1 heure", () => Firewall.AnswerAsync(prompt.Id, "hour")),
-                                new NoticeChoice("Bloquer", () => Firewall.AnswerAsync(prompt.Id, "block"), Danger: true)
+                                new NoticeChoice(Loc.T("Autoriser"), () => Firewall.AnswerAsync(prompt.Id, "allow")),
+                                new NoticeChoice(Loc.T("1 heure"), () => Firewall.AnswerAsync(prompt.Id, "hour")),
+                                new NoticeChoice(Loc.T("Bloquer"), () => Firewall.AnswerAsync(prompt.Id, "block"), Danger: true)
                             }
                         });
                     }
@@ -495,14 +521,23 @@ public sealed class MainViewModel : ObservableObject
                 case IpcCommands.EvtDetection:
                     if (IpcProtocol.FromElement<DetectionNotice>(data) is { } notice)
                     {
-                        string title = $"Menace bloquée : {notice.Target}";
-                        string message = $"{notice.ThreatName} — {notice.Action}";
-                        ShowToast(title, message, Severity.Critical);
+                        string family = ThreatExplainer.Explain(notice.ThreatName).Family;
+                        RegisterBlock(notice.Target, family);
+                        if (UnderAttack)
+                        {
+                            // Une seule bannière qui se met à jour, pas une rafale de messages.
+                            ShowToast(SituationTitle, Loc.F("{0} en 15 min. Dernière : {1} ({2}).", BlockedSummary, notice.Target, Loc.T(family).ToLowerInvariant()), Severity.Critical);
+                        }
+                        else
+                        {
+                            ShowToast(Loc.F("Menace bloquée : {0}", notice.Target), $"{notice.ThreatName} — {Loc.T(notice.Action)}", Severity.Critical);
+                        }
+
                         SystemNotification?.Invoke(new DesktopNotice(
                             NoticeKind.Blocked,
                             "Menace bloquée",
                             notice.Target,
-                            ThreatExplainer.Explain(notice.ThreatName).Family,
+                            family,
                             notice.Action,
                             notice.ThreatName,
                             0,
@@ -620,15 +655,16 @@ public sealed class MainViewModel : ObservableObject
         }
 
         if (action == "quarantine" && !await ConfirmAsync("Isoler ce fichier ?",
-                $"{System.IO.Path.GetFileName(alert.Path)} sera chiffré et retiré de son emplacement (restaurable). Un fichier « suspect » n'est pas " +
-                "forcément dangereux : s'il appartient à un logiciel que vous avez installé, ce logiciel risque de ne plus fonctionner. " +
-                "Dans ce cas, préférez « Faire confiance ».", "Isoler"))
+                Loc.F("{0} sera chiffré et retiré de son emplacement (restaurable). Un fichier « suspect » n'est pas " +
+                      "forcément dangereux : s'il appartient à un logiciel que vous avez installé, ce logiciel risque de ne plus fonctionner. " +
+                      "Dans ce cas, préférez « Faire confiance ».", System.IO.Path.GetFileName(alert.Path)), "Isoler"))
         {
             return;
         }
 
         if (action == "allow" && !await ConfirmAsync("Autoriser ce programme ?",
-                $"{alert.ProcessName ?? alert.Path} sera ajouté aux exclusions et ne sera plus surveillé par les boucliers comportementaux. Ne le faites que si vous êtes certain qu'il est légitime.",
+                Loc.F("{0} sera ajouté aux exclusions et ne sera plus surveillé par les boucliers comportementaux. Ne le faites que si vous êtes certain qu'il est légitime.",
+                      alert.ProcessName ?? alert.Path),
                 "Autoriser"))
         {
             return;
@@ -645,6 +681,207 @@ public sealed class MainViewModel : ObservableObject
         Alerts.Remove(alert);
         OnPropertyChanged(nameof(HasAlerts));
         ShowToast("C'est fait", message ?? "Action appliquée.", Severity.Low);
+    }
+
+    // ------------------------------------------------------------------ Situation : attaque en cours, éléments à voir
+
+    /// <summary>Durée pendant laquelle un blocage compte dans « attaque en cours ».</summary>
+    private static readonly TimeSpan SituationWindow = TimeSpan.FromMinutes(15);
+
+    private readonly List<(DateTime Utc, string Target, string? Family)> _recentBlocks = new();
+    private DispatcherTimer? _situationTimer;
+    private DispatcherTimer? _threatsReload;
+    private DateTime _threatsSeenUtc = DateTime.UtcNow;
+    private DateTime _quarantineSeenUtc = DateTime.UtcNow;
+
+    public int RecentBlockedCount => _recentBlocks.Count(b => DateTime.UtcNow - b.Utc < SituationWindow);
+    public int PendingCount => Alerts.Count;
+
+    /// <summary>Quelque chose à signaler sur le tableau de bord (une seule carte, quel que soit le nombre d'éléments).</summary>
+    public bool HasSituation => PendingCount > 0 || RecentBlockedCount > 0;
+
+    /// <summary>Plusieurs menaces en peu de temps : une attaque, pas un incident isolé.</summary>
+    public bool UnderAttack => RecentBlockedCount >= 2 || RecentBlockedCount + PendingCount >= 3 ||
+                               (RecentBlockedCount > 0 && Alerts.Any(a => a.Severity >= Severity.High));
+
+    /// <summary>« danger » (attaque), « warning » (décision attendue), « info » (une menace bloquée).</summary>
+    public string SituationTone => UnderAttack ? "danger" : PendingCount > 0 ? "warning" : "info";
+
+    public string SituationTitle => UnderAttack ? Loc.T("Votre PC subit une attaque — Rempart s'en occupe")
+        : PendingCount > 1 ? Loc.F("{0} éléments attendent votre décision", PendingCount)
+        : PendingCount == 1 ? Loc.T("Un élément attend votre décision")
+        : Loc.T("Rempart vient de bloquer une menace");
+
+    public string SituationText
+    {
+        get
+        {
+            if (UnderAttack)
+            {
+                return Loc.T(PendingCount > 0
+                    ? "Chaque menace est arrêtée dès qu'elle apparaît, et les programmes douteux restent en pause : rien ne s'exécute sans votre accord."
+                    : "Chaque menace est arrêtée dès qu'elle apparaît, puis rangée dans Menaces bloquées et Quarantaine. Vous n'avez rien à faire.");
+            }
+
+            return Loc.T(PendingCount > 0
+                ? "Rempart n'est pas certain qu'il s'agisse de menaces : il les a mises de côté. Vérifiez-les dans Menaces bloquées."
+                : "Elle a été arrêtée avant de pouvoir agir. Le détail est dans Menaces bloquées.");
+        }
+    }
+
+    public string BlockedSummary => Loc.Plural(RecentBlockedCount, "{0} menace bloquée", "{0} menaces bloquées");
+    public string PendingSummary => Loc.F("{0} en attente de décision", PendingCount);
+    public string LastBlockedText => _recentBlocks.Count == 0 ? "" : _recentBlocks[^1].Target + (_recentBlocks[^1].Family is { Length: > 0 } f ? " · " + Loc.T(f) : "");
+    public string LastBlockedTime => _recentBlocks.Count == 0 ? "" : _recentBlocks[^1].Utc.ToLocalTime().ToString("HH:mm", Loc.Culture);
+    public bool HasRecentBlocks => RecentBlockedCount > 0;
+    public string SituationAction => PendingCount > 0 ? Loc.F("Décider ({0})", PendingCount) : Loc.T("Voir les menaces");
+
+    /// <summary>« ! » du menu : décision attendue, ou menaces arrivées depuis la dernière visite de la page.</summary>
+    public bool ThreatsAttention => PendingCount > 0 || _recentBlocks.Any(b => b.Utc > _threatsSeenUtc) ||
+                                    Threats.Items.Any(i => i.TimestampUtc > _threatsSeenUtc);
+
+    /// <summary>« ! » du menu : fichiers isolés depuis la dernière visite de la quarantaine.</summary>
+    public bool QuarantineAttention => Quarantine.Rows.Any(r => r.QuarantinedUtc > _quarantineSeenUtc);
+
+    private void RegisterBlock(string target, string? family)
+    {
+        var now = DateTime.UtcNow;
+        _recentBlocks.RemoveAll(b => now - b.Utc >= SituationWindow);
+        _recentBlocks.Add((now, target, family));
+        if (_situationTimer is null)
+        {
+            _situationTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+            _situationTimer.Tick += (_, _) =>
+            {
+                _recentBlocks.RemoveAll(b => DateTime.UtcNow - b.Utc >= SituationWindow);
+                if (_recentBlocks.Count == 0)
+                {
+                    _situationTimer!.Stop();
+                }
+
+                RaiseSituation();
+            };
+        }
+
+        _situationTimer.Start();
+        if (CurrentPageKey == "threats")
+        {
+            MarkSeen("threats");
+        }
+
+        // La page « Menaces bloquées » se met à jour d'elle-même (une seule requête pour une rafale de détections).
+        if (!DemoMode)
+        {
+            if (_threatsReload is null)
+            {
+                _threatsReload = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                _threatsReload.Tick += ReloadThreats;
+            }
+
+            _threatsReload.Stop();
+            _threatsReload.Start();
+        }
+
+        RaiseSituation();
+    }
+
+    private async void ReloadThreats(object? sender, EventArgs e)
+    {
+        _threatsReload?.Stop();
+        try
+        {
+            await Threats.RefreshAsync();
+        }
+        catch
+        {
+            // service occupé : la page se rechargera à la prochaine visite
+        }
+    }
+
+    /// <summary>Langue changée : tous les textes calculés se renotifient ; la page affichée est reconstruite (listes de choix).</summary>
+    private void OnLanguageChanged()
+    {
+        ObservableObject.RefreshAll();
+        Threats.ItemsView.Refresh(); // en-têtes « Aujourd'hui » / « Today » recalculés
+        Quarantine.RowsView.Refresh();
+        if (CurrentPageKey != "settings")
+        {
+            // Vue recréée pour de bon (listes, choix de tri…) : la page est retirée, puis remise une fois la mise en page passée.
+            // Remise aussitôt, WPF garderait l'ancienne vue. Paramètres reste en place : la retraduction suffit et le défilement est conservé.
+            var page = _currentPage;
+            CurrentPage = null!;
+            System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                if (_currentPage is null) // aucune navigation entre-temps
+                {
+                    CurrentPage = page;
+                }
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+    }
+
+    private static DateTime Remember(string key)
+    {
+        var now = DateTime.UtcNow;
+        InterfacePrefs.SetUtc(key, now);
+        return now;
+    }
+
+    private void DismissSituation()
+    {
+        _recentBlocks.Clear();
+        RaiseSituation();
+    }
+
+    private void MarkSeen(string page)
+    {
+        var now = DateTime.UtcNow;
+        switch (page)
+        {
+            case "threats":
+                _threatsSeenUtc = now;
+                InterfacePrefs.SetUtc("ThreatsSeenUtc", now);
+                OnPropertyChanged(nameof(ThreatsAttention));
+                break;
+            case "quarantine":
+                _quarantineSeenUtc = now;
+                InterfacePrefs.SetUtc("QuarantineSeenUtc", now);
+                OnPropertyChanged(nameof(QuarantineAttention));
+                break;
+        }
+    }
+
+    private void OnListChanged(string page)
+    {
+        if (CurrentPageKey == page)
+        {
+            MarkSeen(page);
+            return;
+        }
+
+        OnPropertyChanged(page == "threats" ? nameof(ThreatsAttention) : nameof(QuarantineAttention));
+    }
+
+    private void RaiseSituation()
+    {
+        foreach (string name in new[]
+                 {
+                     nameof(RecentBlockedCount), nameof(PendingCount), nameof(HasSituation), nameof(UnderAttack), nameof(SituationTone),
+                     nameof(SituationTitle), nameof(SituationText), nameof(BlockedSummary), nameof(PendingSummary), nameof(LastBlockedText),
+                     nameof(LastBlockedTime), nameof(HasRecentBlocks), nameof(SituationAction), nameof(ThreatsAttention), nameof(HasAlerts)
+                 })
+        {
+            OnPropertyChanged(name);
+        }
+    }
+
+    /// <summary>Démonstration et captures : simule une rafale de blocages.</summary>
+    internal void SimulateBlocks(params (string Target, string Family)[] blocks)
+    {
+        foreach (var (target, family) in blocks)
+        {
+            RegisterBlock(target, family);
+        }
     }
 
     // ------------------------------------------------------------------ Notifications / confirmations
@@ -688,8 +925,8 @@ public sealed class MainViewModel : ObservableObject
     {
         void Show()
         {
-            ToastTitle = title;
-            ToastMessage = message;
+            ToastTitle = Loc.T(title);
+            ToastMessage = Loc.T(message);
             ToastSeverity = severity;
             ToastVisible = true;
             _toastTimer.Stop();
@@ -735,9 +972,9 @@ public sealed class MainViewModel : ObservableObject
     {
         _confirmTcs?.TrySetResult(false);
         _confirmTcs = new TaskCompletionSource<bool>();
-        ConfirmTitle = title;
-        ConfirmMessage = message;
-        ConfirmAction = action;
+        ConfirmTitle = Loc.T(title);
+        ConfirmMessage = Loc.T(message);
+        ConfirmAction = Loc.T(action);
         ConfirmVisible = true;
         return _confirmTcs.Task;
     }

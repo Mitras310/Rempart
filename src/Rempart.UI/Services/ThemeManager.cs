@@ -119,15 +119,12 @@ public static class ThemeManager
 
     private static void Save()
     {
-        try
+        // Fusion avec les autres préférences de l'interface (langue, dernières visites) : rien n'est écrasé.
+        InterfacePrefs.Update(o =>
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)!);
-            File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new Stored { ThemeId = CurrentId, CustomColor = ToHex(CustomColor) }));
-        }
-        catch
-        {
-            // préférence non mémorisée : sans gravité
-        }
+            o[nameof(Stored.ThemeId)] = CurrentId;
+            o[nameof(Stored.CustomColor)] = ToHex(CustomColor);
+        });
     }
 
     // ------------------------------------------------------------------ Couleurs

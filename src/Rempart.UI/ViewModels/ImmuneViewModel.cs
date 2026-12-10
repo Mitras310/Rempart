@@ -131,7 +131,11 @@ public sealed class AntibodyRow : ObservableObject
 }
 
 /// <summary>Option d'une liste déroulante (valeur + libellé).</summary>
-public sealed record Pick<T>(T Value, string Label);
+/// <summary>Choix d'une liste : le libellé (français) est traduit à l'affichage.</summary>
+public sealed record Pick<T>(T Value, string Source)
+{
+    public string Label => Loc.T(Source);
+}
 
 /// <summary>Type de menace qu'on peut apprendre à Rempart.</summary>
 public sealed record VaccineMode(string Id, string Name, string Glyph, string Description, string Placeholder, AntibodyKind Kind, bool FromFile);
