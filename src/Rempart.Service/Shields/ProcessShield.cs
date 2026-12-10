@@ -27,7 +27,39 @@ public sealed class ProcessShield : ShieldBase
     private CancellationTokenSource? _cts;
     private Timer? _poll;
     private Timer? _prune;
+    private Timer? _holdWatch;
     private HashSet<int> _knownPids = new();
+
+    /// <summary>Programmes en pause de lancement (PID → enregistrement), surveillés par <see cref="ReleaseOverdueHolds"/>.</summary>
+    private readonly ConcurrentDictionary<int, ProcessRecord> _holds = new();
+
+    /// <summary>Durée maximale d'une pause de lancement : au-delà, le programme reprend (l'analyse continue en arrière-plan).</summary>
+    private static readonly TimeSpan MaxLaunchHold = TimeSpan.FromSeconds(8);
+
+    /// <summary>Pause posée dès la fin de la création d'un lancement suspect que le pilote a laissé passer.</summary>
+    private sealed class EarlyHold
+    {
+        public readonly ManualResetEventSlim Done = new(false);
+        public readonly DateTime CreatedUtc = DateTime.UtcNow;
+        public bool Finished;
+        public bool Abandoned;
+        public bool Suspended;
+        public DateTime AtUtc;
+        public string Image = "";
+        public string? CommandLine;
+        public int Score;
+        public string? Threat;
+    }
+
+    /// <summary>
+    /// Lancements suspects autorisés par le pilote, mis en pause dès que Windows a fini de les créer (PID → pause). Le chemin
+    /// ETW habituel les reprend à son arrivée ; sans lui, un programme bref (reg, cmd, wmic : quelques dizaines de
+    /// millisecondes) avait fini avant l'événement de démarrage et disparaissait sans analyse ni trace.
+    /// </summary>
+    private readonly ConcurrentDictionary<int, EarlyHold> _earlyHolds = new();
+
+    /// <summary>Lancements dont le chemin ETW attend la réponse du pilote avant de continuer (il adoptera la pause dès la création).</summary>
+    private readonly ConcurrentDictionary<int, byte> _awaitingVerdict = new();
     private bool _usingEtw;
     private Behavior.BehaviorJudge? _judge;
 
@@ -42,7 +74,8 @@ public sealed class ProcessShield : ShieldBase
     protected override void OnStart()
     {
         _cts = new CancellationTokenSource();
-        for (int i = 0; i < Math.Clamp(Environment.ProcessorCount / 2, 2, 6); i++)
+        // Assez d'ouvriers pour qu'une rafale de lancements (installation, mise à jour) ne fasse pas attendre les suivants.
+        for (int i = 0; i < Math.Clamp(Environment.ProcessorCount, 4, 8); i++)
         {
             var t = new Thread(WorkerLoop) { IsBackground = true, Name = $"Rempart Process #{i}" };
             t.Start();
@@ -50,6 +83,7 @@ public sealed class ProcessShield : ShieldBase
         }
 
         _judge = new Behavior.BehaviorJudge(Engine, this, Log);
+        _holdWatch = new Timer(_ => ReleaseOverdueHolds(), null, 1000, 1000);
         _usingEtw = Engine.Etw.IsRunning;
         if (_usingEtw)
         {
@@ -57,6 +91,9 @@ public sealed class ProcessShield : ShieldBase
             Engine.Etw.Subscribe(Owner, EtwHub.KernelProcess, 0x10 | 0x20, new[] { 1, 2, 3 }, OnKernelProcess);
             // 2 = TerminateProcess (autodéfense), 5 = ouverture d'un processus (droits demandés)
             Engine.Etw.Subscribe(Owner, EtwHub.KernelAudit, ulong.MaxValue, new[] { 2, 5 }, OnKernelAudit);
+            // Filet de sécurité : un lancement que la session principale n'a pas signalé (événement perdu) est repris d'après
+            // la session du noyau. Avec le pilote, il voyait de toute façon chaque lancement ; sans lui, rien ne doit échapper.
+            Engine.KernelProcesses.Launched += OnKernelLaunch;
             SetStatus(ShieldStatus.Active, Engine.Settings.LaunchBlocking
                 ? "Actif — blocage au lancement (ETW noyau)"
                 : "Actif — surveillance (blocage au lancement désactivé)");
@@ -74,8 +111,20 @@ public sealed class ProcessShield : ShieldBase
     protected override void OnStop()
     {
         Engine.Etw.Unsubscribe(Owner);
+        Engine.KernelProcesses.Launched -= OnKernelLaunch;
         _poll?.Dispose();
         _prune?.Dispose();
+        _holdWatch?.Dispose();
+        foreach (var held in _holds.Keys.ToList())
+        {
+            ReleaseHold(held, "arrêt du bouclier");
+        }
+
+        foreach (var pid in _earlyHolds.Keys.ToList())
+        {
+            ReleaseEarlyHold(pid, "arrêt du bouclier", publish: false);
+        }
+
         _cts?.Cancel();
         foreach (var t in _workers)
         {
@@ -152,6 +201,8 @@ public sealed class ProcessShield : ShieldBase
         }
         if (requester is { Deny: true })
         {
+            Log.LogWarning("Lancement refusé avant démarrage : {Image} (demandé par {Requester}, {Threat})", image, requester.RequesterName,
+                Behavior.BehaviorJudge.ThreatHiddenCode);
             Engine.Driver?.RecordPreLaunch(request.ProcessId, requester.Score, blocked: true);
             CountThreat();
             Engine.RecordThreat();
@@ -184,10 +235,15 @@ public sealed class ProcessShield : ShieldBase
         bool imageMalicious = scan is { Verdict: Verdict.Malicious };
         if (!imageMalicious && total < malicious)
         {
-            Engine.Driver?.RecordPreLaunch(request.ProcessId, total, blocked: false);
+            Engine.Driver?.RecordPreLaunch(request.ProcessId, total, blocked: false, cmd.ThreatName ?? scan?.ThreatName, request.CommandLine);
             if (total < suspicious)
             {
-                PublishTrace(cmd, image, request.ProcessId, request.CommandLine, parentImage);
+                PublishTrace(cmd, image, request.ProcessId, request.CommandLine, parentImage, scan);
+            }
+            else
+            {
+                // Suspect sans être malveillant : il démarre, mais en pause dès la fin de sa création, le temps de décider.
+                HoldRightAfterCreation(request, image, total, cmd.ThreatName ?? scan?.ThreatName);
             }
 
             return true;
@@ -199,15 +255,23 @@ public sealed class ProcessShield : ShieldBase
 
         // Garde-fou anti-boucle : un programme Windows bloqué à répétition pour la même raison n'est plus bloqué d'office ;
         // il démarre et le chemin habituel le met en pause en demandant votre décision.
-        if (scan?.Trust == TrustLevel.Microsoft && !Engine.Response.TryRecordSystemBlock(image, threat))
+        if (scan?.Trust == TrustLevel.Microsoft && !threat.Contains("Lsass", StringComparison.OrdinalIgnoreCase) &&
+            !Engine.Response.TryRecordSystemBlock(image, threat))
         {
-            Engine.Driver?.RecordPreLaunch(request.ProcessId, Math.Min(total, malicious - 1), blocked: false);
+            Engine.Driver?.RecordPreLaunch(request.ProcessId, Math.Min(total, malicious - 1), blocked: false, threat, request.CommandLine);
+            // Jamais un passage silencieux : le programme est mis en pause dès sa création et traité par le chemin habituel.
+            Log.LogInformation("Lancement autorisé par le garde-fou anti-boucle (déjà bloqué 2 fois) : {Image} ({Threat}) — mis en pause pour analyse",
+                image, threat);
+            HoldRightAfterCreation(request, image, total, threat);
             return true;
         }
 
         Engine.Driver?.RecordPreLaunch(request.ProcessId, total, blocked: true);
         CountThreat();
         string name = Path.GetFileName(image);
+        // Trace aussi dans le journal du service : un refus ne doit jamais passer inaperçu, même si l'événement se perd.
+        Log.LogWarning("Lancement refusé avant démarrage : {Image} ({Threat}, score {Score}) — {Command}", image, threat, total,
+            Truncate(request.CommandLine ?? "", 200));
         string reason = cmd.Findings.Concat(scan?.Findings ?? new List<ThreatFinding>())
             .OrderByDescending(f => f.Score).FirstOrDefault()?.Description ?? "Lancement malveillant";
 
@@ -240,6 +304,217 @@ public sealed class ProcessShield : ShieldBase
         return false;
     }
 
+    /// <summary>
+    /// Met en pause un lancement suspect avant sa première instruction : la pause est posée par le fil qui répond au pilote,
+    /// juste après sa réponse, pendant que Windows finit de créer le processus (son premier fil, créé en pause, n'a pas encore
+    /// été relancé). Une pause ne gêne pas la création (seul un arrêt la ferait échouer) : quand le lanceur relance le fil,
+    /// il reste en pause. Même un programme qui n'aurait vécu que quelques millisecondes (reg, cmd /c echo…) est donc tenu.
+    /// </summary>
+    private void HoldRightAfterCreation(Driver.LaunchRequest request, string image, int score, string? threat)
+    {
+        var driver = Engine.Driver;
+        int pid = request.ProcessId;
+        if (driver is null || pid <= 4 || pid == Environment.ProcessId ||
+            request.CreatingProcessId == Environment.ProcessId || Rempart.Service.Agents.AgentSupervisor.IsAgent(request.CreatingProcessId) ||
+            request.ParentProcessId == Environment.ProcessId || Rempart.Service.Agents.AgentSupervisor.IsAgent(request.ParentProcessId))
+        {
+            return; // Rempart et ses agents au travail : jamais de pause (le chemin ETW ne les reprendrait pas)
+        }
+
+        // Événement ETW déjà reçu (rare : il arrive d'habitude après). S'il attend cette réponse du pilote (création en cours,
+        // verdict en calcul), il adoptera la pause posée ici ; s'il a déjà poursuivi sans elle, c'est lui qui s'en occupe
+        // (sinon deux pauses, et une seule reprise).
+        if (Engine.Processes.Get(pid) is { } seen && seen.EndUtc is null && (DateTime.UtcNow - seen.StartUtc).TotalSeconds < 10 &&
+            seen.ImagePath.Equals(image, StringComparison.OrdinalIgnoreCase) && !_awaitingVerdict.ContainsKey(pid))
+        {
+            return;
+        }
+
+        var hold = new EarlyHold { Image = image, Score = score, Threat = threat, CommandLine = request.CommandLine };
+        _earlyHolds[pid] = hold;
+        driver.RunAfterReply(pid, () => SuspendEarly(pid, hold));
+        _ = Task.Run(() => FinishEarlyHold(pid, hold, driver));
+    }
+
+    /// <summary>Pause posée juste après la réponse au pilote (fil du pilote, aucun délai).</summary>
+    private static void SuspendEarly(int pid, EarlyHold hold)
+    {
+        lock (hold)
+        {
+            if (hold.Abandoned || hold.Suspended || !ProcessNative.Suspend(pid))
+            {
+                return;
+            }
+
+            // Premier fil déjà relancé et pas touché par la pause (il n'était pas encore inscrit dans le processus) : la pause
+            // n'a eu aucun effet, on la repose (compteur à 1, une seule reprise suffira).
+            if (ProcessNative.FirstThreadSuspendCount(pid) == 0)
+            {
+                ProcessNative.Suspend(pid);
+            }
+
+            hold.Suspended = true;
+            hold.AtUtc = DateTime.UtcNow;
+        }
+    }
+
+    /// <summary>
+    /// Termine la pause dès la création : si elle n'a pas pu être posée tout de suite (processus pas encore ouvrable), elle
+    /// l'est dès la fin de la création ; si elle a été posée, on vérifie pendant un instant que le premier fil ne repart pas.
+    /// </summary>
+    private void FinishEarlyHold(int pid, EarlyHold hold, Driver.DriverChannel driver)
+    {
+        try
+        {
+            driver.WaitPending(pid, TimeSpan.FromSeconds(5)); // réponse remise : SuspendEarly a eu lieu
+            bool suspended;
+            lock (hold)
+            {
+                suspended = hold.Suspended;
+            }
+
+            if (!suspended)
+            {
+                ProcessNative.WaitUntilCreated(pid, 500);
+                lock (hold)
+                {
+                    if (!hold.Abandoned && !hold.Suspended && ProcessNative.Suspend(pid))
+                    {
+                        hold.Suspended = true;
+                        hold.AtUtc = DateTime.UtcNow;
+                    }
+                }
+
+                return;
+            }
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < 100)
+            {
+                int count = ProcessNative.FirstThreadSuspendCount(pid);
+                if (count < 0)
+                {
+                    break; // terminé ou illisible
+                }
+
+                if (count == 0)
+                {
+                    // Le lanceur a relancé un fil que la pause n'avait pas touché : on le reprend aussitôt.
+                    lock (hold)
+                    {
+                        if (!hold.Abandoned)
+                        {
+                            ProcessNative.Suspend(pid);
+                        }
+                    }
+
+                    break;
+                }
+
+                Thread.Sleep(5);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.LogDebug(ex, "Pause dès la création impossible : PID {Pid}", pid);
+        }
+        finally
+        {
+            lock (hold)
+            {
+                hold.Finished = true;
+            }
+
+            hold.Done.Set();
+        }
+    }
+
+    /// <summary>Le chemin ETW reprend un lancement déjà mis en pause dès sa création : analyse directe, sans seconde pause.</summary>
+    private void AdoptEarlyHold(ProcessRecord rec, EarlyHold hold)
+    {
+        hold.Done.Wait(TimeSpan.FromSeconds(1));
+        bool held;
+        lock (hold)
+        {
+            if (!hold.Finished)
+            {
+                hold.Abandoned = true; // la pause ne sera plus posée : personne ne la lèverait
+            }
+
+            held = hold.Suspended;
+        }
+
+        if (held)
+        {
+            rec.Suspended = true;
+            rec.LaunchHoldUtc = hold.AtUtc;
+            rec.LaunchHold = true;
+            _holds[rec.Pid] = rec;
+        }
+
+        if (!Post(() => AnalyzeStart(rec)) && rec.Suspended)
+        {
+            ReleaseHold(rec.Pid, "file d'analyse saturée");
+        }
+    }
+
+    /// <summary>
+    /// Pause dès la création jamais reprise par le chemin habituel (événement de démarrage perdu, programme déjà terminé) :
+    /// le programme reprend s'il était en pause, et le lancement suspect reste TOUJOURS consigné d'après l'analyse faite
+    /// avant son démarrage — jamais d'abandon silencieux.
+    /// </summary>
+    private void ReleaseEarlyHold(int pid, string why, bool publish)
+    {
+        if (!_earlyHolds.TryRemove(pid, out var hold))
+        {
+            return;
+        }
+
+        bool held;
+        lock (hold)
+        {
+            if (!hold.Finished)
+            {
+                hold.Abandoned = true;
+            }
+
+            held = hold.Suspended;
+        }
+
+        if (held)
+        {
+            ProcessNative.Resume(pid);
+            Log.LogInformation("Pause dès la création levée ({Why}) : {Image} (PID {Pid})", why, hold.Image, pid);
+        }
+
+        if (!publish)
+        {
+            return;
+        }
+
+        string name = Path.GetFileName(hold.Image);
+        bool ended = !held || !ProcessNative.IsAlive(pid);
+        var (malicious, _) = Engine.Settings.Thresholds;
+        Log.LogInformation("Lancement suspect consigné ({Why}) : {Image} (PID {Pid}, {Threat}, score {Score})", why, hold.Image, pid,
+            hold.Threat ?? "Rempart:Behavior/Suspicious", hold.Score);
+        Engine.Activity.Publish(new ActivityEvent
+        {
+            Kind = ActivityKind.Detection,
+            Severity = hold.Score >= malicious - 1 ? Severity.High : Severity.Medium,
+            Title = ended ? $"Lancement suspect (programme déjà terminé) : {name}" : $"Activité suspecte : {name}",
+            Detail = $"Lancement suspect ({hold.Threat ?? "Rempart:Behavior/Suspicious"}, score {hold.Score}/100), analysé avant son démarrage" +
+                     (ended ? " ; le programme s'est terminé avant que Rempart ait pu le retenir." : ".") +
+                     (string.IsNullOrEmpty(hold.CommandLine) ? "" : $" Commande : {Truncate(hold.CommandLine, 300)}"),
+            ProcessName = name,
+            Pid = pid,
+            Path = hold.Image,
+            ShieldId = Id,
+            Action = ActionTaken.Logged,
+            ThreatName = hold.Threat,
+            Score = hold.Score
+        });
+    }
+
     // ------------------------------------------------------------------ Outils légitimes : contexte et traces
 
     /// <summary>Un fichier téléchargé par un script reste suivi une journée entière : le lancer « plus tard » n'efface pas sa trace.</summary>
@@ -263,6 +538,15 @@ public sealed class ProcessShield : ShieldBase
         {
             cmd.Findings.Add(new ThreatFinding("CMD.TOOL." + downloader.Id, downloader.ThreatName, downloader.Category, downloader.Score, downloader.Description));
             cmd.TransferDestination ??= downloader.Destination;
+            changed = true;
+        }
+
+        // Nom d'un outil Sysinternals (tous signés par Microsoft) porté par un programme sans cette signature : déguisement.
+        if (scan is { Skipped: false } && (scan.Kind & FileKind.PE) != 0 && ToolAbuse.IsSysinternalsName(image) &&
+            scan.Trust is TrustLevel.Unknown or TrustLevel.Unsigned or TrustLevel.UntrustedSignature)
+        {
+            cmd.Findings.Add(new ThreatFinding("CMD.FAKE.MSTOOL", "Rempart:Trojan/Masquerade.MicrosoftTool", ThreatCategory.Trojan, 60,
+                $"« {Path.GetFileName(image)} » porte le nom d'un outil d'administration de Microsoft (Sysinternals) sans être signé par Microsoft : programme déguisé."));
             changed = true;
         }
 
@@ -293,8 +577,16 @@ public sealed class ProcessShield : ShieldBase
             changed = true;
         }
 
+        // Outil de vidage de mémoire lancé contre LSASS : refusé avant qu'il ne gèle LSASS pour le copier.
+        if (SpywareShield.IsLsassDumpLaunch(image, commandLine, Engine.Processes.LsassPid))
+        {
+            cmd.Findings.Add(new ThreatFinding("CMD.LSASSDUMP", "Rempart:HackTool/LsassDump", ThreatCategory.HackTool, 95,
+                $"{Path.GetFileName(image)} est lancé pour copier la mémoire de LSASS (vol des mots de passe Windows)."));
+            changed = true;
+        }
+
         // Mémoire immunitaire : la même attaque déjà bloquée, relancée avec une autre charge ou depuis un autre dossier.
-        if (Engine.Immune?.MatchCommand(commandLine, image) is { } recalled)
+        if (!ToolAbuse.IsBenignSystemInvocation(image, commandLine) && Engine.Immune?.MatchCommand(commandLine, image) is { } recalled)
         {
             cmd.Findings.Add(recalled);
             changed = true;
@@ -525,7 +817,7 @@ public sealed class ProcessShield : ShieldBase
     }
 
     /// <summary>Usage à surveiller mais permis : noté dans le journal (une fois par tranche de 10 min), sans fenêtre.</summary>
-    private void PublishTrace(CommandLineAnalysis cmd, string image, int pid, string? commandLine, string? parentImage)
+    private void PublishTrace(CommandLineAnalysis cmd, string image, int pid, string? commandLine, string? parentImage, ScanResult? scan)
     {
         var top = cmd.ToolFinding ?? (cmd.Score >= 30 ? cmd.Findings.MaxBy(f => f.Score) : null);
         if (top is { Category: ThreatCategory.Downloader or ThreatCategory.Trojan })
@@ -533,12 +825,42 @@ public sealed class ProcessShield : ShieldBase
             FlagTransfer(pid, Path.GetFileName(image));
         }
 
+        string parent = string.IsNullOrEmpty(parentImage) ? "" : $" Demandé par {Path.GetFileName(parentImage)}.";
         if (top is not null)
         {
-            string parent = string.IsNullOrEmpty(parentImage) ? "" : $" Demandé par {Path.GetFileName(parentImage)}.";
             Trace(top, Path.GetFileName(image), image, pid, top.Description + parent +
                 (string.IsNullOrEmpty(commandLine) ? "" : $" Commande : {Truncate(commandLine, 300)}"), this, commandLine ?? "");
+            return;
         }
+
+        if (UnknownProgramFinding(image, scan) is { } unknown)
+        {
+            // Une trace par fichier (et non par commande) : un programme relancé souvent ne remplit pas le journal.
+            Trace(unknown, Path.GetFileName(image), image, pid, unknown.Description + parent +
+                (string.IsNullOrEmpty(commandLine) ? "" : $" Commande : {Truncate(commandLine, 300)}"), this, image);
+        }
+    }
+
+    /// <summary>
+    /// Programme inconnu : ni signé, ni installé (Program Files, Windows, Store), ni approuvé par l'utilisateur. Rien ne
+    /// prouve qu'il est dangereux, mais Discernement surveille de près son comportement et sa mémoire : le journal le dit,
+    /// avec l'indice le plus fort de l'analyse du fichier s'il y en a un (capacités d'injection, compression...).
+    /// </summary>
+    private ThreatFinding? UnknownProgramFinding(string image, ScanResult? scan)
+    {
+        if (scan is not { Skipped: false } || (scan.Kind & FileKind.PE) == 0 ||
+            scan.Trust is not (TrustLevel.Unknown or TrustLevel.Unsigned or TrustLevel.UntrustedSignature) ||
+            ScanEngine.GetLocationTrust(image) != ScanEngine.LocationTrust.None ||
+            Engine.Exclusions.IsProcessExcluded(image) || (scan.Sha256 is { } sha && Engine.Exclusions.IsHashExcluded(sha)))
+        {
+            return null;
+        }
+
+        var strongest = scan.Findings.Where(f => f.Score > 0 && !f.RuleId.StartsWith("CTX.", StringComparison.Ordinal)).MaxBy(f => f.Score);
+        string watch = "Programme inconnu (non signé, hors des dossiers d'installation) : son comportement et sa mémoire sont surveillés de près.";
+        return strongest is not null
+            ? new ThreatFinding(strongest.RuleId, strongest.Name, strongest.Category, strongest.Score, $"{strongest.Description} {watch}")
+            : new ThreatFinding("PROC.UNKNOWN", "Rempart:Watch/UnknownProgram", ThreatCategory.Heuristic, 5, watch);
     }
 
     /// <summary>Trace partagée par les boucliers (processus, scripts).</summary>
@@ -575,6 +897,8 @@ public sealed class ProcessShield : ShieldBase
 
     private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max] + "…";
 
+    private long _analysisErrors;
+
     private void WorkerLoop()
     {
         var token = _cts!.Token;
@@ -588,7 +912,12 @@ public sealed class ProcessShield : ShieldBase
                 }
                 catch (Exception ex)
                 {
-                    Log.LogDebug(ex, "Erreur d'analyse de processus");
+                    // Une analyse interrompue = un lancement non jugé : jamais seulement en mode débogage (non écrit sur disque).
+                    long n = Interlocked.Increment(ref _analysisErrors);
+                    if (n <= 20 || n % 100 == 0)
+                    {
+                        Log.LogWarning(ex, "Erreur d'analyse de processus ({Count} au total)", n);
+                    }
                 }
             }
         }
@@ -620,14 +949,29 @@ public sealed class ProcessShield : ShieldBase
                 int pid = EtwHub.GetInt(e, "ProcessID", 0);
                 // v0-2 : ParentProcessID est le 3e champ ; v3+ : le 4e (ajout de ProcessSequenceNumber).
                 int ppid = EtwHub.GetInt(e, "ParentProcessID", (int)e.Version >= 3 ? 3 : 2);
-                string image = NtPathConverter.ToDosPath(EtwHub.GetPath(e, "ImageName"));
+                // Chemin lu dans l'événement lui-même : il reste connu même si le programme a déjà pris fin (cmd /c, reg…).
+                string image = NtPathConverter.ToDosPath(EtwHub.GetLaunchImagePath(e));
                 if (pid > 4)
                 {
+                    // Déjà repris d'après la session du noyau (cet événement-ci est arrivé trop tard) : pas de seconde analyse.
+                    if (_backupStarts.TryRemove(pid, out var backup) && DateTime.UtcNow - backup < TimeSpan.FromSeconds(30))
+                    {
+                        break;
+                    }
+
                     if (string.IsNullOrEmpty(image))
                     {
                         image = ProcessNative.GetImagePath(pid) ?? "";
                     }
 
+                    if (string.IsNullOrEmpty(image))
+                    {
+                        // Chemin introuvable ici : la session du noyau reprendra ce lancement (CheckMissedLaunch). Jamais en silence.
+                        NoteUnresolvedLaunch(pid, "session principale");
+                        break;
+                    }
+
+                    _mainStarts[pid] = DateTime.UtcNow;
                     OnProcessStarted(pid, ppid, image, fromEtw: true);
                 }
 
@@ -657,6 +1001,100 @@ public sealed class ProcessShield : ShieldBase
                 ulong start = unchecked((ulong)EtwHub.GetLong(e, "Win32StartAddr", 7));
                 _judge?.OnThreadStarted(creator, target, tid, start);
                 break;
+            }
+        }
+    }
+
+    /// <summary>Lancements signalés par la session principale (PID → heure), pour repérer ceux qu'elle aurait manqués.</summary>
+    private readonly ConcurrentDictionary<int, DateTime> _mainStarts = new();
+
+    /// <summary>Lancements repris d'après la session du noyau (PID → heure) : l'événement principal tardif est alors ignoré.</summary>
+    private readonly ConcurrentDictionary<int, DateTime> _backupStarts = new();
+
+    private long _missedByMain;
+
+    /// <summary>Délai laissé à la session principale avant de reprendre un lancement d'après le noyau.</summary>
+    private static readonly TimeSpan MainSessionGrace = TimeSpan.FromMilliseconds(1500);
+
+    /// <summary>Fil de la session du noyau : rester rapide (la vérification se fait plus tard, hors de ce fil).</summary>
+    private void OnKernelLaunch(KernelProcessTrace.Launch launch)
+    {
+        if (!_usingEtw || launch.Pid <= 4 || launch.Pid == Environment.ProcessId)
+        {
+            return;
+        }
+
+        _ = Task.Delay(MainSessionGrace).ContinueWith(_ => CheckMissedLaunch(launch), TaskScheduler.Default);
+    }
+
+    private void CheckMissedLaunch(KernelProcessTrace.Launch launch)
+    {
+        try
+        {
+            if (!IsRunning || (_mainStarts.TryGetValue(launch.Pid, out var seen) && (seen - launch.AtUtc).Duration() < TimeSpan.FromSeconds(10)))
+            {
+                return;
+            }
+
+            string? image = launch.ImagePath.Length > 0 ? launch.ImagePath : ProcessNative.GetImagePath(launch.Pid);
+            if (string.IsNullOrEmpty(image))
+            {
+                NoteUnresolvedLaunch(launch.Pid, $"session du noyau, {launch.ImageName}");
+                return;
+            }
+
+            if (!Path.GetFileName(image).StartsWith(launch.ImageName, StringComparison.OrdinalIgnoreCase))
+            {
+                return; // ce PID appartient déjà à un autre programme
+            }
+
+            _backupStarts[launch.Pid] = DateTime.UtcNow;
+            long missed = Interlocked.Increment(ref _missedByMain);
+            if (missed <= 20 || missed % 100 == 0)
+            {
+                Log.LogInformation("Lancement non signalé par la session ETW principale, repris d'après le noyau : {Image} (PID {Pid}, {Count} au total)",
+                    image, launch.Pid, missed);
+            }
+
+            OnProcessStarted(launch.Pid, launch.ParentPid, image, fromEtw: true);
+        }
+        catch (Exception ex)
+        {
+            Log.LogDebug(ex, "Reprise d'un lancement d'après le noyau impossible : PID {Pid}", launch.Pid);
+        }
+    }
+
+    private long _unresolvedLaunches;
+
+    /// <summary>
+    /// Lancement qu'aucune source n'a pu rattacher à un fichier (programme déjà terminé, chemin absent de l'événement) : il
+    /// ne peut pas être analysé. Consigné, pour qu'un tel trou ne passe plus jamais inaperçu.
+    /// </summary>
+    private void NoteUnresolvedLaunch(int pid, string source)
+    {
+        long n = Interlocked.Increment(ref _unresolvedLaunches);
+        if (n <= 20 || n % 100 == 0)
+        {
+            Log.LogWarning("Lancement sans chemin de programme ({Source}) : PID {Pid} ({Count} au total)", source, pid, n);
+        }
+    }
+
+    private void PruneLaunchMarks()
+    {
+        var limit = DateTime.UtcNow.AddMinutes(-2);
+        foreach (var (pid, at) in _mainStarts)
+        {
+            if (at < limit)
+            {
+                _mainStarts.TryRemove(new KeyValuePair<int, DateTime>(pid, at));
+            }
+        }
+
+        foreach (var (pid, at) in _backupStarts)
+        {
+            if (at < limit)
+            {
+                _backupStarts.TryRemove(new KeyValuePair<int, DateTime>(pid, at));
             }
         }
     }
@@ -706,6 +1144,7 @@ public sealed class ProcessShield : ShieldBase
 
         if ((pid == Environment.ProcessId || Rempart.Service.Agents.AgentSupervisor.IsAgent(pid)) || string.IsNullOrEmpty(image) || Engine.Exclusions.IsProcessExcluded(image))
         {
+            ReleaseEarlyHold(pid, "programme exclu", publish: false);
             return;
         }
 
@@ -714,6 +1153,7 @@ public sealed class ProcessShield : ShieldBase
         if ((ppid == Environment.ProcessId || Rempart.Service.Agents.AgentSupervisor.IsAgent(ppid)) &&
             image.StartsWith(Environment.SystemDirectory + "\\", StringComparison.OrdinalIgnoreCase))
         {
+            ReleaseEarlyHold(pid, "outil lancé par Rempart", publish: false);
             PublishStart(rec, 0, null);
             return;
         }
@@ -721,7 +1161,37 @@ public sealed class ProcessShield : ShieldBase
         if (!ProcessTracker.HasVerifiablePath(rec))
         {
             // Chemin illisible (processus d'un autre compte sans droits admin) : simple journalisation.
+            ReleaseEarlyHold(pid, "chemin invérifiable", publish: true);
             PublishStart(rec, 0, null);
+            return;
+        }
+
+        // Windows est encore en train de créer ce programme : le pilote attend notre verdict (demande pas encore prise en
+        // charge par le service), ou le lanceur l'a créé en pause. Rien ne doit le toucher avant la fin de la création :
+        // une pause ou un arrêt à ce moment fait échouer CreateProcess (« Accès refusé » pour le lanceur), et le lancement
+        // disparaissait sans trace. On attend hors du fil ETW, puis le verdict du pilote s'il y en a un.
+        if (!_earlyHolds.ContainsKey(pid) && ProcessNative.IsBeingCreated(pid))
+        {
+            var channel = Engine.Driver;
+            _awaitingVerdict[pid] = 0;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    ProcessNative.WaitUntilCreated(pid, 5000, () => _earlyHolds.ContainsKey(pid));
+                    if (channel is { Connected: true })
+                    {
+                        channel.WaitPending(pid, TimeSpan.FromSeconds(5));
+                    }
+
+                    ContinueStart(rec, image, fromEtw);
+                }
+                catch (Exception ex)
+                {
+                    Log.LogDebug(ex, "Suite du lancement impossible : PID {Pid}", pid);
+                }
+            });
+
             return;
         }
 
@@ -729,14 +1199,21 @@ public sealed class ProcessShield : ShieldBase
         // d'analyser et de réagir une seconde fois.
         if (Engine.Driver is { Connected: true } driver && driver.IsPending(pid))
         {
-            if (!Post(() =>
+            _awaitingVerdict[pid] = 0;
+            // Attente hors des ouvriers d'analyse : un ouvrier bloqué 5 s par lancement engorgeait la file pendant les
+            // rafales (installations), et les programmes mis en pause derrière restaient figés.
+            _ = Task.Run(() =>
+            {
+                try
                 {
                     driver.WaitPending(pid, TimeSpan.FromSeconds(5));
                     ContinueStart(rec, image, fromEtw);
-                }))
-            {
-                ContinueStart(rec, image, fromEtw);
-            }
+                }
+                catch (Exception ex)
+                {
+                    Log.LogDebug(ex, "Suite du lancement impossible : PID {Pid}", pid);
+                }
+            });
 
             return;
         }
@@ -747,6 +1224,7 @@ public sealed class ProcessShield : ShieldBase
     private void ContinueStart(ProcessRecord rec, string image, bool fromEtw)
     {
         int pid = rec.Pid;
+        _awaitingVerdict.TryRemove(pid, out _);
         if (Engine.Driver?.TryTakePreLaunch(pid, out var pre) == true)
         {
             if (pre.Blocked)
@@ -755,11 +1233,37 @@ public sealed class ProcessShield : ShieldBase
                 return;
             }
 
+            // Ligne de commande vue par le noyau à la création : elle reste lisible même si le processus disparaît aussitôt,
+            // et un programme ne peut plus la maquiller après coup dans sa propre mémoire. Tronquée par le pilote au-delà
+            // de 2047 caractères : on relira alors la version complète dans le processus.
+            if (!string.IsNullOrEmpty(pre.CommandLine) && pre.CommandLine.Length < 2047)
+            {
+                rec.CommandLine ??= pre.CommandLine;
+            }
+
+            rec.PreLaunchScore = pre.Score;
+            rec.PreLaunchThreat = pre.Threat;
+
             if (pre.Score < Engine.Settings.Thresholds.Suspicious)
             {
                 PublishStart(rec, pre.Score, null); // analysé avant démarrage et jugé sain : pas de pause
                 return;
             }
+        }
+
+        // Déjà mis en pause dès sa création (verdict du pilote) : on l'analyse sans le remettre en pause une seconde fois.
+        if (_earlyHolds.TryRemove(pid, out var early))
+        {
+            if (early.Done.IsSet)
+            {
+                AdoptEarlyHold(rec, early);
+            }
+            else
+            {
+                _ = Task.Run(() => AdoptEarlyHold(rec, early)); // jamais d'attente sur le fil ETW
+            }
+
+            return;
         }
 
         bool interpreter = ProcessTracker.IsAbusable(image) || ToolAbuse.IsWatchedTool(image);
@@ -769,12 +1273,46 @@ public sealed class ProcessShield : ShieldBase
 
         bool suspend = fromEtw && Engine.Settings.LaunchBlocking && Engine.Settings.ResponseMode == ResponseMode.Automatic &&
                        (interpreter || (!systemImage && !knownClean));
+        if (suspend && ProcessNative.IsBeingCreated(pid))
+        {
+            // Windows n'a pas fini de créer ce processus : le programme qui le lance attend encore la fin de CreateProcess.
+            // Le mettre en pause maintenant fait échouer la création (« Accès refusé » pour le lanceur) et le lancement
+            // disparaît avant toute analyse, sans laisser de trace. On attend la fin de la création (quelques millisecondes,
+            // jamais plus de 500 ms) hors du fil ETW, puis on reprend comme d'habitude.
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    ProcessNative.WaitUntilCreated(pid, 500);
+                    HoldAndAnalyze(rec, suspend, interpreter, systemImage, knownClean);
+                }
+                catch (Exception ex)
+                {
+                    Log.LogDebug(ex, "Suite du lancement impossible : PID {Pid}", pid);
+                }
+            });
+
+            return;
+        }
+
+        HoldAndAnalyze(rec, suspend, interpreter, systemImage, knownClean);
+    }
+
+    /// <summary>Pause de lancement (si demandée) puis analyse complète du processus.</summary>
+    private void HoldAndAnalyze(ProcessRecord rec, bool suspend, bool interpreter, bool systemImage, bool knownClean)
+    {
+        int pid = rec.Pid;
         if (suspend && ProcessNative.Suspend(pid))
         {
             rec.Suspended = true;
+            rec.LaunchHoldUtc = DateTime.UtcNow;
+            rec.LaunchHold = true;
+            _holds[pid] = rec;
         }
 
-        if (!interpreter && systemImage && knownClean)
+        // Outil de Windows sain et connu : avec le pilote, sa ligne de commande a déjà été jugée avant son démarrage. Sans
+        // pilote, personne d'autre ne la lit : il est analysé comme tout lancement (le pilote, lui, les analysait tous).
+        if (!interpreter && systemImage && knownClean && Engine.Driver?.Connected == true)
         {
             PublishStart(rec, 0, null);
             return;
@@ -783,8 +1321,7 @@ public sealed class ProcessShield : ShieldBase
         if (!Post(() => AnalyzeStart(rec)) && rec.Suspended)
         {
             // Garde-fou : un programme ne doit jamais rester en pause faute de capacité d'analyse.
-            ProcessNative.Resume(pid);
-            rec.Suspended = false;
+            ReleaseHold(pid, "file d'analyse saturée");
         }
     }
 
@@ -793,7 +1330,7 @@ public sealed class ProcessShield : ShieldBase
         bool keepSuspended = false;
         try
         {
-            rec.CommandLine ??= ProcessNative.GetCommandLine(rec.Pid);
+            rec.CommandLine ??= LaunchCommandLine(rec);
             string? parentImage = Engine.Processes.Get(rec.ParentPid)?.ImagePath;
             ScanResult? image = null;
             if (File.Exists(rec.ImagePath))
@@ -816,6 +1353,11 @@ public sealed class ProcessShield : ShieldBase
                 return;
             }
 
+            // Décision prise : la surveillance des pauses de lancement ne doit plus reprendre ce programme pendant qu'on
+            // applique le verdict (sinon elle pourrait relancer un processus qu'on vient de mettre en pause pour menace).
+            _holds.TryRemove(rec.Pid, out _);
+            rec.LaunchHold = false;
+
             PublishStart(rec, total, cmd.ThreatName ?? image?.ThreatName);
 
             var (malicious, suspicious) = Engine.Settings.Thresholds;
@@ -831,7 +1373,7 @@ public sealed class ProcessShield : ShieldBase
 
             if (total < suspicious)
             {
-                PublishTrace(cmd, rec.ImagePath, rec.Pid, rec.CommandLine, parentImage);
+                PublishTrace(cmd, rec.ImagePath, rec.Pid, rec.CommandLine, parentImage, image);
             }
             else
             {
@@ -849,6 +1391,8 @@ public sealed class ProcessShield : ShieldBase
         }
         finally
         {
+            rec.LaunchHold = false;
+            _holds.TryRemove(rec.Pid, out _);
             if (rec.Suspended && !keepSuspended && !rec.Handled)
             {
                 ProcessNative.Resume(rec.Pid);
@@ -858,6 +1402,101 @@ public sealed class ProcessShield : ShieldBase
             {
                 rec.Suspended = false;
             }
+        }
+    }
+
+    /// <summary>
+    /// Ligne de commande d'un lancement : celle que le noyau a figée à la création (session ETW dédiée), sinon celle lue dans
+    /// la mémoire du processus. Un programme déjà terminé n'a plus de mémoire lisible : on attend alors un court instant
+    /// l'événement du noyau, livré par une autre session que celle du démarrage. Sans cela, sans pilote, un reg.exe ou un
+    /// cmd /c de quelques millisecondes était jugé sans sa commande, donc jamais vu.
+    /// </summary>
+    private string? LaunchCommandLine(ProcessRecord rec)
+    {
+        var kernel = Engine.KernelProcesses;
+        if (kernel.TryGet(rec.Pid, rec.ImagePath, rec.StartUtc, out var seen) && !string.IsNullOrEmpty(seen.CommandLine))
+        {
+            return seen.CommandLine;
+        }
+
+        string? live = ProcessNative.GetCommandLine(rec.Pid);
+        if (!string.IsNullOrEmpty(live))
+        {
+            return live;
+        }
+
+        string? late = kernel.WaitForCommandLine(rec.Pid, rec.ImagePath, rec.StartUtc, KernelCommandLineWaitMs);
+        return string.IsNullOrEmpty(late) ? null : late;
+    }
+
+    /// <summary>Attente maximale de la ligne de commande du noyau pour un programme déjà terminé.</summary>
+    private const int KernelCommandLineWaitMs = 2000;
+
+    /// <summary>
+    /// Une pause de lancement ne dure jamais plus de <see cref="MaxLaunchHold"/>, quoi qu'il arrive à l'analyse (fichier
+    /// énorme, file engorgée, appel système bloqué) : sans ce garde-fou, une rafale de lancements pouvait laisser des
+    /// programmes — et les scripts qui les attendent — figés indéfiniment.
+    /// </summary>
+    private void ReleaseOverdueHolds()
+    {
+        try
+        {
+            var now = DateTime.UtcNow;
+            foreach (var (pid, rec) in _holds)
+            {
+                if (!rec.LaunchHold || rec.Handled || !rec.Suspended)
+                {
+                    _holds.TryRemove(pid, out _);
+                    continue;
+                }
+
+                if (now - rec.LaunchHoldUtc >= MaxLaunchHold)
+                {
+                    ReleaseHold(pid, "analyse plus longue que prévu");
+                }
+            }
+
+            foreach (var (pid, early) in _earlyHolds)
+            {
+                if (!early.Done.IsSet)
+                {
+                    continue;
+                }
+
+                if (!early.Suspended)
+                {
+                    if (now - early.CreatedUtc >= TimeSpan.FromSeconds(30))
+                    {
+                        // Pas de pause posée (programme terminé avant) et jamais repris par le chemin habituel : rien à lever,
+                        // mais le lancement suspect est consigné (avant, il disparaissait sans trace).
+                        ReleaseEarlyHold(pid, "programme terminé avant la pause", publish: true);
+                    }
+                }
+                else if (now - early.AtUtc >= MaxLaunchHold)
+                {
+                    ReleaseEarlyHold(pid, "événement de démarrage non reçu", publish: true);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.LogDebug(ex, "Surveillance des pauses de lancement interrompue");
+        }
+    }
+
+    private void ReleaseHold(int pid, string why)
+    {
+        if (!_holds.TryRemove(pid, out var rec) || !rec.LaunchHold)
+        {
+            return;
+        }
+
+        rec.LaunchHold = false;
+        if (rec.Suspended && !rec.Handled && !Engine.Alerts.HasPendingForPid(pid))
+        {
+            ProcessNative.Resume(pid);
+            rec.Suspended = false;
+            Log.LogInformation("Pause de lancement levée ({Why}) : {Name} (PID {Pid}), analyse poursuivie en arrière-plan", why, rec.Name, pid);
         }
     }
 
@@ -930,6 +1569,7 @@ public sealed class ProcessShield : ShieldBase
     {
         if (_usingEtw)
         {
+            PruneLaunchMarks();
             return;
         }
 

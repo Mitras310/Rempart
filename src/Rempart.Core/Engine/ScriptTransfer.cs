@@ -82,6 +82,14 @@ public static partial class ScriptTransfer
                         $"Télécharge un programme depuis une adresse IP brute puis l'exécute ({destination}).", destination);
                 }
 
+                // Programme ou script téléchargé puis lancé dans la foulée : la décision revient à l'utilisateur (pause), comme
+                // pour un programme lancé juste après avoir été téléchargé par un script.
+                if (exec && ran && !fromFile && !cmdlet)
+                {
+                    return new ToolHit("Script.DownloadRun", ThreatCategory.Downloader, 55,
+                        $"Télécharge un programme ou un script ({Short(destination!)}) puis le lance.", destination);
+                }
+
                 int score = 25 + (exec ? 12 : 0) + (ran ? 7 : 0) + (rawIp ? 5 : 0);
                 score = Math.Min(fromFile || cmdlet ? 30 : 49, score);
                 return new ToolHit("Script.Download", ThreatCategory.Downloader, score,
@@ -160,7 +168,7 @@ public static partial class ScriptTransfer
     [GeneratedRegex(@"Invoke-WmiMethod|Invoke-CimMethod|Win32_Process|Invoke-Command\b|New-PSSession|\bpsexec|\bschtasks(?:\.exe)?\b[^\r\n]{0,200}\s/s\b|\bsc(?:\.exe)?\s+\\\\|\bwmic(?:\.exe)?\b[^\r\n]{0,120}/node|Start-Process\s+[""']?\\\\|\bat(?:\.exe)?\s+\\\\", Opt, Timeout)]
     private static partial Regex RemoteLaunch();
 
-    [GeneratedRegex(@"\.Upload(?:File|Data|String|Values)(?:Async|TaskAsync)?\s*\(|\s-InFile\s+\S", Opt, Timeout)]
+    [GeneratedRegex(@"\.Upload(?:File|Data|String|Values)(?:Async|TaskAsync)?\s*\(|\s-InFile\s+\S|Send-MailMessage\b[^\r\n]{0,600}-Attachments?\s|-Method\s+[""']?Post[""']?\b[^\r\n]{0,400}-Body\s|-Body\s[^\r\n]{0,400}-Method\s+[""']?Post\b", Opt, Timeout)]
     private static partial Regex Upload();
 
     [GeneratedRegex(@"\b(?:Copy-Item|Move-Item|copy|cpi|cp|move|mi)\b[^\r\n;|]{0,400}\\\\[^\\\s""']{1,60}\\(?:[a-z]\$|admin\$)", Opt, Timeout)]

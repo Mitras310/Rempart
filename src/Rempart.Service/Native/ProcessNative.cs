@@ -196,10 +196,189 @@ internal static class ProcessNative
         return !handle.IsInvalid && NtSuspendProcess(handle) == 0;
     }
 
+    [DllImport("ntdll.dll")]
+    private static extern int NtGetNextThread(SafeProcessHandle process, IntPtr thread, uint access, uint attributes, uint flags, out IntPtr next);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationThread(IntPtr thread, int infoClass, out int info, int length, out int returned);
+
+    private const uint THREAD_QUERY_INFORMATION = 0x0040;
+    private const int ThreadSuspendCount = 35;
+
+    /// <summary>
+    /// Vrai tant que Windows crée encore ce processus : son premier fil n'a pas encore été relancé par le programme qui
+    /// l'a demandé (CreateProcess n'est pas revenu). L'ARRÊTER à ce moment-là fait échouer sa création : le programme qui
+    /// le lançait reçoit « Accès refusé » et le lancement disparaît avant que Rempart ait pu l'analyser. (Une pause, elle,
+    /// ne gêne pas la création : le premier fil reste simplement en pause quand le lanceur le relance.)
+    /// Un processus créé volontairement en pause par son parent répond aussi vrai : l'attente est donc toujours bornée.
+    /// </summary>
+    public static bool IsBeingCreated(int pid)
+    {
+        using var process = OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, false, pid);
+        if (process.IsInvalid || WaitForSingleObject(process, 0) == 0)
+        {
+            return false; // introuvable ou déjà terminé
+        }
+
+        if (NtGetNextThread(process, IntPtr.Zero, THREAD_QUERY_INFORMATION, 0, 0, out IntPtr thread) != 0 || thread == IntPtr.Zero)
+        {
+            return true; // pas encore de premier fil
+        }
+
+        try
+        {
+            return NtQueryInformationThread(thread, ThreadSuspendCount, out int count, sizeof(int), out _) == 0 && count > 0;
+        }
+        finally
+        {
+            CloseHandle(thread);
+        }
+    }
+
+    /// <summary>Compteur de pause du premier fil du processus (-1 : processus terminé, fil absent ou état illisible).</summary>
+    public static int FirstThreadSuspendCount(int pid)
+    {
+        using var process = OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, false, pid);
+        if (process.IsInvalid || WaitForSingleObject(process, 0) == 0 ||
+            NtGetNextThread(process, IntPtr.Zero, THREAD_QUERY_INFORMATION, 0, 0, out IntPtr thread) != 0 || thread == IntPtr.Zero)
+        {
+            return -1;
+        }
+
+        try
+        {
+            return NtQueryInformationThread(thread, ThreadSuspendCount, out int count, sizeof(int), out _) == 0 ? count : -1;
+        }
+        finally
+        {
+            CloseHandle(thread);
+        }
+    }
+
+    /// <summary>
+    /// Attend (au plus <paramref name="maxMilliseconds"/>) que Windows ait fini de créer ce processus : le lanceur a relancé
+    /// son premier fil. Sondage serré pendant les 50 premières millisecondes (une pause doit tomber pendant l'amorce du
+    /// chargeur de Windows, avant le code du programme), puis plus espacé. <paramref name="stop"/> interrompt l'attente.
+    /// </summary>
+    public static void WaitUntilCreated(int pid, int maxMilliseconds, Func<bool>? stop = null)
+    {
+        using var process = OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, false, pid);
+        if (process.IsInvalid)
+        {
+            return;
+        }
+
+        IntPtr thread = IntPtr.Zero;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var spinner = new SpinWait();
+        try
+        {
+            while (watch.ElapsedMilliseconds < maxMilliseconds)
+            {
+                if (WaitForSingleObject(process, 0) == 0 || stop?.Invoke() == true)
+                {
+                    return; // terminé, ou attente devenue inutile
+                }
+
+                if (thread == IntPtr.Zero && NtGetNextThread(process, IntPtr.Zero, THREAD_QUERY_INFORMATION, 0, 0, out thread) != 0)
+                {
+                    thread = IntPtr.Zero;
+                }
+
+                if (thread != IntPtr.Zero &&
+                    (NtQueryInformationThread(thread, ThreadSuspendCount, out int count, sizeof(int), out _) != 0 || count == 0))
+                {
+                    return; // premier fil relancé (ou état illisible : on ne bloque pas davantage)
+                }
+
+                if (watch.ElapsedMilliseconds < 50)
+                {
+                    spinner.SpinOnce(-1);
+                }
+                else
+                {
+                    Thread.Sleep(1);
+                }
+            }
+        }
+        finally
+        {
+            if (thread != IntPtr.Zero)
+            {
+                CloseHandle(thread);
+            }
+        }
+    }
+
     public static bool Resume(int pid)
     {
         using var handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
         return !handle.IsInvalid && NtResumeProcess(handle) == 0;
+    }
+
+    /// <summary>
+    /// Nombre de threads en pause (attente « Suspended ») d'un processus, sans ouvrir celui-ci : la liste vient de
+    /// l'instantané système, lisible même pour un processus protégé. (-1, 0) si le processus n'existe plus.
+    /// </summary>
+    public static (int Suspended, int Total) CountSuspendedThreads(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            int suspended = 0, total = 0;
+            foreach (System.Diagnostics.ProcessThread t in p.Threads)
+            {
+                total++;
+                try
+                {
+                    if (t.ThreadState == System.Diagnostics.ThreadState.Wait && t.WaitReason == System.Diagnostics.ThreadWaitReason.Suspended)
+                    {
+                        suspended++;
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    // thread terminé entre-temps
+                }
+            }
+
+            return (suspended, total);
+        }
+        catch (ArgumentException)
+        {
+            return (-1, 0);
+        }
+        catch (InvalidOperationException)
+        {
+            return (-1, 0);
+        }
+    }
+
+    /// <summary>
+    /// Dégèle un processus dont les threads ont été mis en pause par un autre programme (outil de vidage mémoire arrêté
+    /// en plein travail, par exemple) : reprise répétée tant que des threads restent en pause, 16 fois au plus.
+    /// Retourne le nombre de reprises effectuées.
+    /// </summary>
+    public static int Thaw(int pid)
+    {
+        int rounds = 0;
+        using var handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
+        if (handle.IsInvalid)
+        {
+            return 0;
+        }
+
+        while (rounds < 16 && CountSuspendedThreads(pid).Suspended > 0)
+        {
+            if (NtResumeProcess(handle) != 0)
+            {
+                break;
+            }
+
+            rounds++;
+        }
+
+        return rounds;
     }
 
     public static bool Terminate(int pid, uint exitCode = 0xC0DE0001)

@@ -285,13 +285,28 @@ internal sealed class CleanerSystem : IDisposable
 
         return StartJob("uninstall", "faucheuse", $"Désinstallation de « {app.Name} »", app.Id, async _ =>
         {
-            var u = await Run<UninstallResult>("faucheuse", "uninstall", new UninstallJob { App = app }, $"Désinstalle « {app.Name} »").ConfigureAwait(false);
+            var job = new UninstallJob { App = app, RestorePoint = req.RestorePoint, PrepareOnly = req.PrepareOnly };
+            string what = req.PrepareOnly ? $"Point de restauration avant « {app.Name} »" : $"Désinstalle « {app.Name} »";
+            var u = await Run<UninstallResult>("faucheuse", "uninstall", job, what).ConfigureAwait(false);
             if (u is null)
             {
                 return (null, "");
             }
 
-            var outcome = new CleanerUninstallOutcome { Ok = u.Ok, ExitCode = u.ExitCode, Message = u.Message };
+            var outcome = new CleanerUninstallOutcome
+            {
+                Ok = u.Ok, ExitCode = u.ExitCode, Message = u.Message, RestorePointFailed = u.RestorePointFailed, RestorePointText = u.RestorePointText
+            };
+            if (u.RestorePointText is not null)
+            {
+                Journal("Suppression", $"« {app.Name} » : {u.RestorePointText}", u.RestorePointFailed ? Severity.Medium : Severity.Info);
+            }
+
+            if (req.PrepareOnly)
+            {
+                return (outcome, u.Message);
+            }
+
             if (!u.Ok)
             {
                 Journal("Suppression", $"« {app.Name} » : {u.Message}", Severity.Medium);

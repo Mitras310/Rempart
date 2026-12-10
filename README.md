@@ -4,8 +4,9 @@ Rempart est un antivirus / EDR **100 % local** : aucune télémétrie, aucun clo
 Il combine un moteur d'analyse multicouche et six boucliers temps réel alimentés par la télémétrie du noyau Windows (ETW),
 avec une interface sombre, claire et complète.
 
-> **État du projet : pré-version, en cours de test.** Les versions publiées ne sont pas encore signées : Windows affichera
-> un avertissement à l'installation. Rempart fonctionne en complément de Windows Defender, pas à sa place.
+> **État du projet : pré-version, en cours de test.** Les versions publiées jusqu'ici ne sont pas signées : Windows affichera
+> un avertissement à l'installation. La signature gratuite de SignPath Foundation est en préparation (voir
+> [Signature du code](#signature-du-code)). Rempart fonctionne en complément de Windows Defender, pas à sa place.
 
 **Télécharger :** page [Releases](https://github.com/Mitras310/Rempart/releases). Le zip contient `Apercu-sans-installer.cmd`
 pour voir l'interface avec des données de démonstration, sans rien installer.
@@ -239,7 +240,8 @@ journal d'activité JSONL, 14 et 30 jours), `Signatures\` et `Rules\`.
 src/Rempart.Core      moteur d'analyse, règles, quarantaine, exclusions, protocole IPC (aucune dépendance externe)
 src/Rempart.Service   service Windows : boucliers, ETW, WFP, réponse aux menaces, canal de contrôle
 src/Rempart.UI        interface WPF (Rempart.exe)
-scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, package-release.ps1 (zip téléchargeable)
+scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, package-release.ps1 + zip-release.ps1 (zip téléchargeable)
+.github/workflows/    release.yml (version compilée par GitHub et signée par SignPath Foundation)
 tools/make-icon.ps1   génération de l'icône (aucun binaire versionné)
 ```
 
@@ -252,6 +254,55 @@ Voir la section « Limites connues » de [docs/ARCHITECTURE.md](docs/ARCHITECTUR
 * les règles YARA proviennent de la recherche de menaces (THOR) : elles sont pondérées et ne déclenchent seules une quarantaine
   que sur des fichiers non signés ;
 * Rempart fonctionne en complément de Windows Defender (le remplacer officiellement exige une certification Microsoft).
+
+## Signature du code
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+> **Statut :** candidature à SignPath Foundation en préparation. Tant qu'elle n'est pas acceptée, les versions restent non
+> signées. Une fois signées, les propriétés des programmes de Rempart afficheront « SignPath Foundation » comme éditeur.
+
+### Politique de signature
+
+* **Ce qui est signé :** uniquement les programmes de Rempart (`Rempart.exe`, `Rempart.Service.exe`, les agents
+  `Rempart*.exe` et les bibliothèques `Rempart.dll`, `Rempart.Service.dll`, `Rempart.Core.dll`), tous compilés à partir
+  de ce dépôt par GitHub Actions ([release.yml](.github/workflows/release.yml)) sur les machines de GitHub. La liste exacte
+  est dans [docs/signpath/artifact-configuration.xml](docs/signpath/artifact-configuration.xml). Les bibliothèques de
+  Microsoft (.NET, WPF) gardent leur propre signature. Le pilote noyau n'est pas signé de cette façon : il reste réservé
+  aux machines de test.
+* **Approbation :** chaque demande de signature est approuvée à la main dans SignPath, version par version.
+* **Équipe :**
+  * auteurs et contributeurs avec droit d'écriture (*committers*) : [Mitras310](https://github.com/Mitras310) ;
+  * relecteurs (*reviewers*) : [Mitras310](https://github.com/Mitras310) ;
+  * approbateurs (*approvers*) : [Mitras310](https://github.com/Mitras310).
+
+  Une contribution extérieure passe par une *pull request*, relue avant d'être fusionnée. Tous les membres utilisent
+  l'authentification à plusieurs facteurs sur GitHub et sur SignPath.
+* **Modifications du système :** `Installer.cmd` / `install.ps1` annoncent ce qu'ils font (voir [Installer](#installer-protection-complète)) :
+  copie dans `C:\Program Files\Rempart`, service `Rempart`, raccourci du menu Démarrer et, si vous l'acceptez, autorisation
+  dans l'Accès contrôlé aux dossiers. En fonctionnement, Rempart pose des filtres de pare-feu (session dynamique, retirés
+  à l'arrêt), une section balisée dans le fichier `hosts` si vous bloquez des sites, et des fichiers leurres invisibles.
+  `Desinstaller.cmd` / `uninstall.ps1` retirent tout cela.
+
+### Confidentialité
+
+Ce programme ne transfère aucune information vers d'autres systèmes en réseau, sauf à la demande expresse de
+l'utilisateur ou de la personne qui l'installe ou l'utilise. Concrètement :
+
+* aucune télémétrie, aucun envoi de fichier, aucun compte ;
+* la mise à jour des signatures (**Paramètres → Mettre à jour les signatures** ou `--update-signatures`) ne fait que
+  télécharger des listes publiques (GitHub, abuse.ch). Avec une clé abuse.ch facultative, cette clé est envoyée à abuse.ch ;
+* le bouton « Voir sur VirusTotal » ouvre la page de l'empreinte du fichier dans votre navigateur, seulement quand vous
+  cliquez dessus.
+
+### Code signing policy (English)
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Only Rempart's own binaries (listed in [docs/signpath/artifact-configuration.xml](docs/signpath/artifact-configuration.xml))
+are signed. They are built from this repository by GitHub Actions on GitHub-hosted runners
+([release.yml](.github/workflows/release.yml)). Every signing request is approved manually. Committers, reviewers and approvers:
+[Mitras310](https://github.com/Mitras310). Privacy: this program will not transfer any information to other networked
+systems unless specifically requested by the user or the person installing or operating it.
 
 ## Licence
 

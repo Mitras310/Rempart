@@ -33,6 +33,12 @@ internal sealed class ForceJob
 internal sealed class UninstallJob
 {
     public InstalledApp App { get; set; } = new();
+
+    /// <summary>Créer un point de restauration avant de retirer ; s'il échoue, rien n'est retiré.</summary>
+    public bool RestorePoint { get; set; }
+
+    /// <summary>Seulement le point de restauration (la désinstallation se fera ensuite dans la fenêtre du programme).</summary>
+    public bool PrepareOnly { get; set; }
 }
 
 internal sealed class UninstallResult
@@ -40,6 +46,8 @@ internal sealed class UninstallResult
     public bool Ok { get; set; }
     public int ExitCode { get; set; }
     public string Message { get; set; } = "";
+    public bool RestorePointFailed { get; set; }
+    public string? RestorePointText { get; set; }
 }
 
 /// <summary>
@@ -622,6 +630,180 @@ internal static class Faucheuse
             return new UninstallResult { Message = $"{AgentCatalog.GuardName} : {app.ProtectedReason}" };
         }
 
+        if (app.Special == "edge" && !AppInventory.OtherBrowserInstalled())
+        {
+            return new UninstallResult { Message = $"{AgentCatalog.GuardName} : aucun autre navigateur n'est installé, Microsoft Edge est conservé." };
+        }
+
+        string? restoreText = null;
+        long sequence = -1;
+        if (job.RestorePoint)
+        {
+            report.Progress(-1, "Création d'un point de restauration");
+            var (created, seq, text) = RestorePoints.Begin($"Rempart : avant la désinstallation de {app.Name}");
+            if (!created)
+            {
+                return new UninstallResult { RestorePointFailed = true, RestorePointText = text, Message = text + " Rien n'a été retiré." };
+            }
+
+            sequence = seq;
+            restoreText = text;
+        }
+
+        bool changed = false;
+        try
+        {
+            if (job.PrepareOnly)
+            {
+                changed = true;
+                return new UninstallResult { Ok = true, Message = restoreText ?? "Prêt.", RestorePointText = restoreText };
+            }
+
+            var result = app.Special == "edge" ? UninstallEdge(app, report, ct) : RunUninstaller(app, report, ct);
+            result.RestorePointText = restoreText;
+            changed = result.Ok;
+            return result;
+        }
+        finally
+        {
+            if (sequence >= 0)
+            {
+                RestorePoints.End(sequence, cancel: !changed);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Microsoft Edge
+
+    /// <summary>Clé officielle d'Edge Update : « Install{id d'Edge} = 0 » interdit sa réinstallation. WebView2 a un autre identifiant et n'est pas touché.</summary>
+    private const string EdgeUpdatePolicy = @"SOFTWARE\Policies\Microsoft\EdgeUpdate";
+    private const string EdgeInstallValue = "Install{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}";
+
+    /// <summary>
+    /// Retrait d'Edge par son propre programme d'installation (setup.exe --uninstall --force-uninstall), la méthode documentée par Microsoft.
+    /// WebView2 et Edge Update restent en place. Hors de l'Espace économique européen, Edge refuse : on le constate et on le dit.
+    /// </summary>
+    private static UninstallResult UninstallEdge(InstalledApp app, IAgentReporter report, CancellationToken ct)
+    {
+        string command = Environment.ExpandEnvironmentVariables(app.UninstallString?.Trim() ?? "");
+        string exe = Cerbere.ExtractExe(command);
+        if (exe.Length < 4 || !File.Exists(exe) || !exe.EndsWith("setup.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return new UninstallResult { Message = "Le programme de désinstallation d'Edge est introuvable : Edge est conservé." };
+        }
+
+        int at = command.IndexOf(exe, StringComparison.OrdinalIgnoreCase);
+        string args = at >= 0 ? command[(at + exe.Length)..].TrimStart('"').Trim() : "--uninstall --msedge --channel=stable";
+        if (!args.Contains("--uninstall", StringComparison.OrdinalIgnoreCase))
+        {
+            args = "--uninstall --msedge --channel=stable " + args;
+        }
+
+        if (!args.Contains("--force-uninstall", StringComparison.OrdinalIgnoreCase))
+        {
+            args += " --force-uninstall";
+        }
+
+        if (!args.Contains("--system-level", StringComparison.OrdinalIgnoreCase) && app.RegistryKey.StartsWith("HKLM", StringComparison.OrdinalIgnoreCase))
+        {
+            args += " --system-level";
+        }
+
+        // …\Edge\Application\<version>\Installer\setup.exe → …\Edge\Application
+        string? application = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(exe)));
+        string browser = application is null ? "" : Path.Combine(application, "msedge.exe");
+
+        // Edge ouvert (ou « démarrage rapide » en arrière-plan) : on le ferme. WebView2 (msedgewebview2.exe) n'est pas concerné.
+        foreach (var p in Process.GetProcessesByName("msedge"))
+        {
+            try
+            {
+                string? path = p.MainModule?.FileName;
+                if (application is not null && path is not null && Cerbere.Under(path, application))
+                {
+                    p.Kill(true);
+                }
+            }
+            catch
+            {
+                // déjà fermé
+            }
+            finally
+            {
+                p.Dispose();
+            }
+        }
+
+        report.Progress(-1, "Retrait de Microsoft Edge (WebView2 est conservé)");
+        int code = RunWatched(exe, args, TimeSpan.FromMinutes(10), ct);
+        bool gone = browser.Length > 0 && !File.Exists(browser) || OpenKey(app.RegistryKey, false) is null;
+        if (!gone)
+        {
+            return new UninstallResult
+            {
+                ExitCode = code,
+                Message = $"Edge a refusé de se désinstaller (code {code}) et reste en place. Microsoft ne l'autorise que dans l'Espace économique européen ; " +
+                          "ailleurs, Rempart ne force pas ce refus."
+            };
+        }
+
+        string policy = "Edge Update ne le réinstallera pas.";
+        try
+        {
+            using var k = Registry.LocalMachine.CreateSubKey(EdgeUpdatePolicy, true);
+            k.SetValue(EdgeInstallValue, 0, RegistryValueKind.DWord);
+        }
+        catch
+        {
+            policy = "Le réglage qui empêche sa réinstallation n'a pas pu être posé.";
+        }
+
+        return new UninstallResult { Ok = true, ExitCode = code, Message = $"Microsoft Edge est désinstallé. WebView2 est conservé ; {policy}" };
+    }
+
+    /// <summary>Lance un programme, attend toute sa famille de processus (job object), renvoie son code (-1 s'il n'a pas démarré ou a dépassé le délai).</summary>
+    private static int RunWatched(string exe, string args, TimeSpan max, CancellationToken ct)
+    {
+        using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true });
+        if (p is null)
+        {
+            return -1;
+        }
+
+        IntPtr watch = CreateJobObjectW(IntPtr.Zero, null);
+        if (watch != IntPtr.Zero)
+        {
+            AssignProcessToJobObject(watch, p.Handle);
+        }
+
+        try
+        {
+            var deadline = DateTime.UtcNow + max;
+            while (!p.HasExited && DateTime.UtcNow < deadline)
+            {
+                ct.ThrowIfCancellationRequested();
+                Thread.Sleep(500);
+            }
+
+            while (watch != IntPtr.Zero && ActiveProcesses(watch) > 0 && DateTime.UtcNow < deadline)
+            {
+                ct.ThrowIfCancellationRequested();
+                Thread.Sleep(500);
+            }
+
+            return p.HasExited ? p.ExitCode : -1;
+        }
+        finally
+        {
+            if (watch != IntPtr.Zero)
+            {
+                CloseHandle(watch);
+            }
+        }
+    }
+
+    private static UninstallResult RunUninstaller(InstalledApp app, IAgentReporter report, CancellationToken ct)
+    {
         string exe;
         string args;
         if (app.Source == AppSource.Store)

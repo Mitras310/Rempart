@@ -266,6 +266,9 @@ public sealed class ImmuneMatcher
 
     /// <summary>
     /// Un modèle de commande doit garder assez de texte fixe : « cmd.exe /c &lt;chemin&gt; » reconnaîtrait la moitié du PC.
+    /// Les options de lancement d'un interpréteur ne comptent pas : « powershell -noprofile -executionpolicy bypass -file
+    /// &lt;chemin&gt; » ne fait que lancer un script, c'est son contenu qui est l'attaque (retenu à part, par ses fragments).
+    /// Appris tel quel le 09/12, ce modèle arrêtait ensuite tout script lancé de la même façon (installateur, outils du labo).
     /// </summary>
     public static bool CommandIsSpecific(string template)
     {
@@ -276,9 +279,16 @@ public sealed class ImmuneMatcher
         }
 
         string args = Regex.Replace(template[space..], "<[a-z]+>", " ");
-        var literal = args.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var literal = args.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(t => !LauncherSwitches.Contains(t)).ToArray();
         return literal.Length >= 3 && literal.Sum(t => t.Length) >= 20;
     }
+
+    /// <summary>Options de lancement banales de cmd et PowerShell (ni code, ni charge, ni masquage).</summary>
+    private static readonly HashSet<string> LauncherSwitches = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "-noprofile", "-nop", "-noninteractive", "-noni", "-nologo", "-executionpolicy", "-ep", "-exec", "-ex", "bypass",
+        "unrestricted", "remotesigned", "-file", "-f", "-sta", "-mta", "-command", "-c", "/c", "/k", "/d", "/q", "/s", "&"
+    };
 
     // ------------------------------------------------------------------ Reconnaissance
 

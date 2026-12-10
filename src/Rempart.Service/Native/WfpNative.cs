@@ -122,6 +122,9 @@ internal static class WfpNative
     [DllImport("fwpuclnt.dll")]
     public static extern uint FwpmFilterDeleteById0(IntPtr engineHandle, ulong id);
 
+    [DllImport("fwpuclnt.dll")]
+    public static extern uint FwpmFilterGetById0(IntPtr engineHandle, ulong id, out IntPtr filter);
+
     [DllImport("fwpuclnt.dll", CharSet = CharSet.Unicode)]
     public static extern uint FwpmGetAppIdFromFileName0(string fileName, out IntPtr appId);
 

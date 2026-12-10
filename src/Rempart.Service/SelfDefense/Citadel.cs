@@ -448,6 +448,14 @@ public sealed class Citadel : IDisposable
             Report("etw", "Surveillance rétablie",
                 $"La session de surveillance de Rempart avait été arrêtée ({reason}). Elle a été relancée aussitôt.", Severity.High, attack: true);
         }
+
+        if (_engine.KernelProcesses.EnsureAlive(out string? kernelReason))
+        {
+            _etwRestarts++;
+            Report("etw", "Surveillance des lancements rétablie",
+                $"La session qui lit les lignes de commande des programmes lancés avait été arrêtée ({kernelReason}). Elle a été relancée aussitôt.",
+                Severity.High, attack: true);
+        }
     }
 
     /// <summary>Réglages, exclusions et code : le fichier sur disque doit rester celui que Rempart a écrit.</summary>

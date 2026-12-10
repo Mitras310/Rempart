@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Rempart.Core.Engine;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
 
@@ -15,10 +17,14 @@ namespace Rempart.Service.Agents;
 internal static class AgentForge
 {
     /// <summary>Change quand le dessin des icônes ou les ressources changent : force une nouvelle forge.</summary>
-    private const int ForgeVersion = 4;
+    private const int ForgeVersion = 5;
+
+    /// <summary>Nom de produit commun à tous les programmes de Rempart (identique au &lt;Product&gt; de Directory.Build.props).</summary>
+    private const string ProductName = "Rempart Antivirus";
 
     private static readonly object Sync = new();
     private static readonly Dictionary<string, string> Errors = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TrustVerifier Trust = new();
 
     public static string Directory => AppContext.BaseDirectory;
 
@@ -80,8 +86,15 @@ internal static class AgentForge
                     throw new FileNotFoundException("Lanceur introuvable", LauncherPath);
                 }
 
+                // Agent livré signé avec la version (forgé au moment du paquet, puis signé) : le retoucher effacerait sa signature.
+                if (File.Exists(target) && IsSigned(target))
+                {
+                    Errors.Remove(p.Id);
+                    return target;
+                }
+
                 var src = new FileInfo(LauncherPath);
-                string stamp = $"{ForgeVersion}|{src.Length}|{src.LastWriteTimeUtc.Ticks}|{p.Id}|{p.Family}|{AgentCatalog.TaskManagerName(p)}";
+                string stamp =$"{ForgeVersion}|{src.Length}|{src.LastWriteTimeUtc.Ticks}|{p.Id}|{p.Family}|{AgentCatalog.TaskManagerName(p)}";
                 var stamps = JsonFileStore.Load<Dictionary<string, string>>(StampFile) ?? new();
                 if (File.Exists(target) && stamps.TryGetValue(p.Id, out string? known) && known == stamp)
                 {
@@ -119,6 +132,58 @@ internal static class AgentForge
             }
         }
     }
+
+    /// <summary>
+    /// Forge au moment du paquet (<c>Rempart.Service.exe --forge-agents --dir &lt;dossier&gt;</c>, appelé par
+    /// scripts\package-release.ps1) : les agents sont créés à côté du lanceur AVANT la signature de la version, pour être
+    /// signés avec le reste. Rien n'est écrit dans les données de Rempart. Code de sortie : 0 si tous les agents sont forgés.
+    /// </summary>
+    public static int ForgeRelease(string directory, Action<string> log)
+    {
+        string launcher = Path.Combine(directory, "Rempart.Service.exe");
+        if (!File.Exists(launcher))
+        {
+            log($"Lanceur introuvable : {launcher}");
+            return 2;
+        }
+
+        int failures = 0;
+        foreach (var p in AgentCatalog.Profiles)
+        {
+            string target = Path.Combine(directory, p.Exe);
+            string temp = target + ".forge";
+            try
+            {
+                File.Copy(launcher, temp, overwrite: true);
+                Stamp(temp, p);
+                File.Move(temp, target, overwrite: true);
+                string? description = ReadDescription(target);
+                if (description != AgentCatalog.TaskManagerName(p))
+                {
+                    throw new IOException($"nom lu dans le programme : {description ?? "aucun"}");
+                }
+
+                log($"Agent forgé : {p.Exe} ({AgentCatalog.FamilyName(p.Family)})");
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                log($"Agent {p.Exe} non forgé : {ex.Message}");
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+        }
+
+        return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Signature Authenticode valide (version signée) : un tel programme n'est jamais modifié.</summary>
+    internal static bool IsSigned(string path) => Trust.Verify(path).Level >= TrustLevel.Signed;
 
     // ------------------------------------------------------------------ Ressources
 
@@ -199,6 +264,9 @@ internal static class AgentForge
     {
         var v = typeof(AgentForge).Assembly.GetName().Version ?? new Version(1, 0, 0, 0);
         string ver = $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}.{Math.Max(0, v.Revision)}";
+        // Même version de produit que les autres programmes (ex. « 0.1.0-preview »), sans le suffixe de compilation « +… ».
+        string productVersion = typeof(AgentForge).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            .Split('+')[0] is { Length: > 0 } informational ? informational : ver;
         var strings = new (string, string)[]
         {
             ("CompanyName", "Rempart"),
@@ -207,8 +275,8 @@ internal static class AgentForge
             ("InternalName", Path.GetFileNameWithoutExtension(p.Exe)),
             ("LegalCopyright", "Rempart — agent " + AgentCatalog.FamilyName(p.Family).ToLowerInvariant()),
             ("OriginalFilename", p.Exe),
-            ("ProductName", "Rempart"),
-            ("ProductVersion", ver),
+            ("ProductName", ProductName),
+            ("ProductVersion", productVersion),
             ("Comments", p.Description)
         };
 

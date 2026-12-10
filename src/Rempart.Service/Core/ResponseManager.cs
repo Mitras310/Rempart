@@ -215,7 +215,10 @@ public sealed class ResponseManager
         // en pause et demande votre décision au lieu de l'arrêter encore — sans jamais l'ignorer.
         bool microsoftSigned = _engine.Processes.GetTrust(proc).Level == TrustLevel.Microsoft;
         string repeatKey = proc.ImagePath + "|" + threatName;
-        if (score >= malicious && microsoftSigned)
+        // Exception : un vol de la mémoire de LSASS n'est jamais une installation légitime, et mettre en pause l'outil au
+        // milieu de son vidage laisserait LSASS — donc tout Windows — gelé. Il est arrêté à chaque fois.
+        bool credentialDump = threatName.Contains("Lsass", StringComparison.OrdinalIgnoreCase);
+        if (score >= malicious && microsoftSigned && !credentialDump)
         {
             int previous = RecentSystemTerminations(repeatKey);
             if (previous >= 2)
@@ -231,6 +234,20 @@ public sealed class ResponseManager
         {
             // Anti-exfiltration : le réseau est coupé AVANT toute autre action.
             _engine.Network.BlockTemporarily(proc.ImagePath);
+        }
+
+        if (score >= malicious && HasEnded(proc))
+        {
+            // Sans pilote noyau, un programme très bref (reg, cmd /c…) a souvent fini avant la fin de l'analyse : rien à
+            // arrêter (et surtout pas le programme qui a repris son PID), mais la menace est consignée, jamais passée sous silence.
+            proc.Handled = true;
+            shield.CountThreat();
+            _engine.RecordThreat();
+            Publish(ActivityKind.Detection, Severity.Critical, $"Menace détectée (programme déjà terminé) : {proc.Name}",
+                $"{threatName} — {reason} Le programme s'est terminé avant que Rempart ait pu l'arrêter.",
+                proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Logged, threatName, score);
+            _engine.BroadcastDetection(threatName, proc.Name, "Détecté (programme déjà terminé)");
+            return ActionTaken.Logged;
         }
 
         if (score >= malicious)
@@ -291,11 +308,36 @@ public sealed class ResponseManager
 
         if (suspendOnSuspicious)
         {
+            // Jamais de pause pendant que Windows crée encore le processus : sa création échouerait (« Accès refusé »).
+            if (!proc.Suspended)
+            {
+                ProcessNative.WaitUntilCreated(proc.Pid, 500);
+            }
+
             if (!proc.Suspended && ProcessNative.Suspend(proc.Pid))
             {
                 proc.Suspended = true;
             }
 
+            if (!proc.Suspended && !ProcessNative.IsAlive(proc.Pid))
+            {
+                // Le programme a déjà pris fin : aucune décision à demander, mais le lancement suspect reste consigné
+                // (sinon il disparaîtrait du journal sans laisser de trace).
+                Publish(ActivityKind.Detection, Severity.High, $"Lancement suspect (programme déjà terminé) : {proc.Name}",
+                    reason + " Le programme s'est terminé avant d'avoir pu être mis en pause.", proc.ImagePath, proc.Name, proc.Pid,
+                    shield.Id, ActionTaken.Logged, threatName, score);
+                return ActionTaken.Logged;
+            }
+
+            if (!proc.Suspended)
+            {
+                suspendOnSuspicious = false; // pause refusée par Windows : alerte honnête ci-dessous, sans prétendre l'avoir mis en pause
+                reason += " Windows a refusé la mise en pause.";
+            }
+        }
+
+        if (suspendOnSuspicious)
+        {
             _engine.Alerts.Raise(new PendingAlert
             {
                 Kind = AlertKind.SuspendedProcess,
@@ -331,6 +373,20 @@ public sealed class ResponseManager
         Publish(ActivityKind.Detection, Severity.Medium, $"Activité suspecte : {proc.Name}", reason, proc.ImagePath, proc.Name,
             proc.Pid, shield.Id, ActionTaken.Logged, threatName, score);
         return ActionTaken.Logged;
+    }
+
+    /// <summary>
+    /// Le programme a déjà pris fin : événement d'arrêt reçu, plus aucun processus sous ce PID, ou ce PID appartient désormais à
+    /// un programme lancé après lui (Windows réutilise les PID).
+    /// </summary>
+    private static bool HasEnded(ProcessRecord proc)
+    {
+        if (proc.EndUtc is not null || !ProcessNative.IsAlive(proc.Pid))
+        {
+            return true;
+        }
+
+        return ProcessNative.GetStartTime(proc.Pid) is { } started && started > proc.StartUtc.AddSeconds(2);
     }
 
     /// <summary>Arrête le processus et ses descendants. Retourne false si le processus racine n'a pas pu être arrêté.</summary>

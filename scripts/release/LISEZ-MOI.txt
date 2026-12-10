@@ -9,9 +9,12 @@ ATTENTION
 ---------
 - C'est une pré-version : Rempart est encore en cours de test.
   Essayez-le de préférence dans une machine virtuelle ou sur un PC de test.
-- Les programmes ne sont pas encore signés. Windows peut afficher
-  « Windows a protégé votre ordinateur » : cliquez sur « Informations
-  complémentaires », puis sur « Exécuter quand même ».
+- Signature : les versions compilées par le dépôt GitHub après l'accord
+  de SignPath Foundation sont signées au nom de « SignPath Foundation »
+  (signature gratuite pour les logiciels libres). Les versions précédentes
+  ne sont pas signées. Dans les deux cas, Windows peut afficher « Windows a
+  protégé votre ordinateur » tant que la version est récente : cliquez sur
+  « Informations complémentaires », puis sur « Exécuter quand même ».
 - Rempart fonctionne en complément de Windows Defender, pas à sa place.
 - Rempart se protège lui-même : on ne peut pas l'arrêter comme un programme
   ordinaire. Pour l'enlever, utilisez Desinstaller.cmd.

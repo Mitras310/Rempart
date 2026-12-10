@@ -18,16 +18,52 @@ using Rempart.UI.Infrastructure;
 
 namespace Rempart.UI.ViewModels;
 
-/// <summary>Une menace mémorisée, présentée simplement (nom du fichier, famille, dernière rencontre).</summary>
-public sealed class SouvenirRow
+/// <summary>Une menace mémorisée, présentée simplement (nom du fichier, famille, dernière rencontre), dépliable.</summary>
+public sealed class SouvenirRow : ObservableObject
 {
-    public SouvenirRow(ImmuneSouvenirSummary s)
+    private readonly Action<SouvenirRow, bool>? _expanded;
+    private bool _isExpanded;
+
+    public SouvenirRow(ImmuneSouvenirSummary s, Action<SouvenirRow, bool>? expanded = null, bool isExpanded = false)
     {
         S = s;
+        _expanded = expanded;
+        _isExpanded = isExpanded;
         Glyph = ImmuneCatalog.Ganglions.FirstOrDefault(x => x.Id == s.Ganglion).Glyph ?? "\uE946";
         Title = ImmuneViewModel.TitleOf(s);
         Family = ImmuneViewModel.FamilyOf(s);
     }
+
+    /// <summary>Carte dépliée (une seule à la fois) : la page charge alors son souvenir complet.</summary>
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set
+        {
+            if (Set(ref _isExpanded, value))
+            {
+                _expanded?.Invoke(this, value);
+            }
+        }
+    }
+
+    internal void Collapse()
+    {
+        if (_isExpanded)
+        {
+            _isExpanded = false;
+            OnPropertyChanged(nameof(IsExpanded));
+        }
+    }
+
+    public bool IsYours => S.Ganglion == "vaccins" || S.Source == "Vous";
+    public bool HasHits => S.Hits > 0;
+    public DateTime FirstSeenUtc => S.FirstSeenUtc;
+    public string HitsText => S.Hits switch { 0 => "Pas encore revue", 1 => "Reconnue 1 fois", _ => $"Reconnue {S.Hits} fois" };
+    public string LearnedText => "Retenue le " + DateTime.SpecifyKind(S.FirstSeenUtc, DateTimeKind.Utc).ToLocalTime().ToString("d MMM yyyy", Res.Fr);
+    public string OriginText => ImmuneViewModel.SourceLabel(S.Source);
+    public string KindsText => string.IsNullOrWhiteSpace(S.Kinds) ? "—" : S.Kinds;
+    public string Line => $"{LearnedText} · {OriginText}";
 
     public ImmuneSouvenirSummary S { get; }
     public string Id => S.Id;
@@ -137,14 +173,18 @@ public sealed class ImmuneViewModel : ObservableObject
     private int _lastSouvenirs = -1;
     private int _lastRecognitions = -1;
     private DateTime _lastListUtc;
+    private string _filter = "all";
+    private string _sort = "recent";
 
     public ImmuneViewModel(MainViewModel shell)
     {
         _shell = shell;
         SouvenirsView = CollectionViewSource.GetDefaultView(Souvenirs);
         SouvenirsView.Filter = o => o is SouvenirRow r && Matches(r);
-        SouvenirsView.SortDescriptions.Add(new SortDescription(nameof(SouvenirRow.Pinned), ListSortDirection.Descending));
-        SouvenirsView.SortDescriptions.Add(new SortDescription(nameof(SouvenirRow.LastSeenUtc), ListSortDirection.Descending));
+        ApplySort();
+        HistoryView = new ListCollectionView(History);
+        HistoryView.SortDescriptions.Add(new SortDescription(nameof(HistoryEvent.WhenUtc), ListSortDirection.Descending));
+        HistoryView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(HistoryEvent.DayGroup)));
 
         VaccineModes = new List<VaccineMode>
         {
@@ -243,7 +283,7 @@ public sealed class ImmuneViewModel : ObservableObject
     public ICommand OpenTechCommand { get; }
     public ICommand CloseSheetCommand { get; }
 
-    /// <summary>memory, learn ou exceptions (les anciens noms « vaccine » et « tolerance » restent acceptés).</summary>
+    /// <summary>memory, history, stats, learn, exceptions ou guide (les anciens noms « vaccine » et « tolerance » restent acceptés).</summary>
     public string Tab
     {
         get => _tab;
@@ -253,6 +293,7 @@ public sealed class ImmuneViewModel : ObservableObject
             {
                 "learn" or "vaccine" => "learn",
                 "exceptions" or "tolerance" => "exceptions",
+                "history" or "stats" or "guide" => value,
                 _ => "memory"
             };
             if (Set(ref _tab, tab))
@@ -331,6 +372,8 @@ public sealed class ImmuneViewModel : ObservableObject
         return family.Length > 0 ? family : "Menace";
     }
 
+    internal static string SourceLabel(string source) => SourceText(source);
+
     private static string SourceText(string source) => source switch
     {
         "Quarantaine" => "Mise en quarantaine",
@@ -395,7 +438,9 @@ public sealed class ImmuneViewModel : ObservableObject
         foreach (string p in new[]
                  {
                      nameof(StateTitle), nameof(StateText), nameof(Vigilant), nameof(VigilanceText), nameof(NeedsSelf), nameof(SelfText), nameof(Worker), nameof(IsWorking),
-                     nameof(WorkTitle), nameof(WorkDetail), nameof(WorkPercent), nameof(WorkIndeterminate), nameof(MemoryCountText)
+                     nameof(WorkTitle), nameof(WorkDetail), nameof(WorkPercent), nameof(WorkIndeterminate), nameof(MemoryCountText), nameof(StatSouvenirs),
+                     nameof(StatRecognitions), nameof(StatToday), nameof(StatVariants), nameof(StatActive), nameof(StatEliminated), nameof(StatSelfFiles),
+                     nameof(StatBlocked), nameof(StatTolerances)
                  })
         {
             OnPropertyChanged(p);
@@ -416,7 +461,10 @@ public sealed class ImmuneViewModel : ObservableObject
                 LoadSettings(demo.Settings);
                 Apply(demo);
                 SetSouvenirs(DemoSouvenirs());
-                Selected = SouvenirsView.Cast<SouvenirRow>().FirstOrDefault();
+                if (SouvenirsView.Cast<SouvenirRow>().FirstOrDefault() is { } first)
+                {
+                    Expand(first);
+                }
                 SetTolerances(new List<ImmuneTolerance>
                 {
                     new() { Path = @"D:\Outils\MonScriptMaison.ps1", Reason = "Script écrit par moi", CreatedUtc = DateTime.UtcNow.AddDays(-6) }
@@ -498,7 +546,8 @@ public sealed class ImmuneViewModel : ObservableObject
     private void SetSouvenirs(IEnumerable<ImmuneSouvenirSummary> list)
     {
         string? keep = Selected?.Id;
-        var rows = list.Select(s => new SouvenirRow(s)).ToList();
+        string? open = Souvenirs.FirstOrDefault(r => r.IsExpanded)?.Id;
+        var rows = list.Select(s => new SouvenirRow(s, OnRowExpanded, s.Id == open)).ToList();
         string newKey = string.Join("|", rows.Select(r => $"{r.Id}:{r.S.LastSeenUtc.Ticks}:{r.Hits}:{r.Pinned}:{r.S.Stage}:{r.Name}:{r.S.ActiveAntibodies}"));
         string oldKey = string.Join("|", Souvenirs.Select(r => $"{r.Id}:{r.S.LastSeenUtc.Ticks}:{r.Hits}:{r.Pinned}:{r.S.Stage}:{r.Name}:{r.S.ActiveAntibodies}"));
         if (newKey == oldKey)
@@ -513,6 +562,8 @@ public sealed class ImmuneViewModel : ObservableObject
         }
 
         RaiseList();
+        BuildHistory();
+        BuildStats();
         var again = keep is null ? null : Souvenirs.FirstOrDefault(r => r.Id == keep);
         if (again is not null)
         {
@@ -542,16 +593,114 @@ public sealed class ImmuneViewModel : ObservableObject
 
     public bool HasSouvenirs => Souvenirs.Count > 0;
     public bool NoMatch => Souvenirs.Count > 0 && !SouvenirsView.Cast<object>().Any();
-    public string MemoryCountText => _status.Souvenirs > 0 ? $"Mémoire ({_status.Souvenirs:N0})" : "Mémoire";
+    public string MemoryCountText => _status.Souvenirs > 0 ? $"Souvenirs ({_status.Souvenirs:N0})" : $"Souvenirs ({Souvenirs.Count})";
+    public int ActiveCount => Souvenirs.Count(r => !r.Sleeping);
+    public int SleepingCount => Souvenirs.Count(r => r.Sleeping);
+    public int VariantCount => Souvenirs.Count(r => r.IsVariant);
+    public int YoursCount => Souvenirs.Count(r => r.IsYours);
+
+    /// <summary>« all », « active », « paused » (tolérées), « variants », « yours ».</summary>
+    public string Filter
+    {
+        get => _filter;
+        set
+        {
+            if (Set(ref _filter, value ?? "all"))
+            {
+                SouvenirsView.Refresh();
+                RaiseList();
+            }
+        }
+    }
+
+    public IReadOnlyList<Pick<string>> SortChoices { get; } = new[]
+    {
+        new Pick<string>("recent", "Vues récemment"), new Pick<string>("hits", "Les plus reconnues"), new Pick<string>("learned", "Les dernières retenues"),
+        new Pick<string>("name", "Par nom")
+    };
+
+    public string Sort
+    {
+        get => _sort;
+        set
+        {
+            if (Set(ref _sort, value ?? "recent"))
+            {
+                ApplySort();
+            }
+        }
+    }
+
+    private void ApplySort()
+    {
+        using (SouvenirsView.DeferRefresh())
+        {
+            SouvenirsView.SortDescriptions.Clear();
+            SouvenirsView.SortDescriptions.Add(new SortDescription(nameof(SouvenirRow.Pinned), ListSortDirection.Descending));
+            switch (_sort)
+            {
+                case "hits":
+                    SouvenirsView.SortDescriptions.Add(new SortDescription(nameof(SouvenirRow.Hits), ListSortDirection.Descending));
+                    break;
+                case "learned":
+                    SouvenirsView.SortDescriptions.Add(new SortDescription(nameof(SouvenirRow.FirstSeenUtc), ListSortDirection.Descending));
+                    break;
+                case "name":
+                    SouvenirsView.SortDescriptions.Add(new SortDescription(nameof(SouvenirRow.Title), ListSortDirection.Ascending));
+                    break;
+            }
+
+            SouvenirsView.SortDescriptions.Add(new SortDescription(nameof(SouvenirRow.LastSeenUtc), ListSortDirection.Descending));
+        }
+    }
 
     private void RaiseList()
     {
-        OnPropertyChanged(nameof(HasSouvenirs));
-        OnPropertyChanged(nameof(NoMatch));
+        foreach (string p in new[]
+                 {
+                     nameof(HasSouvenirs), nameof(NoMatch), nameof(ActiveCount), nameof(SleepingCount), nameof(VariantCount), nameof(YoursCount), nameof(MemoryCountText)
+                 })
+        {
+            OnPropertyChanged(p);
+        }
+    }
+
+    /// <summary>Déplie une carte (et replie les autres) : son souvenir complet est chargé.</summary>
+    public void Expand(SouvenirRow row) => row.IsExpanded = true;
+
+    private void OnRowExpanded(SouvenirRow row, bool expanded)
+    {
+        if (!expanded)
+        {
+            return;
+        }
+
+        foreach (var other in Souvenirs)
+        {
+            if (!ReferenceEquals(other, row))
+            {
+                other.Collapse();
+            }
+        }
+
+        Selected = row;
     }
 
     private bool Matches(SouvenirRow r)
     {
+        bool kept = _filter switch
+        {
+            "active" => !r.Sleeping,
+            "paused" => r.Sleeping,
+            "variants" => r.IsVariant,
+            "yours" => r.IsYours,
+            _ => true
+        };
+        if (!kept)
+        {
+            return false;
+        }
+
         if (string.IsNullOrWhiteSpace(Search))
         {
             return true;
@@ -677,7 +826,8 @@ public sealed class ImmuneViewModel : ObservableObject
 
         if (row is not null)
         {
-            Selected = row;
+            Filter = "all";
+            Expand(row);
         }
     }
 
@@ -721,9 +871,10 @@ public sealed class ImmuneViewModel : ObservableObject
 
     private async Task SleepAsync()
     {
-        if (Detail is null || !await _shell.ConfirmAsync("Mettre cette menace en pause ?",
-                $"Rempart ne reconnaîtra plus « {DetailTitle} ». Faites-le seulement s'il s'agit d'une erreur et que ce fichier est sain. Vous pourrez la réactiver à tout moment.",
-                "Mettre en pause"))
+        if (Detail is null || !await _shell.ConfirmAsync("Tolérer cette menace ?",
+                $"Rempart ne reconnaîtra plus « {DetailTitle} » ni ses variantes. Faites-le seulement si ce fichier est sain et que Rempart s'est trompé. " +
+                "Elle rejoint vos tolérances : vous pourrez la réactiver à tout moment.",
+                "Tolérer"))
         {
             return;
         }
@@ -731,10 +882,10 @@ public sealed class ImmuneViewModel : ObservableObject
         if (!_shell.DemoMode)
         {
             await _shell.Client.RequestAsync<List<ImmuneTolerance>>(IpcCommands.ImmuneToleranceAdd,
-                new ImmuneToleranceRequest { SouvenirId = Detail.Summary.Id, Reason = "Mise en pause depuis l'interface" });
+                new ImmuneToleranceRequest { SouvenirId = Detail.Summary.Id, Reason = "Tolérée depuis la page Immunité" });
         }
 
-        _shell.ShowToast("Menace en pause", DetailTitle, Severity.Low);
+        _shell.ShowToast("Menace tolérée", DetailTitle, Severity.Low);
         await ReloadSelectedAsync();
     }
 
@@ -761,7 +912,7 @@ public sealed class ImmuneViewModel : ObservableObject
     {
         if (Detail is null || !await _shell.ConfirmAsync("Oublier cette menace ?",
                 $"« {DetailTitle} » sera effacée de la mémoire. Si elle revient, Rempart devra la reconnaître par ses autres moyens. " +
-                "S'il s'agit d'une erreur, préférez « Mettre en pause ».", "Oublier"))
+                "S'il s'agit d'une erreur, préférez « Tolérer » : c'est réversible.", "Oublier"))
         {
             return;
         }
@@ -849,6 +1000,114 @@ public sealed class ImmuneViewModel : ObservableObject
         }
 
         _shell.ShowToast("Arrêté", "Ce qui était déjà fait est conservé.", Severity.Low);
+    }
+
+    // ------------------------------------------------------------------ Historique
+
+    public ObservableCollection<HistoryEvent> History { get; } = new();
+    public ListCollectionView HistoryView { get; }
+    public bool HasHistory => History.Count > 0;
+
+    /// <summary>Le fil des événements de la mémoire, reconstitué à partir des souvenirs : appris, variantes démasquées, menaces reconnues à leur retour.</summary>
+    private void BuildHistory()
+    {
+        var events = new List<HistoryEvent>();
+        foreach (var r in Souvenirs)
+        {
+            if (r.IsYours)
+            {
+                events.Add(new HistoryEvent(r.Id, r.S.FirstSeenUtc, $"Vous avez appris « {r.Title} »", "Ajoutée à la main : tout ce qui lui correspond sera bloqué.", "\uE70F", "accent"));
+            }
+            else if (r.IsVariant)
+            {
+                events.Add(new HistoryEvent(r.Id, r.S.FirstSeenUtc, $"Variante démasquée : {r.Title}", $"{r.Family} · reconnue grâce à une menace déjà en mémoire", "\uE721", "info"));
+            }
+            else
+            {
+                events.Add(new HistoryEvent(r.Id, r.S.FirstSeenUtc, $"{r.Title} retenue", $"{r.Family} · {r.OriginText}", "\uE95E", "immune"));
+            }
+
+            if (r.S.Hits > 0 && r.S.LastSeenUtc > r.S.FirstSeenUtc.AddMinutes(1))
+            {
+                events.Add(new HistoryEvent(r.Id, r.S.LastSeenUtc, $"{r.Title} reconnue à son retour",
+                    r.S.Hits == 1 ? "Bloquée immédiatement grâce à la mémoire." : $"Bloquée immédiatement · {r.S.Hits} reconnaissances au total", "\uEA18", "danger"));
+            }
+        }
+
+        History.Clear();
+        foreach (var e in events.OrderByDescending(e => e.WhenUtc))
+        {
+            History.Add(e);
+        }
+
+        OnPropertyChanged(nameof(HasHistory));
+    }
+
+    // ------------------------------------------------------------------ Statistiques
+
+    public ObservableCollection<BarRow> FamilyBars { get; } = new();
+    public ObservableCollection<BarRow> SourceBars { get; } = new();
+    public ObservableCollection<SouvenirRow> TopRecognized { get; } = new();
+    public ObservableCollection<WeekBar> WeekBars { get; } = new();
+    public bool HasTopRecognized => TopRecognized.Count > 0;
+
+    private string N(int value) => value.ToString("N0", Res.Fr);
+    public string StatSouvenirs => N(Math.Max(_status.Souvenirs, Souvenirs.Count));
+    public string StatRecognitions => N(_status.Recognitions);
+    public string StatToday => N(_status.RecognitionsToday);
+    public string StatVariants => N(_status.Variants);
+    public string StatActive => N(_status.ActiveAntibodies);
+    public string StatEliminated => N(_status.EliminatedAntibodies);
+    public string StatSelfFiles => N(_status.SelfFiles);
+    public string StatBlocked => N(_status.BlockedAddresses);
+    public string StatTolerances => N(Math.Max(_status.Tolerances, Tolerances.Count));
+
+    private void BuildStats()
+    {
+        static void Fill(ObservableCollection<BarRow> target, IEnumerable<IGrouping<string, SouvenirRow>> groups)
+        {
+            var list = groups.Select(g => (g.Key, Count: g.Count())).OrderByDescending(g => g.Count).ThenBy(g => g.Key).Take(6).ToList();
+            int max = list.Count == 0 ? 1 : list.Max(g => g.Count);
+            target.Clear();
+            foreach (var (key, count) in list)
+            {
+                target.Add(new BarRow(key, count, count / (double)max, count == 1 ? "1 menace" : $"{count} menaces"));
+            }
+        }
+
+        Fill(FamilyBars, Souvenirs.GroupBy(r => r.Family));
+        Fill(SourceBars, Souvenirs.GroupBy(r => r.OriginText));
+
+        TopRecognized.Clear();
+        foreach (var r in Souvenirs.Where(r => r.Hits > 0).OrderByDescending(r => r.Hits).ThenByDescending(r => r.LastSeenUtc).Take(5))
+        {
+            TopRecognized.Add(r);
+        }
+
+        // Huit semaines glissantes : combien de menaces nouvelles la mémoire a retenues chaque semaine.
+        var today = DateTime.Today;
+        var weeks = Enumerable.Range(0, 8).Reverse().Select(k =>
+        {
+            var end = today.AddDays(-7 * k);
+            var start = end.AddDays(-6);
+            int count = Souvenirs.Count(r =>
+            {
+                var d = DateTime.SpecifyKind(r.FirstSeenUtc, DateTimeKind.Utc).ToLocalTime().Date;
+                return d >= start && d <= end;
+            });
+            return (Start: start, End: end, Count: count, Current: k == 0);
+        }).ToList();
+        int top = Math.Max(1, weeks.Max(w => w.Count));
+        WeekBars.Clear();
+        foreach (var w in weeks)
+        {
+            WeekBars.Add(new WeekBar(w.Current ? "Cette semaine" : w.Start.ToString("d MMM", Res.Fr), w.Count, 6 + 104.0 * w.Count / top,
+                $"Du {w.Start.ToString("d MMMM", Res.Fr)} au {w.End.ToString("d MMMM", Res.Fr)} : " +
+                (w.Count == 0 ? "aucune menace retenue" : w.Count == 1 ? "1 menace retenue" : $"{w.Count} menaces retenues")));
+        }
+
+        OnPropertyChanged(nameof(HasTopRecognized));
+        OnPropertyChanged(nameof(StatSouvenirs));
     }
 
     // ------------------------------------------------------------------ Vérifier un fichier
@@ -1009,7 +1268,7 @@ public sealed class ImmuneViewModel : ObservableObject
     /// <summary>Nombre d'exceptions (page « Exclusions et règles »).</summary>
     public string ToleranceCount => (Tolerances.Count > 0 ? Tolerances.Count : _status.Tolerances).ToString("N0", Res.Fr);
 
-    public string ExceptionsCountText => Tolerances.Count > 0 ? $"Exceptions ({Tolerances.Count})" : "Exceptions";
+    public string ExceptionsCountText => Tolerances.Count > 0 ? $"Tolérances ({Tolerances.Count})" : "Tolérances";
 
     private void BrowseTolerance()
     {
@@ -1039,6 +1298,7 @@ public sealed class ImmuneViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(ExceptionsCountText));
+        OnPropertyChanged(nameof(StatTolerances));
     }
 
     private async Task AddToleranceAsync()
@@ -1307,3 +1567,36 @@ public sealed class ImmuneViewModel : ObservableObject
         return detail;
     }
 }
+
+/// <summary>Un événement du fil de la mémoire (menace retenue, variante démasquée, menace reconnue à son retour).</summary>
+public sealed record HistoryEvent(string SouvenirId, DateTime WhenUtc, string Title, string Text, string Glyph, string Tone)
+{
+    public DateTime Local => DateTime.SpecifyKind(WhenUtc, DateTimeKind.Utc).ToLocalTime();
+    public string TimeText => Local.ToString("HH:mm", Res.Fr);
+
+    public string DayGroup
+    {
+        get
+        {
+            var day = Local.Date;
+            if (day == DateTime.Today)
+            {
+                return "Aujourd'hui";
+            }
+
+            if (day == DateTime.Today.AddDays(-1))
+            {
+                return "Hier";
+            }
+
+            string text = day.ToString(day.Year == DateTime.Today.Year ? "dddd d MMMM" : "d MMMM yyyy", Res.Fr);
+            return char.ToUpper(text[0]) + text[1..];
+        }
+    }
+}
+
+/// <summary>Une barre de statistique (famille, origine) : libellé, nombre, proportion du plus grand.</summary>
+public sealed record BarRow(string Label, int Count, double Ratio, string Text);
+
+/// <summary>Une semaine du graphique : libellé, nombre de menaces retenues, hauteur de la barre en pixels.</summary>
+public sealed record WeekBar(string Label, int Count, double Height, string Tip);

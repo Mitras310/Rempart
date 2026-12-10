@@ -102,6 +102,9 @@ public sealed partial class PersistenceShield : ShieldBase
         // fodhelper, sdclt…) : la ruche de l'UTILISATEUR ne redéfinit jamais ces types légitimement.
         new(Scope.UserClasses, @"mscfile\shell", PersistenceKind.ShellCommand, "Ouverture des consoles .msc détournée (contournement UAC)", 90),
         new(Scope.UserClasses, @"ms-settings\shell", PersistenceKind.ShellCommand, "Ouverture des Paramètres Windows détournée (contournement UAC)", 90),
+        // « ms-settings\CurVer » renvoie les Paramètres vers un autre type défini par l'attaquant (contournement UAC via fodhelper).
+        new(Scope.UserClasses, @"ms-settings\CurVer", PersistenceKind.SensitiveValue, "Redirection des Paramètres Windows (contournement UAC)", 90,
+            new[] { "" }, ""),
         new(Scope.UserClasses, @"exefile\shell", PersistenceKind.ShellCommand, "Ouverture des programmes .exe détournée", 90),
         new(Scope.UserClasses, @"batfile\shell", PersistenceKind.ShellCommand, "Ouverture des scripts .bat détournée", 90),
         new(Scope.UserClasses, @"cmdfile\shell", PersistenceKind.ShellCommand, "Ouverture des scripts .cmd détournée", 90),
@@ -198,7 +201,8 @@ public sealed partial class PersistenceShield : ShieldBase
     private static readonly string[] InterestingKeys =
         { @"\run", "winlogon", "session manager", "user shell folders", "bootverification", "terminal server", @"\shell\", "image file execution",
           @"currentversion\windows", "policies", @"\services\", "clsid", @"control\lsa", "netsh", "silentprocessexit", "active setup",
-          "command processor", @"\environment", @"control panel\desktop", "appcertdlls", @"control\print" };
+          "command processor", @"\environment", @"control panel\desktop", "appcertdlls", @"control\print",
+          "security center", @"\office\", "runmru", "curver" };
 
     private void OnRegistryWrite(TraceEvent e)
     {
@@ -648,6 +652,8 @@ public sealed partial class PersistenceShield : ShieldBase
                     SaveReference();
                 }
             }
+
+            PollSettings();
         }
         catch (Exception ex)
         {

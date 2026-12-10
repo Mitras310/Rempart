@@ -26,6 +26,8 @@ public sealed class FileSystemShield : ShieldBase
 
     private readonly ConcurrentDictionary<string, Pending> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, FileSystemWatcher> _watchers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _overflowLogged = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _rescanning = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _slots = new(Math.Max(2, Environment.ProcessorCount / 2));
     private string[] _noisePrefixes = Array.Empty<string>();
     private string[] _noiseFragments = Array.Empty<string>();
@@ -140,7 +142,10 @@ public sealed class FileSystemShield : ShieldBase
                 IncludeSubdirectories = true,
                 // Taille exclue : elle double le volume d'événements sans apporter d'information (LastWrite suffit).
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
-                InternalBufferSize = 64 * 1024
+                // Disque interne : une installation ou une série de tests écrit des milliers de fichiers en quelques
+                // secondes, et 64 Ko (environ 300 notifications) débordaient sans cesse sur C:\. Les lecteurs amovibles,
+                // parfois lus par le réseau, gardent la taille maximale permise pour eux.
+                InternalBufferSize = drive.DriveType == DriveType.Fixed ? 512 * 1024 : 64 * 1024
             };
             watcher.Created += (_, e) => OnFileEvent(e.FullPath);
             watcher.Changed += (_, e) =>
@@ -256,7 +261,19 @@ public sealed class FileSystemShield : ShieldBase
 
     private void OnWatcherError(string root, Exception ex)
     {
-        Log.LogWarning(ex, "Débordement / erreur de surveillance sur {Root} : redémarrage du surveillant", root);
+        // Un débordement n'est pas une panne (les fichiers récents sont réexaminés) : signalé une fois par quart d'heure,
+        // au lieu d'une ligne d'avertissement toutes les quelques secondes pendant une rafale d'écritures.
+        var now = DateTime.UtcNow;
+        if (!_overflowLogged.TryGetValue(root, out var last) || now - last >= TimeSpan.FromMinutes(15))
+        {
+            _overflowLogged[root] = now;
+            Log.LogWarning(ex, "Débordement / erreur de surveillance sur {Root} : redémarrage du surveillant et réexamen des fichiers récents", root);
+        }
+        else
+        {
+            Log.LogDebug(ex, "Débordement de surveillance sur {Root} : redémarrage du surveillant", root);
+        }
+
         if (_watchers.TryRemove(root, out var watcher))
         {
             watcher.Dispose();
@@ -268,8 +285,13 @@ public sealed class FileSystemShield : ShieldBase
             TryWatchDrive(drive, isStartup: true);
         }
 
-        // Des événements ont pu être perdus pendant le débordement : réexamen des fichiers récents des zones à risque.
-        Task.Run(() => RescanRecent(root, TimeSpan.FromMinutes(3)));
+        // Des événements ont pu être perdus pendant le débordement : réexamen des fichiers récents des zones à risque
+        // (un seul à la fois par lecteur : la fenêtre de 3 minutes couvre les débordements rapprochés).
+        if (!_rescanning.TryGetValue(root, out var started) || now - started >= TimeSpan.FromSeconds(30))
+        {
+            _rescanning[root] = now;
+            Task.Run(() => RescanRecent(root, TimeSpan.FromMinutes(3)));
+        }
     }
 
     private void RescanRecent(string root, TimeSpan window)

@@ -21,6 +21,12 @@ if (ArgValue("--agent") is { } agentId)
     return Rempart.Service.Agents.AgentRuntime.Run(agentId, int.TryParse(ArgValue("--parent"), out int parentPid) ? parentPid : 0);
 }
 
+// Paquet de version : agents forgés à côté du lanceur avant la signature (scripts\package-release.ps1).
+if (args.Any(a => a.Equals("--forge-agents", StringComparison.OrdinalIgnoreCase)))
+{
+    return Rempart.Service.Agents.AgentForge.ForgeRelease(ArgValue("--dir") ?? AppContext.BaseDirectory, Console.WriteLine);
+}
+
 CliTools.ExtraSignatureDirectory = ArgValue("--sigdir");
 CliTools.DisableYara = args.Any(a => a.Equals("--no-yara", StringComparison.OrdinalIgnoreCase));
 CliTools.FileLimit = int.TryParse(ArgValue("--limit"), out int limit) ? limit : 0;
@@ -46,6 +52,11 @@ if (args.Any(a => a.Equals("--command-audit", StringComparison.OrdinalIgnoreCase
     return CliTools.CommandAudit();
 }
 
+if (ArgValue("--judge") is { } judgeFile)
+{
+    return CliTools.JudgeCommands(judgeFile);
+}
+
 if (args.Any(a => a.Equals("--memsig-check", StringComparison.OrdinalIgnoreCase)))
 {
     return CliTools.MemorySignatureCheck();
@@ -64,6 +75,11 @@ if (args.Any(a => a.Equals("--monitor-check", StringComparison.OrdinalIgnoreCase
 if (args.Any(a => a.Equals("--cleaner-audit", StringComparison.OrdinalIgnoreCase)))
 {
     return CleanerImmuneTests.Audit(ArgValue("--app"), args.Any(a => a.Equals("--junk", StringComparison.OrdinalIgnoreCase)));
+}
+
+if (args.Any(a => a.Equals("--launch-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return LaunchTests.Check();
 }
 
 if (args.Any(a => a.Equals("--firewall-check", StringComparison.OrdinalIgnoreCase)))

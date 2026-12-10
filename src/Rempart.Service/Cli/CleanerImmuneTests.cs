@@ -211,6 +211,9 @@ internal static class CleanerImmuneTests
         truth("Immunité : attaque relancée avec une autre charge reconnue", cmd is not null && cmatcher.MatchCommand(again, @"C:\Windows\System32\rundll32.exe") is { Score: >= 70 },
             cmd?.Value ?? "commande trop banale");
         truth("Immunité : commande banale jamais apprise", ImmuneLearner.ForgeCommand("cmd.exe /c \"C:\\Outils\\script.bat\"") is null, "refusée");
+        // Simple lancement d'un script : c'est son contenu qui compte (le 09/12, ce modèle arrêtait l'installateur et les outils du labo).
+        truth("Immunité : simple lancement de script jamais appris",
+            ImmuneLearner.ForgeCommand(S("powershell.exe -NoProfile -Execution", "Policy Bypass -File \"C:\\Outils\\installer.ps1\"")) is null, "refusé");
 
         // Intégration au moteur d'analyse : la variante est bloquée par une vraie analyse.
         var previous = engine.Immune;
@@ -259,6 +262,15 @@ internal static class CleanerImmuneTests
             AgentForge.Stamp(exe, profile);
             string? description = AgentForge.ReadDescription(exe);
             truth("Agents : nom affiché dans le Gestionnaire des tâches", description == AgentCatalog.TaskManagerName(profile), description ?? "aucun");
+
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe);
+            truth("Agents : même nom de produit que les autres programmes (signature)", info.ProductName == "Rempart Antivirus", info.ProductName ?? "aucun");
+
+            // Version signée : un programme signé n'est jamais retouché (la forge effacerait sa signature).
+            string runtimeSigned = Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "coreclr.dll");
+            bool keepsSigned = !File.Exists(runtimeSigned) || AgentForge.IsSigned(runtimeSigned);
+            truth("Agents : programme signé reconnu (jamais reforgé), copie forgée non signée", keepsSigned && !AgentForge.IsSigned(exe),
+                File.Exists(runtimeSigned) ? "coreclr.dll signé, agent forgé non signé" : "coreclr.dll absent, agent forgé non signé");
         }
         catch (Exception ex)
         {
@@ -327,12 +339,48 @@ internal static class CleanerImmuneTests
 
         truth("Analyse : nom nettoyé des versions et architectures", Limier.Core("Application Fictive 12.4.1 (x64)") == "Application Fictive",
             Limier.Core("Application Fictive 12.4.1 (x64)"));
+
+        // Garde-fous du désinstalleur : ce qui fait tourner Windows est protégé, Edge est retirable avec précautions.
+        InstalledApp Classified(string name, string publisher = "Microsoft Corporation", bool webView2 = true, bool otherBrowser = true)
+        {
+            var app = new InstalledApp { Name = name, Publisher = publisher };
+            AppInventory.Classify(app, webView2, otherBrowser);
+            return app;
+        }
+
+        string[] critical =
+        {
+            "Microsoft Edge WebView2 Runtime", "Microsoft Edge Update", "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.40.33810",
+            "Microsoft Visual C++ 2013 x86 Additional Runtime - 12.0.21005", "Microsoft .NET Runtime - 8.0.11 (x64)", "Microsoft Windows Desktop Runtime - 8.0.11 (x64)",
+            "Microsoft ASP.NET Core 8.0.11 - Shared Framework (x64)", "Microsoft .NET Framework 4.8.1", "Realtek High Definition Audio Driver",
+            "Intel(R) Management Engine Components", "Microsoft Update Health Tools", "Windows PC Health Check", "Microsoft GameInput", "Rempart"
+        };
+        var unprotected = critical.Where(n => !Classified(n, n.StartsWith("Realtek") ? "Realtek" : n.StartsWith("Intel") ? "Intel Corporation" : "Microsoft Corporation").Protected).ToList();
+        truth("Désinstalleur : WebView2, Visual C++, .NET, pilotes et composants de Windows protégés", unprotected.Count == 0,
+            unprotected.Count == 0 ? $"{critical.Length} protégés" : "NON PROTÉGÉS : " + string.Join(", ", unprotected));
+
+        var edge = Classified("Microsoft Edge");
+        truth("Désinstalleur : Microsoft Edge retirable avec avertissement", !edge.Protected && edge.Special == "edge" && edge.RiskNote is not null && edge.Kind == "windows",
+            edge.Protected ? edge.ProtectedReason ?? "protégé" : "retirable");
+        var lonely = Classified("Microsoft Edge", otherBrowser: false);
+        truth("Désinstalleur : Edge protégé s'il est le seul navigateur", lonely.Protected, lonely.ProtectedReason ?? "NON PROTÉGÉ");
+
+        var sdk = Classified("Microsoft .NET SDK 8.0.404 (x64)");
+        var tool = Classified("Driver Booster 11", "IObit");
+        var plain = Classified("Application Fictive", "Editeur Fictif");
+        truth("Désinstalleur : SDK partagé, outils « Driver » et programmes ordinaires retirables",
+            !sdk.Protected && sdk.Shared && !tool.Protected && !plain.Protected && plain.Kind == "programme" && Classified("Microsoft Visual C++ 2022 x64 Minimum Runtime - 14.40").Protected,
+            $"SDK partagé : {sdk.Shared}, Driver Booster : {(tool.Protected ? "protégé" : "retirable")}");
+        truth("Désinstalleur : les composants indispensables du Store sont exclus",
+            AppInventory.IsSystemPackage("Microsoft.VCLibs.140.00") && AppInventory.IsSystemPackage("Microsoft.MicrosoftEdge.Stable") &&
+            AppInventory.IsSystemPackage("Microsoft.LanguageExperiencePackfr-FR") && !AppInventory.IsSystemPackage("SpotifyAB.SpotifyMusic"),
+            "bibliothèques, doublon d'Edge et langues exclus");
     }
 
     // ------------------------------------------------------------------ Audit en lecture seule (--cleaner-audit)
 
     /// <summary>
-    /// Ce que le méga désinstalleur VERRAIT sur ce PC, sans rien supprimer : inventaire, restes flairés pour une application
+    /// Ce que le désinstalleur VERRAIT sur ce PC, sans rien supprimer : inventaire, restes flairés pour une application
     /// (--app « nom »), fantômes, et mesure du grand ménage. Sert à traquer les faux positifs sur une vraie machine.
     /// </summary>
     public static int Audit(string? appName, bool junk)
@@ -346,8 +394,18 @@ internal static class CleanerImmuneTests
                           $"silencieuses possibles : {all.Count(a => a.CanQuiet)}");
         foreach (var a in all.Where(a => !a.SystemComponent && !a.IsUpdate).OrderBy(a => a.Name).Take(400))
         {
-            string flags = (a.Protected ? " [protégée]" : "") + (a.Shared ? " [partagée]" : "") + (a.Orphan ? " [fantôme]" : "") + (a.CanQuiet ? " [silencieuse]" : "");
-            Console.WriteLine($"  - {a.Name} {a.Version} — {a.Publisher} ({a.Source}, {Limier.Format(a.SizeBytes)}){flags}");
+            string flags = (a.Protected ? " [protégée]" : "") + (a.Shared ? " [partagée]" : "") + (a.Orphan ? " [fantôme]" : "") + (a.CanQuiet ? " [silencieuse]" : "") +
+                           (a.Special is null ? "" : $" [{a.Special}]");
+            Console.WriteLine($"  - {a.Name} {a.Version} — {a.Publisher} ({a.Source}, {a.Kind}, {Limier.Format(a.SizeBytes)}){flags}");
+        }
+
+        // --json <fichier> : l'inventaire complet, pour que les captures de l'interface montrent les vraies applications de ce PC.
+        string[] cli = Environment.GetCommandLineArgs();
+        int json = Array.FindIndex(cli, a => a.Equals("--json", StringComparison.OrdinalIgnoreCase));
+        if (json >= 0 && json + 1 < cli.Length)
+        {
+            File.WriteAllText(cli[json + 1], System.Text.Json.JsonSerializer.Serialize(all, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            Console.WriteLine($"Inventaire écrit dans {cli[json + 1]}");
         }
 
         if (!string.IsNullOrWhiteSpace(appName))

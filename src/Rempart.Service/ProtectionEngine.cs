@@ -61,6 +61,7 @@ public sealed class ProtectionEngine : IDisposable
         Processes = new ProcessTracker(Trust);
         History = new ThreatHistory(this);
         Etw = new EtwHub(loggerFactory.CreateLogger<EtwHub>());
+        KernelProcesses = new KernelProcessTrace(loggerFactory.CreateLogger<KernelProcessTrace>());
         Response = new ResponseManager(this);
         Scans = new ScanJobManager(this);
 
@@ -108,6 +109,12 @@ public sealed class ProtectionEngine : IDisposable
     /// <summary>Historique des menaces traitées (page « Menaces bloquées »).</summary>
     public ThreatHistory History { get; }
     public EtwHub Etw { get; }
+
+    /// <summary>
+    /// Lignes de commande figées par le noyau à la création de chaque processus : sans pilote, c'est ce qui permet de juger
+    /// un programme qui ne vit que quelques millisecondes.
+    /// </summary>
+    public KernelProcessTrace KernelProcesses { get; }
     public ResponseManager Response { get; }
     public ScanJobManager Scans { get; }
 
@@ -187,6 +194,9 @@ public sealed class ProtectionEngine : IDisposable
             {
                 _log.LogWarning("ETW indisponible : {Error}", Etw.LastError);
             }
+
+            // Démarrée avant les boucliers : le contrôle des processus en a besoin dès le premier lancement.
+            KernelProcesses.Start();
         }
 
         foreach (var shield in Shields)
@@ -438,6 +448,7 @@ public sealed class ProtectionEngine : IDisposable
         }
 
         Etw.Dispose();
+        KernelProcesses.Dispose();
         _statsTimer?.Dispose();
         _statusTimer?.Dispose();
         _alertTimer?.Dispose();
@@ -728,8 +739,19 @@ public sealed class ProtectionEngine : IDisposable
             ResponseMode = Settings.ResponseMode,
             Sensitivity = Settings.Sensitivity,
             StartedUtc = StartedUtc,
-            EtwCounters = Etw.Counters()
+            EtwCounters = EtwCountersWithKernel()
         };
+    }
+
+    private Dictionary<string, long> EtwCountersWithKernel()
+    {
+        var counters = Etw.Counters();
+        if (KernelProcesses.IsRunning)
+        {
+            counters["Lignes de commande (noyau)"] = KernelProcesses.Count;
+        }
+
+        return counters;
     }
 
     // ------------------------------------------------------------------ Configuration

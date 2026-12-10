@@ -617,10 +617,33 @@ internal sealed class ImmuneSystem : IDisposable
         }
 
         Journal("Thymus", $"Commence l'apprentissage des fichiers sains ({DepthName(_settings.SelfDepth)}) : Windows et vos programmes.");
-        var r = await _agents.RunAsync("thymos", new ThymosJob { Depth = _settings.SelfDepth, OutPath = SelfFile, Antibodies = antibodies },
-            "Apprentissage des fichiers sains", idle: true, memoryLimitMB: 3072).ConfigureAwait(false);
-        var result = r?.Deserialize<ThymosResult>(IpcProtocol.Json);
-        if (result is null)
+        // L'agent travaille dans son propre processus, auquel le pilote interdit (à raison) d'écrire dans le dossier protégé
+        // de Rempart : il dépose le soi dans un dossier de travail réservé à SYSTEM et aux administrateurs, puis le service
+        // le vérifie et l'installe lui-même.
+        string staging = CreateStagingDirectory("thymus");
+        string stagedSelf = Path.Combine(staging, Path.GetFileName(SelfFile));
+        ThymosResult? result;
+        bool installed;
+        try
+        {
+            var r = await _agents.RunAsync("thymos", new ThymosJob { Depth = _settings.SelfDepth, OutPath = stagedSelf, Antibodies = antibodies },
+                "Apprentissage des fichiers sains", idle: true, memoryLimitMB: 3072).ConfigureAwait(false);
+            result = r?.Deserialize<ThymosResult>(IpcProtocol.Json);
+            installed = result is not null && InstallSelf(stagedSelf);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(staging, recursive: true);
+            }
+            catch
+            {
+                // dossier temporaire : nettoyé au prochain démarrage de Windows au pire
+            }
+        }
+
+        if (result is null || !installed)
         {
             Journal("Thymus", "Apprentissage des fichiers sains interrompu : il reprendra plus tard.", Severity.Low);
             return;
@@ -677,6 +700,49 @@ internal sealed class ImmuneSystem : IDisposable
         _agents.Finish("thymos", $"Soi appris : {result.Files:N0} fichiers en {result.Seconds:N0} s");
         Journal("Thymus", $"Soi appris : {result.Files:N0} fichiers sains, {result.Fragments:N0} fragments, en {FormatDuration(result.Seconds)}." +
                           (eliminated + cleaned > 0 ? $" {cleaned} signature(s) affinée(s), {eliminated} écartée(s) (elles auraient visé un fichier sain)." : " Toutes les signatures sont sûres."));
+    }
+
+    /// <summary>Dossier de travail temporaire d'un agent : accessible à SYSTEM et aux administrateurs seulement.</summary>
+    private static string CreateStagingDirectory(string name)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"Rempart-{name}-{Guid.NewGuid():N}");
+        var security = new System.Security.AccessControl.DirectorySecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        foreach (var sid in new[] { System.Security.Principal.WellKnownSidType.LocalSystemSid, System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid })
+        {
+            security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                new System.Security.Principal.SecurityIdentifier(sid, null), System.Security.AccessControl.FileSystemRights.FullControl,
+                System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+        }
+
+        System.IO.FileSystemAclExtensions.Create(new DirectoryInfo(dir), security);
+        return dir;
+    }
+
+    /// <summary>Installe le soi déposé par l'agent après avoir vérifié qu'il se relit correctement.</summary>
+    private bool InstallSelf(string staged)
+    {
+        try
+        {
+            using (var fs = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (BloomFilter.Load(fs) is null)
+                {
+                    _log.LogWarning("Soi déposé par l'agent Thymus illisible : ignoré");
+                    return false;
+                }
+            }
+
+            Directory.CreateDirectory(Dir);
+            File.Move(staged, SelfFile, overwrite: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Installation du soi appris impossible");
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ Némésis : traque

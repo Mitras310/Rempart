@@ -136,6 +136,7 @@ internal static class MemoryInspector
         public List<(Region Region, string Module)> WritableModuleCode { get; } = new();
         public HashSet<string> Modules { get; } = new(StringComparer.OrdinalIgnoreCase);
         public string? MainModule { get; set; }
+        public string? MainModuleNtPath { get; set; }
         public bool HasJitRuntime { get; set; }
         public int RegionsScanned { get; set; }
         public ulong CodeOutsideFilesBytes => (ulong)CodeOutsideFiles.Sum(r => (decimal)r.Size);
@@ -210,6 +211,7 @@ internal static class MemoryInspector
                     {
                         lowestModule = r.Base;
                         report.MainModule = file;
+                        report.MainModuleNtPath = name;
                     }
                 }
 
@@ -232,8 +234,41 @@ internal static class MemoryInspector
             address = next;
         }
 
-        report.HasJitRuntime = report.Modules.Any(JitModules.Contains);
+        report.HasJitRuntime = report.Modules.Any(JitModules.Contains) || IsSelfContainedRuntime(report.MainModuleNtPath);
         return report;
+    }
+
+    /// <summary>
+    /// Programme .NET publié en « fichier unique » : le moteur .NET (et son compilateur à la volée) est intégré au .exe
+    /// lui-même, aucune coreclr.dll n'apparaît. On le reconnaît aux fonctions que ce moteur exporte pour les débogueurs.
+    /// </summary>
+    private static readonly string[] ManagedHostExports = { "DotNetRuntimeInfo", "CLRJitAttachState", "g_dacTable", "MetaDataGetDispenser" };
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> RuntimeHostCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsSelfContainedRuntime(string? ntPath)
+    {
+        if (string.IsNullOrEmpty(ntPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            string path = Rempart.Core.Util.NtPathConverter.ToDosPath(ntPath);
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                return false;
+            }
+
+            string key = $"{path}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+            return RuntimeHostCache.GetOrAdd(key, _ => PeExports.CountMatches(path, ManagedHostExports) >= 2);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>Lit une zone mémoire (pour la comparer aux signatures de code malveillant connu).</summary>

@@ -39,20 +39,17 @@ function Write-Garde([string]$Text) {
     try { Add-Content -Path $Journal -Value $line -Encoding UTF8 } catch { }
 }
 
-# Un clic dans une console la fige (mode « Sélection ») : désactivé.
-try {
-    Add-Type -Namespace RempartLab -Name ConsoleMode -MemberDefinition @'
-[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int nStdHandle);
-[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr handle, out uint mode);
-[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr handle, uint mode);
-'@
-    $stdin = [RempartLab.ConsoleMode]::GetStdHandle(-10)
-    [uint32]$mode = 0
-    if ([RempartLab.ConsoleMode]::GetConsoleMode($stdin, [ref]$mode)) {
-        [void][RempartLab.ConsoleMode]::SetConsoleMode($stdin, (($mode -band (-bnot 0x40)) -bor 0x80))
-    }
+# Arrêt direct des processus et démarrages avec temps maximal (voir outils-labo.ps1).
+. (Join-Path $PSScriptRoot 'outils-labo.ps1')
+if (-not (Get-Command Start-LabProcess -ErrorAction SilentlyContinue)) {
+    Write-Host "outils-labo.ps1 n'a pas pu être chargé (absent, ou bloqué par un antivirus) : le garde ne peut pas démarrer." -ForegroundColor Red
+    Start-Sleep -Seconds 20
+    exit 1
 }
-catch { }
+
+# Un clic dans une console la fige (mode « Sélection ») : désactivé.
+try { [RempartLab.Proc]::DisableQuickEdit() } catch { }
+$BlockedFlag = Join-Path $Dossier 'systeme-bloque.txt'
 
 function Start-Lanceur([string]$Reprise) {
     $list = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ScriptLanceur`"", '-TimeoutSeconds', $TimeoutSeconds,
@@ -67,8 +64,13 @@ function Start-Lanceur([string]$Reprise) {
         if ($Nom) { $list += @('-Nom', $Nom) }
     }
     if ($AtomicRoot) { $list += @('-AtomicRoot', "`"$AtomicRoot`"", '-SansElevation', '-SansFenetre') }
-    $p = Start-Process powershell.exe -ArgumentList $list -PassThru
-    $null = $p.Handle
+    try { $p = Start-LabProcess @{ FilePath = 'powershell.exe'; ArgumentList = $list } 60 }
+    catch {
+        # Windows ne démarre plus de programme : tout-tester.ps1 redémarrera la VM (la série reprendra au test suivant).
+        Write-Garde "Lanceur impossible à démarrer : $($_.Exception.Message)"
+        try { [IO.File]::WriteAllText($BlockedFlag, "$(Get-Date -Format o)`r`n$($_.Exception.Message)") } catch { }
+        return $null
+    }
     Write-Garde "Lanceur démarré (PID $($p.Id))$(if ($Reprise) { ' : reprise de la série' })."
     return $p
 }
@@ -85,16 +87,8 @@ function Read-Battement {
     return $h
 }
 
-# Ferme un processus et ses enfants, sans jamais attendre plus de 15 s.
-function Stop-Tree([int]$Id) {
-    if ($Id -le 4) { return }
-    try {
-        $k = Start-Process taskkill.exe -ArgumentList '/PID', $Id, '/T', '/F' -WindowStyle Hidden -PassThru
-        if (-not $k.WaitForExit(15000)) { $k.Kill() }
-    }
-    catch { }
-    Stop-Process -Id $Id -Force -ErrorAction SilentlyContinue
-}
+# Ferme un processus et ses enfants, directement (aucun programme lancé : marche même si Windows est saturé).
+function Stop-Tree([int]$Id) { $null = Stop-LabTree $Id }
 
 # Tous ses threads suspendus = quelqu'un (Rempart) l'a mis en pause.
 function Test-Suspended([int]$Id) {
@@ -162,7 +156,9 @@ function Hide-Window {
 
 # ------------------------------------------------------------------ Surveillance
 Write-Garde '=== Garde du lanceur : démarrage ==='
+Remove-Item $BlockedFlag -Force -ErrorAction SilentlyContinue
 $launcher = Start-Lanceur $Reprise
+if (-not $launcher) { Write-Garde 'Arrêt du garde : Windows ne démarre plus de programme.'; exit 3 }
 $lastPulse = ''
 $silence = [Diagnostics.Stopwatch]::StartNew()
 $declinedUntil = 0
@@ -181,6 +177,10 @@ while ($true) {
     if ($launcher.HasExited) {
         Hide-Window
         if (-not $lastPulse -or $b['etat'] -eq 'fini') { Write-Garde 'Lanceur terminé normalement.'; break }
+        if ($b['etat'] -eq 'bloque' -or (Test-Path $BlockedFlag)) {
+            Write-Garde 'Le lanceur signale que Windows ne démarre plus de programme : arrêt du garde (tout-tester redémarrera la VM).'
+            exit 3
+        }
         if ($restarts -ge 40) { Write-Garde 'Trop de relances : arrêt du garde.'; break }
 
         # Arrêt imprévu (fermé par Rempart, plantage, fenêtre fermée) : proposer de reprendre.
@@ -202,6 +202,7 @@ while ($true) {
         Stop-Tree ([int]('0' + $b['etape']))
         $restarts++
         $launcher = Start-Lanceur $b['sortie']
+        if (-not $launcher) { Write-Garde 'Arrêt du garde : Windows ne démarre plus de programme.'; exit 3 }
         $silence.Restart()
         continue
     }
@@ -232,6 +233,7 @@ while ($true) {
         $null = $launcher.WaitForExit(10000)
         $restarts++
         $launcher = Start-Lanceur $b['sortie']
+        if (-not $launcher) { Write-Garde 'Arrêt du garde : Windows ne démarre plus de programme.'; exit 3 }
         $silence.Restart()
         $declinedUntil = 0
     }

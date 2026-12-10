@@ -17,6 +17,12 @@ public static class BuiltInRules
     private const FileKind PeOnly = FileKind.PE;
     private const FileKind Doc = FileKind.Document;
 
+    /// <summary>
+    /// Règle réservée aux lignes de commande : un fichier « image disque » ne reçoit que les règles définitives, donc une
+    /// règle ordinaire qui ne vise que ce type ne s'applique jamais à un fichier — seulement aux commandes lancées.
+    /// </summary>
+    private const FileKind CommandLineOnly = FileKind.DiskImage;
+
     // Construction différée : les tableaux de motifs partagés (plus bas) doivent être initialisés avant Build().
     private static readonly Lazy<IReadOnlyList<DetectionRule>> LazyAll = new(Build);
 
@@ -61,8 +67,36 @@ public static class BuiltInRules
     private static readonly string[] PsDownload =
     {
         "d{~}ownloadstring", "d{~}ownloaddata", "n{~}et.webclient", "i{~}nvoke-webrequest", "i{~}nvoke-restmethod",
-        "s{~}tart-bitstransfer", "i{~}wr ", "i{~}rm ", "w{~}ebclient).download", "s{~}ystem.net.http.httpclient"
+        "s{~}tart-bitstransfer", "i{~}wr ", "i{~}rm ", "w{~}ebclient).download", "s{~}ystem.net.http.httpclient",
+        // Objets COM et XML qui téléchargent eux aussi (variantes moins connues, choisies pour échapper aux détections).
+        "m{~}sxml2.serverxmlhttp", "m{~}sxml2.xmlhttp", "m{~}icrosoft.xmlhttp", "w{~}inhttp.winhttprequest", ".load('h{~}ttp", ".load(\"h{~}ttp"
     };
+
+    /// <summary>
+    /// Réglages de sécurité de Windows mis à une valeur faible : UAC désactivé ou sans demande, macros Office sans avertissement.
+    /// Le nom seul ne suffit pas (il figure dans des scripts d'administration) : il faut la valeur faible juste après.
+    /// </summary>
+    private static string[] SecurityWeakeningUsages()
+    {
+        var usages = new List<string>();
+        void Add(string name, string weak)
+        {
+            foreach (string q in new[] { "", "'", "\"" })
+            {
+                usages.Add($"{name}{q} -value {weak}");
+                usages.Add($"{name}{q} -value '{weak}'");
+                usages.Add($"{name}{q} -value \"{weak}\"");
+                usages.Add($"{name}{q} {weak} -type dword");
+            }
+        }
+
+        Add("enable{~}lua", "0");
+        Add("consentprompt{~}behavioradmin", "0");
+        Add("promptonsecure{~}desktop", "0");
+        Add("uacdisable{~}notify", "1");
+        Add("vba{~}warnings", "1");
+        return usages.ToArray();
+    }
 
     /// <summary>
     /// Objets Windows Script Host par lesquels un script .js lancé par wscript/cscript exécute des commandes.
@@ -129,7 +163,24 @@ public static class BuiltInRules
                 "vssadmin{~} delete sha{~}dows", "vssadmin.exe{~} delete sha{~}dows", "delete{~} shadows /all",
                 "shadowcopy{~} delete", "win32_shadowcopy | foreach-object{~}{$_.delete()",
                 "resize{~} shadowstorage", "wbadmin{~} delete catalog", "wbadmin{~} delete systemstatebackup",
-                "wbadmin{~} delete backup"),
+                "wbadmin{~} delete backup", "delete{~} shadows all", "delete{~} shadows /for"),
+
+            AllOf("RANSOM.SHADOWDELETE.WMI", "Rempart:Ransom/ShadowCopyDelete.Wmi", ThreatCategory.Ransomware, 90, ScriptLike,
+                "Suppression des clichés instantanés de Windows par WMI (préparation typique d'un rançongiciel).", true,
+                G("w{~}in32_shadowcopy"), G(".d{~}elete(", "r{~}emove-ciminstance", "r{~}emove-wmiobject")),
+
+            AllOf("RANSOM.BACKUPFILES", "Rempart:Ransom/BackupFilesDelete", ThreatCategory.Ransomware, 85, CommandLineOnly,
+                "Suppression en masse des fichiers de sauvegarde et des disques virtuels (préparation d'un rançongiciel).", true,
+                G("d{~}el ", "e{~}rase ", "r{~}emove-item "), G("*.w{~}bcat", "*.b{~}kf", "*.v{~}hd")),
+
+            AllOf("RANSOM.NOTE.ECHO", "Rempart:Ransom/RansomNote.Write", ThreatCategory.Ransomware, 75, CommandLineOnly,
+                "Dépose sur le Bureau un message qui ressemble à une demande de rançon.", true,
+                G("e{~}cho "), G("\\d{~}esktop\\"), G("r{~}ansom", "y{~}our_files", "y{~}our files", "d{~}ecrypt", "e{~}ncrypted", "b{~}ackups", "r{~}eadme")),
+
+            AllOf("RANSOM.EXTENSION", "Rempart:Ransom/EncryptedFiles", ThreatCategory.Ransomware, 85, ScriptLike,
+                "Écrit des fichiers illisibles sous une extension de rançongiciel connue.", true,
+                G(".n{~}extbytes(", "w{~}riteallbytes", "c{~}reateencryptor", "t{~}ransformfinalblock"),
+                G(".a{~}kira", ".l{~}ockbit", ".l{~}ocked\"", ".e{~}ncrypted\"", ".c{~}onti", "_r{~}eadme.txt", "r{~}ead_me.txt", "h{~}ow_to_decrypt", "r{~}estore-my-files")),
 
             AnyOf("RANSOM.RECOVERY", "Rempart:Ransom/RecoveryDisable", ThreatCategory.Ransomware, 70, AnyKind,
                 "Désactivation de la récupération Windows (empêche la restauration après chiffrement).", 1, true,
@@ -160,9 +211,63 @@ public static class BuiltInRules
                 "comsvcs.dll{~}, minidump", "comsvcs.dll{~} minidump", "comsvcs{~}.dll,#24", "r{~}undll32 comsvcs",
                 "-m{~}a lsass", "-m{~}a lsass.exe", "procdump{~} -accepteula -m{~}a lsass", "o{~}ut-minidump"),
 
+            AllOf("CRED.LSASS.TOOL", "Rempart:HackTool/LsassDump.Tool", ThreatCategory.HackTool, 90, ScriptLike,
+                "Outil de copie de mémoire dirigé contre LSASS (vol des mots de passe Windows).", true,
+                G("c{~}reatedump", "r{~}drleakdiag", "p{~}rocdump", "s{~}qldumper", "d{~}umpminitool", "x{~}ordump", "n{~}anodump", "c{~}omsvcs"),
+                G("l{~}sass")),
+
+            AllOf("CRED.SHADOW.HIVE", "Rempart:HackTool/ShadowCopySecrets", ThreatCategory.HackTool, 90, ScriptLike,
+                "Lecture des bases de mots de passe de Windows (SAM, SECURITY, NTDS) depuis un cliché instantané.", true,
+                G("h{~}arddiskvolumeshadowcopy"), G("\\config\\s{~}am", "\\config\\s{~}ecurity", "\\config\\s{~}ystem", "n{~}tds.dit")),
+
+            AllOf("CRED.STORE.COPY", "Rempart:Infostealer/CredentialStoreCopy", ThreatCategory.Infostealer, 85, CommandLineOnly,
+                "Copie des fichiers où les navigateurs enregistrent les mots de passe et les cookies.", true,
+                G("c{~}opy-item", "c{~}opy ", "c{~}pi ", "c{~}p ", "]::c{~}opy(", "r{~}obocopy", "x{~}copy", "m{~}ove-item"),
+                G("\\l{~}ogin data", "k{~}ey4.db", "l{~}ogins.json", "\\w{~}eb data", "\\c{~}ookies", "\\o{~}pera stable", "\\m{~}ozilla\\firefox\\profiles",
+                  "\\e{~}dge\\user data\\default", "\\c{~}hrome\\user data\\default")),
+
+            AnyOf("HACKTOOL.CREDTOOLS", "Rempart:HackTool/CredentialTool", ThreatCategory.HackTool, 90, PeOnly | ScriptLike,
+                "Outil connu de vol de mots de passe ou de reconnaissance offensive.", 1, true,
+                "l{~}azagne", "p{~}ypykatz", "x{~}ordump", "n{~}anodump", "w{~}ebbrowserpassview", "f{~}irepwd.py", "s{~}oaphound",
+                "g{~}hosttask", "i{~}nvoke-powerdump", "p{~}owerdump.ps1", "i{~}nvoke-allchecks", "p{~}owerup.ps1", "w{~}inpwn",
+                "s{~}et-servicebinarypath", "--silent-process{~}-exit"),
+
             AllOf("CRED.LSASS.API", "Rempart:HackTool/LsassDump.Api", ThreatCategory.HackTool, 55, PeOnly | ScriptLike,
                 "Code combinant l'API de vidage mémoire et le processus LSASS.", false,
                 G("m{~}inidumpwritedump"), G("l{~}sass.exe", "l{~}sass")),
+
+            // Injection de code : noms des fonctions de Windows écrits dans le programme — importées, ou résolues au dernier
+            // moment pour échapper à l'analyse des importations (programmes écrits en Go, chargeurs de code). Scores modérés :
+            // des débogueurs et des outils d'accessibilité s'en servent aussi ; ces indices rendent le programme visible et
+            // s'ajoutent au reste de l'analyse, sans condamner un fichier à eux seuls (sauf la fonction interne de traçage).
+            AllOf("INJECT.REMOTE.API", "Rempart:Injector/RemoteThread.Api", ThreatCategory.Injector, 25, PeOnly,
+                "Fonctions d'injection de code dans un autre programme (réserver, écrire puis exécuter dans sa mémoire).", false,
+                G("v{~}irtualallocex", "n{~}tallocatevirtualmemory", "v{~}irtualalloc2"),
+                G("w{~}riteprocessmemory", "n{~}twritevirtualmemory"),
+                G("c{~}reateremotethread", "r{~}tlcreateuserthread", "n{~}tcreatethreadex", "n{~}tqueueapcthread", "q{~}ueueuserapc")),
+
+            AllOf("INJECT.SECTION.API", "Rempart:Injector/SectionMapping.Api", ThreatCategory.Injector, 40, PeOnly,
+                "Injection par une section de mémoire partagée projetée dans un autre programme.", false,
+                G("n{~}tcreatesection", "z{~}wcreatesection"), G("n{~}tmapviewofsection", "z{~}wmapviewofsection"),
+                G("r{~}tlcreateuserthread", "n{~}tcreatethreadex", "c{~}reateremotethread", "n{~}tqueueapcthread")),
+
+            AllOf("INJECT.REFLECTION.API", "Rempart:Injector/ProcessReflection.Api", ThreatCategory.Injector, 45, PeOnly,
+                "Clonage d'un programme en cours (« réflexion ») suivi d'une écriture dans sa mémoire : injection discrète.", false,
+                G("r{~}tlcreateprocessreflection"), G("w{~}riteprocessmemory", "n{~}twritevirtualmemory")),
+
+            AllOf("INJECT.NATIVE.API", "Rempart:Injector/NativeThread.Api", ThreatCategory.Injector, 30, PeOnly,
+                "Fonctions internes de Windows (ntdll) pour réserver de la mémoire exécutable et y lancer du code, en contournant les surveillances.", false,
+                G("n{~}tallocatevirtualmemory"), G("n{~}tprotectvirtualmemory"), G("n{~}tcreatethreadex", "r{~}tlcreateuserthread", "n{~}tqueueapcthread")),
+
+            AnyOf("INJECT.ETWTHREAD", "Rempart:Injector/EtwThread", ThreatCategory.Injector, 60, PeOnly | ScriptLike,
+                "Fonction interne de traçage de Windows détournée pour exécuter du code chargé en mémoire.", 1, false,
+                "e{~}twpcreateetwthread"),
+
+            AllOf("INJECT.UUID.SHELLCODE", "Rempart:Injector/UuidShellcode", ThreatCategory.Injector, 45, PeOnly | ScriptLike,
+                "Code machine caché sous forme d'identifiants (UUID), puis exécuté par une fonction de rappel de Windows.", false,
+                G("u{~}uidfromstringa", "u{~}uidfromstringw"), G("h{~}eapcreate"),
+                G("e{~}numsystemlocalesa", "e{~}numsystemlocalesw", "e{~}numsystemlocalesex", "e{~}numsystemgeoid",
+                  "e{~}numdateformatsa", "e{~}numtimeformatsa", "e{~}numuilanguagesa", "e{~}numsystemcodepagesa")),
 
             Definitive(AnyOf("HACKTOOL.POWERSPLOIT", "Rempart:HackTool/PowerShell.Offensive", ThreatCategory.HackTool, 85, AnyKind,
                 "Cadriciel d'attaque PowerShell / outil d'Active Directory offensif.", 1, true,
@@ -255,6 +360,51 @@ public static class BuiltInRules
                 "Exécution de code PowerShell décodé depuis du Base64 (code volontairement masqué).", true,
                 G(PsExecute), G("f{~}rombase64string", "[c{~}onvert]::frombase64"))),
 
+            // Commande reconstituée à partir de morceaux (format, concaténation, codes de caractères) puis lancée.
+            AllOf("OBFUSCATION.PS.BUILTINVOKE", "Rempart:Obfuscation/PowerShell.BuiltCommand", ThreatCategory.Evasion, 70, ScriptLike,
+                "Commande PowerShell reconstituée à partir de morceaux puis lancée (code volontairement masqué).", true,
+                G("&(g{~}cm", "& (g{~}cm", ".(g{~}cm", ". (g{~}cm", "&(g{~}et-command", "& (g{~}et-command", "&(\"{", "& (\"{", ".(\"{", ". (\"{",
+                  "&('{", "& ('{", "&(-j{~}oin", "& (-j{~}oin", "[t{~}ype](\"{", "[t{~}ype]( \"{"),
+                G("-f '", "-f'", "-f \"", "-f\"", "'+'", "\"+\"", "' + '", "\" + \"", "[c{~}har[]](", "[c{~}har[]] (")),
+
+            AllOf("OBFUSCATION.PS.SELFENCODE", "Rempart:Obfuscation/PowerShell.SelfEncoded", ThreatCategory.Evasion, 55, ScriptLike,
+                "Script qui encode lui-même une commande en Base64 pour la relancer masquée.", true,
+                G("t{~}obase64string"), G("-e{~}ncodedcommand $", "-e{~}nc $", "-e{~}c $", "-e{~}ncodedcommand $")),
+
+            AllOf("EVASION.CRMLOG", "Rempart:Evasion/HiddenCrmLog", ThreatCategory.Evasion, 75, ScriptLike,
+                "Fichier caché créé dans le dossier Registration de Windows (cachette connue pour du code).", true,
+                G("\\r{~}egistration\\"), G(".c{~}rmlog")),
+
+            // Commande cachée dans un enregistrement DNS (TXT) puis exécutée.
+            AllOf("EXEC.DNS.TXT", "Rempart:Downloader/DnsTxtExecution", ThreatCategory.Downloader, 85, ScriptLike,
+                "Commande récupérée dans un enregistrement DNS (TXT) puis exécutée.", true,
+                G("n{~}slookup"), G("-q=t{~}xt", "-type=t{~}xt", "-querytype=t{~}xt", "set type=t{~}xt", "set q=t{~}xt"),
+                G(".(", "i{~}ex", "i{~}nvoke-expression", "| p{~}owershell", "|p{~}owershell", "&(", "& (")),
+
+            // Contournement du contrôle de compte (UAC) par la variable « windir » de l'utilisateur et une tâche qui s'élève seule.
+            AllOf("EVASION.UAC.ENVHIJACK", "Rempart:Evasion/UacBypass.Environment", ThreatCategory.Evasion, 90, ScriptLike,
+                "Contournement du contrôle de compte d'utilisateur : la variable « windir » est détournée avant de lancer une tâche qui s'élève seule.", true,
+                G("\\e{~}nvironment"), G("/v w{~}indir", "-name w{~}indir", "/v s{~}ystemroot", "-name s{~}ystemroot"),
+                G("s{~}ilentcleanup", "\\d{~}iskcleanup")),
+
+            // Code caché dans un flux secondaire NTFS (fichier.txt:flux) puis exécuté.
+            AllOf("EXEC.PS.ADS", "Rempart:Evasion/PowerShell.AlternateDataStream", ThreatCategory.Evasion, 70, ScriptLike,
+                "Lecture d'un flux caché d'un fichier (flux secondaire NTFS) puis exécution de son contenu.", true,
+                G(PsExecute), G("g{~}et-content", "gc "), G("-s{~}tream ", "-s{~}tream:")),
+
+            // Lancement d'un programme par WMI depuis PowerShell : le programme lancé semble venir de WMI, pas du script.
+            AllOf("EXEC.PS.WMIPROCESS", "Rempart:Evasion/PowerShell.WmiProcessCreate", ThreatCategory.Evasion, 70, ScriptLike,
+                "Lancement d'un programme par WMI (Win32_Process) depuis PowerShell : le vrai auteur du lancement est caché.", true,
+                G("i{~}nvoke-wmimethod", "i{~}nvoke-cimmethod", "management{~}class", "[w{~}miclass]"), G("w{~}in32_process"), G("create")),
+            AllOf("EXEC.PS.WMIDERIVE", "Rempart:Evasion/PowerShell.WmiDerivedClass", ThreatCategory.Evasion, 80, ScriptLike,
+                "Classe WMI dérivée de Win32_Process pour lancer des programmes sans être reconnu (technique d'évasion).", true,
+                G("management{~}class"), G("w{~}in32_process"), G(".d{~}erive(")),
+
+            // Contrôle de compte d'utilisateur (UAC) ou avertissements des macros Office désactivés depuis un script.
+            AnyOf("EVASION.SECURITY.WEAKEN", "Rempart:Evasion/SecuritySettingWeakened", ThreatCategory.Evasion, 80, ScriptLike,
+                "Désactivation d'une protection de Windows (contrôle de compte d'utilisateur) ou des avertissements des macros Office.", 1, true,
+                SecurityWeakeningUsages()),
+
             AllOf("DOWNLOADER.PS.HIDDEN", "Rempart:Downloader/PowerShell.HiddenEncoded", ThreatCategory.Downloader, 75, ScriptLike,
                 "PowerShell lancé caché avec une commande encodée.", true,
                 G("p{~}owershell", "p{~}wsh"),
@@ -343,6 +493,34 @@ public static class BuiltInRules
                 G("\\c{~}urrentversion\\run", "c{~}urrentversion\\runonce"),
                 G("r{~}eg add", "r{~}eg.exe add", "n{~}ew-itemproperty", "s{~}et-itemproperty", "r{~}egwrite")),
 
+            // Signes d'une commande CACHÉE seulement. Pas « -ExecutionPolicy Bypass » ni « WScript » nu : ils figurent dans tout
+            // installateur PowerShell (relance en administrateur, raccourci créé par l'objet WScript.Shell), et le motif porte sur
+            // tout le script. Le 09/12, l'installateur de Rempart lui-même était arrêté pour cette raison, puis retenu par la
+            // mémoire immunitaire, qui arrêtait ensuite d'autres scripts d'administration comme « variantes ».
+            AllOf("PERSIST.RUNKEY.HIDDEN", "Rempart:Persistence/RunKey.HiddenCommand", ThreatCategory.Trojan, 80, ScriptLike,
+                "Inscription au démarrage d'une commande cachée (PowerShell masqué, rundll32, script d'un dossier temporaire).", true,
+                G("\\c{~}urrentversion\\run"), G("n{~}ew-itemproperty", "s{~}et-itemproperty", "r{~}eg add", "r{~}egwrite"),
+                G("-w{~}indowstyle hidden", "-w{~}indowstyle 1", "-w{~} hidden", "-w{~}in hidden", "r{~}undll32", "m{~}shta",
+                  "w{~}script.exe", "w{~}script \"", "w{~}script //", "c{~}script.exe", "c{~}script \"", "c{~}script //",
+                  "\\t{~}emp\\", "$e{~}nv:temp", "%t{~}emp%")),
+
+            AllOf("PERSIST.POLICYRUN", "Rempart:Persistence/PolicyRunKey", ThreatCategory.Trojan, 70, ScriptLike,
+                "Programme inscrit au démarrage par la clé de stratégie Explorer\\Run (rarement utilisée par les logiciels).", true,
+                G("\\p{~}olicies\\explorer\\run"), G("n{~}ew-itemproperty", "s{~}et-itemproperty", "r{~}eg add", "r{~}egwrite", ".s{~}etvalue(")),
+
+            AllOf("PERSIST.STARTUP.SCRIPT", "Rempart:Persistence/StartupFolderScript", ThreatCategory.Trojan, 80, CommandLineOnly,
+                "Dépose un script dans le dossier Démarrage : il sera exécuté à chaque ouverture de session.", true,
+                G("c{~}opy-item", "c{~}opy ", "c{~}pi ", "m{~}ove-item", "o{~}ut-file", "s{~}et-content", "> "),
+                G("\\programs\\s{~}tartup"), G(".v{~}bs", ".j{~}se", ".j{~}s", ".b{~}at", ".c{~}md", ".p{~}s1", ".h{~}ta", ".w{~}sf")),
+
+            AllOf("PERSIST.STARTUP.SHORTCUT", "Rempart:Persistence/StartupShortcut", ThreatCategory.Trojan, 45, CommandLineOnly,
+                "Crée un raccourci dans le dossier Démarrage.", true,
+                G("c{~}reateshortcut"), G("\\programs\\s{~}tartup")),
+
+            AllOf("EXEC.RUNMRU", "Rempart:Trojan/RunDialogLure", ThreatCategory.Trojan, 80, ScriptLike,
+                "Écrit dans l'historique de la boîte « Exécuter » une commande qui va chercher du code sur Internet (piège « copier-coller la commande »).", true,
+                G("\\e{~}xplorer\\runmru"), G("s{~}et-itemproperty", "n{~}ew-itemproperty", "r{~}eg add"), G("m{~}shta", "h{~}ttp://", "h{~}ttps://", "-e{~}nc", "c{~}md /c")),
+
             AllOf("PERSIST.SCHTASK.SCRIPT", "Rempart:Persistence/ScheduledTask", ThreatCategory.Trojan, 35, ScriptLike,
                 "Création d'une tâche planifiée exécutant un code depuis un dossier utilisateur ou un interpréteur.", true,
                 G("s{~}chtasks /create", "s{~}chtasks.exe /create", "r{~}egister-scheduledtask", "n{~}ew-scheduledtaskaction"),
@@ -352,6 +530,29 @@ public static class BuiltInRules
                 "Abonnement WMI permanent (persistance furtive).", true,
                 G("__e{~}ventfilter", "c{~}ommandlineeventconsumer", "a{~}ctivescripteventconsumer"),
                 G("__f{~}iltertoconsumerbinding", "s{~}et-wmiinstance", "n{~}ew-ciminstance", "c{~}reateinstance")),
+
+            // ------------------------------------------------------------------ Lignes de commande à surveiller (traces)
+            AllOf("CMD.PRINTBOMB", "Rempart:Behavior/PrintFlood", ThreatCategory.Trojan, 55, CommandLineOnly,
+                "Boucle qui lance des impressions en série (nuisance utilisée par des rançongiciels).", true,
+                G("f{~}or /l"), G("s{~}tart "), G(" /{~}p ")),
+
+            AllOf("CMD.ECHO.WSHEXEC", "Rempart:Trojan/EchoScript.Exec", ThreatCategory.Script, 60, CommandLineOnly,
+                "Écrit avec « echo » un script Windows qui lance des commandes ou télécharge des fichiers.", true,
+                G("e{~}cho "), G("w{~}script.shell", "w{~}script.createobject", "s{~}hell.application", "c{~}reateobject("),
+                G(".e{~}xec(", ".r{~}un(", ".r{~}un ", "m{~}sxml2.", "a{~}dodb.stream", "w{~}inhttp."), G(".v{~}bs", ".j{~}s", ".v{~}be", ".w{~}sf")),
+
+            AllOf("DOWNLOADER.ECHO.WSH", "Rempart:Downloader/EchoScript", ThreatCategory.Downloader, 85, CommandLineOnly,
+                "Écrit avec « echo » un téléchargeur en JScript ou VBScript.", true,
+                G("e{~}cho "), G("m{~}sxml2.serverxmlhttp", "m{~}sxml2.xmlhttp", "w{~}inhttp.winhttprequest", "m{~}icrosoft.xmlhttp"),
+                G("a{~}dodb.stream", "s{~}avetofile", ".r{~}un(")),
+
+            AllOf("CMD.ECHO.SCRIPT", "Rempart:Behavior/EchoScript", ThreatCategory.Script, 35, CommandLineOnly,
+                "Écrit un script Windows avec « echo ».", true,
+                G("e{~}cho "), G("w{~}script.createobject", "a{~}ctivexobject", "c{~}reateobject("), G("> "), G(".j{~}s", ".v{~}bs", ".j{~}se", ".v{~}be", ".w{~}sf")),
+
+            AnyOf("CMD.PSREMOTE", "Rempart:Behavior/PowerShellRemoting", ThreatCategory.Trojan, 35, CommandLineOnly,
+                "Ouvre une session PowerShell à distance.", 1, true,
+                "n{~}ew-pssession -computername", "e{~}nter-pssession -computername", "i{~}nvoke-command -computername", "n{~}ew-pssession -cn "),
 
             // ------------------------------------------------------------------ Portes dérobées
             AllOf("BACKDOOR.REVSHELL.PS", "Rempart:Backdoor/PowerShell.ReverseShell", ThreatCategory.Backdoor, 85, ScriptLike,

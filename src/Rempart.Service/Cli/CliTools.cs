@@ -66,6 +66,64 @@ public static class CliTools
 
     public static int CommandAudit() => ToolTests.CommandAudit(CreateEngine(quiet: true));
 
+    /// <summary>
+    /// Outil de développement : juge des lignes de commande lues dans un fichier (une par ligne :
+    /// « étiquette TAB programme TAB parent TAB commande »), comme le ferait le blocage au lancement.
+    /// </summary>
+    public static int JudgeCommands(string file)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        var engine = CreateEngine(quiet: true);
+        var options = new ScanOptions();
+        foreach (string line in File.ReadLines(file))
+        {
+            const char Tab = (char)9;
+            var parts = line.Split(Tab, 4);
+            if (parts.Length < 4)
+            {
+                continue;
+            }
+
+            var a = CommandLineAnalyzer.Analyze(engine.Rules, parts[1], parts[3], parts[2].Length > 0 ? parts[2] : null);
+            string level = a.Score >= options.MaliciousThreshold ? "BLOQUE" : a.Score >= options.SuspiciousThreshold ? "PAUSE" : a.Score > 0 ? "VU" : "RIEN";
+            string shown = parts[3].Length > 150 ? parts[3][..150] + "…" : parts[3];
+            Console.WriteLine(string.Join(Tab, parts[0], level, a.Score, Path.GetFileName(parts[1]), shown));
+            foreach (var f in a.Findings)
+            {
+                Console.WriteLine($"{Tab}{Tab}· {f.RuleId} {f.Score} {f.Description}");
+            }
+
+            // Programme absent de ce PC (charge d'un test) : le bouclier Processus le trouverait non signé, hors des dossiers
+            // d'installation, donc « inconnu, surveillé » — ou déguisé s'il porte le nom d'un outil Sysinternals.
+            string img = parts[1];
+            if (!File.Exists(img) && img.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                ScanEngine.GetLocationTrust(img) == ScanEngine.LocationTrust.None)
+            {
+                bool fake = ToolAbuse.IsSysinternalsName(img);
+                Console.WriteLine(string.Join(Tab, parts[0], fake ? "PAUSE" : "VU", fake ? 60 : 5, "FICHIER",
+                    fake ? "outil Microsoft déguisé (non signé)" : "programme inconnu non signé (surveillé)"));
+            }
+
+            // Bloc de script PowerShell écrit dans la commande (« & {…} », « -Command … ») : PowerShell le soumet à AMSI,
+            // que le bouclier Scripts analyse comme un script en mémoire.
+            if (InlinePowerShell(parts[1], parts[3]) is { } script)
+            {
+                var r = engine.ScanBuffer(Encoding.Unicode.GetBytes(script), "memoire.ps1", options, executed: true);
+                string amsiLevel = r.Score >= options.MaliciousThreshold ? "BLOQUE" : r.Score >= options.SuspiciousThreshold ? "PAUSE" : r.Score > 0 ? "VU" : "RIEN";
+                Console.WriteLine(string.Join(Tab, parts[0], amsiLevel, r.Score, "AMSI", script.Length > 150 ? script[..150] + "…" : script));
+                foreach (var f in r.Findings)
+                {
+                    Console.WriteLine($"{Tab}{Tab}· {f.RuleId} {f.Score} {f.Description}");
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    private static string? InlinePowerShell(string image, string command) =>
+        Path.GetFileName(image).ToLowerInvariant() is "powershell.exe" or "pwsh.exe" ? CommandLineAnalyzer.InlineScript(command) : null;
+
     public static int SentinelBench(SentinelMode mode, int seconds, string? folder, bool ignoreLoad) =>
         SentinelTools.Bench(CreateEngine(), mode, seconds, folder, ignoreLoad);
 
@@ -650,6 +708,28 @@ public static class CliTools
         Truth("LSASS : outil non signé qui écrit un vidage après lecture de LSASS", Rempart.Service.Shields.SpywareShield.IsLsassDumpCandidate(
             @"C:\Temp\rapport.dmp", windowsComponent: false, afterLsassAccess: true), "vidage détecté");
 
+        // Fin de création d'un processus : un programme déjà lancé n'est pas « en cours de création », l'attente ne bloque pas.
+        var creationWatch = System.Diagnostics.Stopwatch.StartNew();
+        Rempart.Service.Native.ProcessNative.WaitUntilCreated(Environment.ProcessId, 2000);
+        Truth("Création de processus : programme déjà lancé reconnu, sans attente",
+            !Rempart.Service.Native.ProcessNative.IsBeingCreated(Environment.ProcessId) && creationWatch.ElapsedMilliseconds < 500 &&
+            !Rempart.Service.Native.ProcessNative.IsBeingCreated(0x7FFFFFF0), "aucune attente");
+
+        // Programme .NET « fichier unique » (moteur .NET intégré au .exe) : son code compilé à la volée n'est pas du code caché.
+        string hostPacks = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"dotnet\packs\Microsoft.NETCore.App.Host.win-x64");
+        string? singleFileHost = Directory.Exists(hostPacks)
+            ? Directory.GetFiles(hostPacks, "singlefilehost.exe", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).LastOrDefault()
+            : null;
+        string[] runtimeExports = { "DotNetRuntimeInfo", "CLRJitAttachState", "g_dacTable", "MetaDataGetDispenser" };
+        if (singleFileHost is not null)
+        {
+            Truth("Programme .NET « fichier unique » reconnu (compilation à la volée)",
+                Rempart.Service.Native.PeExports.CountMatches(singleFileHost, runtimeExports) >= 2, "moteur .NET intégré reconnu (faux positif corrigé)");
+        }
+
+        Truth("Bloc-notes : aucun moteur .NET intégré", Rempart.Service.Native.PeExports.CountMatches(
+            Path.Combine(Environment.SystemDirectory, "notepad.exe"), runtimeExports) == 0, "non reconnu comme .NET");
+
         // Démarrage automatique (bouclier « Démarrage automatique ») : quoi, d'où, signé ou non, et quel emplacement.
         Console.WriteLine();
         void Persist(string name, Rempart.Service.Shields.PersistenceChange change, Func<Verdict, bool> expectation, string expected)
@@ -871,6 +951,7 @@ public static class CliTools
         HardeningTests.Run(engine, options, Truth);
         FirewallTests.Run(Truth);
         FirewallTests.RunGuards(Truth);
+        LaunchTests.RunOffline(Truth);
 
         // Mémoire immunitaire, agents (icônes, noms) et méga désinstalleur (Cerbère, Faucheuse, Coffre).
         Console.WriteLine();

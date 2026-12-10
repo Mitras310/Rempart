@@ -48,10 +48,22 @@ public sealed class InstalledApp
     public bool Protected { get; set; }
     public string? ProtectedReason { get; set; }
 
-    /// <summary>Composant partagé (Visual C++, .NET, WebView2…) : d'autres programmes en ont besoin.</summary>
+    /// <summary>Composant partagé (Java, XNA, SDK…) : d'autres programmes en ont souvent besoin.</summary>
     public bool Shared { get; set; }
     public string? SharedReason { get; set; }
     public bool CanQuiet { get; set; }
+
+    /// <summary>
+    /// Famille, pour les catégories de l'interface : « programme », « store », « windows » (composant de Windows facultatif, retrait
+    /// possible avec précaution), « runtime » (bibliothèque dont Windows et les applications dépendent), « pilote », « systeme ».
+    /// </summary>
+    public string Kind { get; set; } = "programme";
+
+    /// <summary>Retrait particulier géré par Rempart (« edge » : Microsoft Edge), null sinon.</summary>
+    public string? Special { get; set; }
+
+    /// <summary>Retrait risqué : ce qu'il faut savoir avant (affiché dans l'avertissement). Un point de restauration est proposé.</summary>
+    public string? RiskNote { get; set; }
 }
 
 public enum LeftoverKind
@@ -308,6 +320,12 @@ public sealed class CleanerUninstallOutcome
     public int ExitCode { get; set; }
     public string Message { get; set; } = "";
     public CleanerAnalysis? Analysis { get; set; }
+
+    /// <summary>Le point de restauration demandé n'a pas pu être créé : rien n'a été retiré.</summary>
+    public bool RestorePointFailed { get; set; }
+
+    /// <summary>Ce qui s'est passé pour le point de restauration (créé, déjà récent, impossible…), null s'il n'était pas demandé.</summary>
+    public string? RestorePointText { get; set; }
 }
 
 public sealed class CleanerEvent
@@ -334,7 +352,8 @@ public sealed class CleanerStatus
 
 public sealed record CleanerAppRequest(string AppId, bool AfterUninstall);
 
-public sealed record CleanerUninstallRequest(string AppId);
+/// <summary>Désinstallation par le service ; <paramref name="RestorePoint"/> crée d'abord un point de restauration (retraits risqués).</summary>
+public sealed record CleanerUninstallRequest(string AppId, bool RestorePoint = false, bool PrepareOnly = false);
 
 public sealed record CleanerJobRequest(string JobId);
 

@@ -122,7 +122,8 @@ public sealed class EtwHub : IDisposable
                 };
                 _thread.Start();
 
-                // Réduit la latence de livraison des événements (blocage au lancement plus rapide).
+                // Réduit la latence de livraison des événements (blocage au lancement plus rapide). Sans pilote, c'est ce délai
+                // qui sépare le lancement d'un programme de sa mise en pause : 100 ms plutôt que 250.
                 _flushTimer = new Timer(_ =>
                 {
                     try
@@ -133,7 +134,7 @@ public sealed class EtwHub : IDisposable
                     {
                         // ignoré
                     }
-                }, null, 250, 250);
+                }, null, 100, 100);
 
                 _log.LogInformation("Session ETW démarrée");
                 return true;
@@ -398,6 +399,56 @@ public sealed class EtwHub : IDisposable
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Chemin de l'image d'un lancement (Kernel-Process, événement 1), lu directement dans les octets de l'événement.
+    /// Le décodeur ETW s'arrête au champ MandatoryLabel (un SID, de longueur variable) : ImageName, qui le suit, n'apparaît
+    /// pas dans les champs décodés (schéma v3 de Windows 10/11). Sans ce repli, le chemin d'un programme déjà terminé à
+    /// l'arrivée de l'événement (cmd /c, reg…) restait inconnu, et ce lancement n'était jamais analysé.
+    /// </summary>
+    public static string? GetLaunchImagePath(TraceEvent e)
+    {
+        string? decoded = GetPath(e, "ImageName");
+        if (!string.IsNullOrEmpty(decoded))
+        {
+            return decoded;
+        }
+
+        try
+        {
+            return FindNtPath(e.EventData());
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static readonly byte[] DevicePrefix = System.Text.Encoding.Unicode.GetBytes(@"\Device\");
+
+    /// <summary>Premier chemin noyau (« \Device\… », UTF-16, terminé par un zéro) dans des octets bruts d'événement.</summary>
+    public static string? FindNtPath(byte[]? data)
+    {
+        if (data is null || data.Length < DevicePrefix.Length + 2)
+        {
+            return null;
+        }
+
+        int start = data.AsSpan().IndexOf(DevicePrefix);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        int end = start;
+        while (end + 1 < data.Length && (data[end] != 0 || data[end + 1] != 0))
+        {
+            end += 2;
+        }
+
+        string path = System.Text.Encoding.Unicode.GetString(data, start, end - start);
+        return path.Length > DevicePrefix.Length / 2 ? path : null;
     }
 
     private static object? SafePayload(TraceEvent e, string name, int fallbackIndex)

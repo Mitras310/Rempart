@@ -17,6 +17,13 @@ public sealed class ProcessRecord
     public TrustInfo? Trust { get; set; }
     public volatile bool Suspended;
     public volatile bool Handled;
+
+    /// <summary>
+    /// Mis en pause AU LANCEMENT le temps de l'analyse (pas pour une menace) : <see cref="LaunchHoldUtc"/> date la pause.
+    /// Une pause de lancement ne doit jamais durer : passé un délai court, le programme reprend et l'analyse continue.
+    /// </summary>
+    public volatile bool LaunchHold;
+    public DateTime LaunchHoldUtc { get; set; } = DateTime.MinValue;
     public DateTime LastRemoteThreadAlertUtc { get; set; } = DateTime.MinValue;
     public HashSet<string> SensitiveStores { get; } = new(StringComparer.OrdinalIgnoreCase);
     public object Sync { get; } = new();
@@ -29,6 +36,10 @@ public sealed class ProcessRecord
 
     /// <summary>Processus en train de télécharger ou de copier des fichiers (outil, script) : ses nouveaux fichiers sont suivis.</summary>
     public DateTime TransferUntilUtc { get; set; } = DateTime.MinValue;
+
+    /// <summary>Verdict calculé par le pilote noyau AVANT le démarrage (score et menace), 0 / null s'il n'y en a pas eu.</summary>
+    public int PreLaunchScore { get; set; }
+    public string? PreLaunchThreat { get; set; }
 }
 
 /// <summary>Table des processus vivants (ETW en temps réel, ou sondage en mode dégradé) enrichie de la confiance Authenticode.</summary>

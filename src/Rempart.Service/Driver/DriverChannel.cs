@@ -12,7 +12,7 @@ public sealed record LaunchRequest(int ProcessId, int ParentProcessId, int Creat
     int CreatingThreadId = 0);
 
 /// <summary>Résultat de l'analyse faite avant le démarrage (réutilisé quand ETW signale ensuite le processus).</summary>
-public readonly record struct PreLaunchAnalysis(DateTime AtUtc, int Score, bool Blocked);
+public readonly record struct PreLaunchAnalysis(DateTime AtUtc, int Score, bool Blocked, string? Threat = null, string? CommandLine = null);
 
 /// <summary>
 /// Canal avec le pilote noyau rempartdrv.sys (port du gestionnaire de filtres « \RempartPort »).
@@ -50,7 +50,9 @@ public sealed class DriverChannel : IDisposable
     private const int CommandSize = CommandSizeV1 + MaxExtraProtected * 4;                              // 2116 (protocole 2)
     private const int CommandReplySize = 8;
 
-    private const int WorkerCount = 4;
+    // Assez de lecteurs pour qu'une rafale de lancements ne fasse pas attendre une demande dans la file du pilote : une
+    // demande non lue dans son délai (4 s) laisse démarrer le programme sans verdict.
+    private const int WorkerCount = 8;
     private const int HResultIoPending = unchecked((int)0x800703E5);
 
     [DllImport("fltlib.dll", CharSet = CharSet.Unicode)]
@@ -137,9 +139,9 @@ public sealed class DriverChannel : IDisposable
 
     // ------------------------------------------------------------------ analyses faites avant démarrage
 
-    public void RecordPreLaunch(int pid, int score, bool blocked)
+    public void RecordPreLaunch(int pid, int score, bool blocked, string? threat = null, string? commandLine = null)
     {
-        _preLaunch[pid] = new PreLaunchAnalysis(DateTime.UtcNow, score, blocked);
+        _preLaunch[pid] = new PreLaunchAnalysis(DateTime.UtcNow, score, blocked, threat, commandLine);
         if (_preLaunch.Count > 2048)
         {
             foreach (var (key, value) in _preLaunch)
@@ -166,6 +168,15 @@ public sealed class DriverChannel : IDisposable
             done.Wait(timeout);
         }
     }
+
+    /// <summary>Actions à faire dès la réponse remise au pilote, sur le même fil et sans délai (pause d'un lancement suspect).</summary>
+    private readonly ConcurrentDictionary<int, Action> _afterReply = new();
+
+    /// <summary>
+    /// À appeler pendant <see cref="Decide"/> : <paramref name="action"/> s'exécute juste après la réponse au pilote pour ce
+    /// processus, avant que le chemin ETW ne reprenne la main. Windows n'a pas encore relancé le premier fil du programme.
+    /// </summary>
+    public void RunAfterReply(int pid, Action action) => _afterReply[pid] = action;
 
     /// <summary>
     /// Le pilote a-t-il refusé la création de ce processus ? Attend d'abord un éventuel verdict en cours. Permet au chemin
@@ -439,53 +450,81 @@ public sealed class DriverChannel : IDisposable
         long messageId = Marshal.ReadInt64(message, 8);
         IntPtr body = message + MessageHeaderSize;
         bool allow = true;
+        int pendingPid = 0;
+        ManualResetEventSlim? done = null;
         try
         {
-            if (Marshal.ReadInt32(body, 0) == MessageProcessCreate)
+            try
             {
-                int pid = Marshal.ReadInt32(body, 4);
-                int ppid = Marshal.ReadInt32(body, 8);
-                int creator = Marshal.ReadInt32(body, 12);
-                int creatorThread = Marshal.ReadInt32(body, 16);
-                int imageLength = Math.Min((int)(ushort)Marshal.ReadInt16(body, 20), MaxPathChars - 1);
-                int commandLength = Math.Min((int)(ushort)Marshal.ReadInt16(body, 22), MaxCommandLineChars - 1);
-                string image = Marshal.PtrToStringUni(body + 24, imageLength);
-                string? command = commandLength > 0 ? Marshal.PtrToStringUni(body + 24 + MaxPathChars * 2, commandLength) : null;
-
-                Interlocked.Increment(ref _verdicts);
-                var done = new ManualResetEventSlim(false);
-                _pending[pid] = done;
-                try
+                if (Marshal.ReadInt32(body, 0) == MessageProcessCreate)
                 {
+                    int pid = Marshal.ReadInt32(body, 4);
+                    int ppid = Marshal.ReadInt32(body, 8);
+                    int creator = Marshal.ReadInt32(body, 12);
+                    int creatorThread = Marshal.ReadInt32(body, 16);
+                    int imageLength = Math.Min((int)(ushort)Marshal.ReadInt16(body, 20), MaxPathChars - 1);
+                    int commandLength = Math.Min((int)(ushort)Marshal.ReadInt16(body, 22), MaxCommandLineChars - 1);
+                    string image = Marshal.PtrToStringUni(body + 24, imageLength);
+                    string? command = commandLength > 0 ? Marshal.PtrToStringUni(body + 24 + MaxPathChars * 2, commandLength) : null;
+
+                    Interlocked.Increment(ref _verdicts);
+                    pendingPid = pid;
+                    done = new ManualResetEventSlim(false);
+                    _pending[pid] = done;
                     allow = Decide?.Invoke(new LaunchRequest(pid, ppid, creator, image, command, creatorThread)) ?? true;
+                    if (!allow)
+                    {
+                        Interlocked.Increment(ref _blocked);
+                    }
                 }
-                finally
-                {
-                    done.Set();
-                    _pending.TryRemove(new KeyValuePair<int, ManualResetEventSlim>(pid, done));
-                }
+            }
+            catch (Exception ex)
+            {
+                allow = true; // en cas d'erreur d'analyse, jamais de blocage aveugle
+                _log.LogWarning(ex, "Analyse avant démarrage impossible : processus autorisé");
+            }
 
-                if (!allow)
+            ZeroMemory(reply, replySize);
+            Marshal.WriteInt32(reply, 0, 0);                 // FILTER_REPLY_HEADER.Status
+            Marshal.WriteInt64(reply, 8, messageId);         // FILTER_REPLY_HEADER.MessageId
+            Marshal.WriteInt32(reply, ReplyHeaderSize, allow ? 1 : 0);
+            int hr = FilterReplyMessage(port, reply, (uint)replySize);
+            if (hr != 0)
+            {
+                // Réponse trop tardive (délai du pilote dépassé) : le processus a déjà été autorisé.
+                _log.LogDebug("Réponse au pilote non remise (0x{Hr:X8})", hr);
+                if (!allow && pendingPid != 0 && _preLaunch.TryGetValue(pendingPid, out var analysis) && analysis.Blocked)
                 {
-                    Interlocked.Increment(ref _blocked);
+                    // Le refus n'a pas été appliqué : le programme a démarré. Le chemin habituel doit le traiter (arrêt),
+                    // au lieu de le croire bloqué avant démarrage.
+                    _preLaunch[pendingPid] = analysis with { Blocked = false };
+                    _log.LogWarning("Refus avant démarrage arrivé après le délai du pilote : PID {Pid} traité après son démarrage", pendingPid);
                 }
             }
         }
-        catch (Exception ex)
+        finally
         {
-            allow = true; // en cas d'erreur d'analyse, jamais de blocage aveugle
-            _log.LogWarning(ex, "Analyse avant démarrage impossible : processus autorisé");
-        }
+            // Pause d'un lancement suspect : posée tout de suite, sur ce fil. Le premier fil du programme, créé en pause par
+            // Windows, n'a pas encore été relancé par le lanceur : il restera en pause, sans avoir exécuté une instruction.
+            if (pendingPid != 0 && _afterReply.TryRemove(pendingPid, out var after))
+            {
+                try
+                {
+                    after();
+                }
+                catch (Exception ex)
+                {
+                    _log.LogDebug(ex, "Action après la réponse au pilote impossible : PID {Pid}", pendingPid);
+                }
+            }
 
-        ZeroMemory(reply, replySize);
-        Marshal.WriteInt32(reply, 0, 0);                 // FILTER_REPLY_HEADER.Status
-        Marshal.WriteInt64(reply, 8, messageId);         // FILTER_REPLY_HEADER.MessageId
-        Marshal.WriteInt32(reply, ReplyHeaderSize, allow ? 1 : 0);
-        int hr = FilterReplyMessage(port, reply, (uint)replySize);
-        if (hr != 0)
-        {
-            // Réponse trop tardive (délai du pilote dépassé) : le processus a déjà été autorisé.
-            _log.LogDebug("Réponse au pilote non remise (0x{Hr:X8})", hr);
+            // Le chemin ETW, qui attend ce verdict, ne reprend qu'APRÈS la réponse au pilote : avant, Windows est encore en
+            // train de créer le processus, et un arrêt à ce moment-là fait échouer la création sans trace.
+            if (done is not null)
+            {
+                done.Set();
+                _pending.TryRemove(new KeyValuePair<int, ManualResetEventSlim>(pendingPid, done));
+            }
         }
     }
 

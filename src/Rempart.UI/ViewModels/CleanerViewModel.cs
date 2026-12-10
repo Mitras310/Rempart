@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Data;
@@ -13,6 +16,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Rempart.Core.Engine;
 using Rempart.Core.Ipc;
 using Rempart.Core.Models;
 using Rempart.UI.Infrastructure;
@@ -20,7 +24,7 @@ using Rempart.UI.Services;
 
 namespace Rempart.UI.ViewModels;
 
-/// <summary>Une application installée, avec sa vraie icône (ou ses initiales tant qu'elle n'est pas lue).</summary>
+/// <summary>Une application installée : sa vraie icône (ou un repère sobre s'il n'en existe aucune), sa famille, sa signature, sa désinstallation.</summary>
 public sealed class AppRow : ObservableObject
 {
     private static readonly Color[] Palette =
@@ -31,11 +35,18 @@ public sealed class AppRow : ObservableObject
 
     private static readonly HashSet<string> Small = new(StringComparer.OrdinalIgnoreCase) { "de", "du", "des", "la", "le", "les", "et", "of", "the", "and", "for", "d", "l", "a" };
 
+    private readonly Action<AppRow, string>? _notify;
     private ImageSource? _icon;
+    private bool _borrowed;
+    private TrustInfo? _trust;
+    private bool _isChecked;
+    private bool _isExpanded;
 
-    public AppRow(InstalledApp app, bool loadIconNow = false)
+    /// <param name="notify">Prévient la page : « checked », « expanded », « trust ».</param>
+    public AppRow(InstalledApp app, bool loadIconNow = false, Action<AppRow, string>? notify = null)
     {
         App = app;
+        _notify = notify;
         string clean = new string(app.Name.Where(c => char.IsLetterOrDigit(c) || c == ' ').ToArray()).Trim();
         var words = clean.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !Small.Contains(w)).ToArray();
         Monogram = words.Length switch
@@ -52,10 +63,16 @@ public sealed class AppRow : ObservableObject
         if (loadIconNow)
         {
             _icon = AppIcons.Load(app);
+            _trust = AppIcons.LoadTrust(app);
         }
         else
         {
-            AppIcons.Request(app, image => Icon = image);
+            AppIcons.Request(app, image =>
+            {
+                _borrowed = false;
+                Icon = image;
+                _notify?.Invoke(this, "icon");
+            }, trust => Trust = trust);
         }
     }
 
@@ -81,13 +98,171 @@ public sealed class AppRow : ObservableObject
             if (Set(ref _icon, value))
             {
                 OnPropertyChanged(nameof(HasIcon));
+                OnPropertyChanged(nameof(ShowGlyph));
+                OnPropertyChanged(nameof(ShowMonogram));
             }
         }
     }
 
     public bool HasIcon => _icon is not null;
+
+    /// <summary>Icône propre à l'application (et non empruntée à sa famille) : elle seule peut être prêtée.</summary>
+    public bool HasOwnIcon => _icon is not null && !_borrowed;
+
+    /// <summary>D'où vient l'icône affichée (rapport de couverture des captures).</summary>
+    public string IconSource => _icon is null ? "" : _borrowed ? "icône de sa famille" : AppIcons.SourceOf(App);
+
+    private string[]? _stem;
+
+    /// <summary>Les mots du nom avant la version : « Microsoft Visual C++ 2010 x64 Redistributable » → microsoft, visual, c++.</summary>
+    private string[] Stem => _stem ??= App.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .TakeWhile(w => !w.Any(char.IsDigit) && w is not ("-" or "–") && !w.StartsWith('('))
+        .Select(w => w.ToLowerInvariant()).ToArray();
+
+    /// <summary>
+    /// Ce composant sans icône peut-il prendre celle de <paramref name="donor"/> ? Même éditeur, et soit les trois mêmes premiers mots
+    /// (« Microsoft Visual C++ 2010… » et « Microsoft Visual C++ 2013… »), soit un nom qui prolonge celui du produit
+    /// (« Epson Scan 2 » → « EPSON Scan PDF Extensions »).
+    /// </summary>
+    internal bool CanBorrowFrom(AppRow donor)
+    {
+        if (IsStore || donor.IsStore || ReferenceEquals(this, donor) ||
+            !string.Equals(App.Publisher.Trim(), donor.App.Publisher.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string[] mine = Stem, theirs = donor.Stem;
+        if (mine.Length >= 3 && theirs.Length >= 3 && mine.Take(3).SequenceEqual(theirs.Take(3)))
+        {
+            return true;
+        }
+
+        return theirs.Length >= 2 && mine.Length > theirs.Length && mine.Take(theirs.Length).SequenceEqual(theirs);
+    }
+
+    /// <summary>Prend l'icône d'un produit de la même famille, faute d'icône propre.</summary>
+    internal void BorrowIcon(ImageSource image)
+    {
+        if (_icon is null)
+        {
+            _borrowed = true;
+            Icon = image;
+        }
+    }
+
+    /// <summary>Repère de secours quand aucune icône n'existe : pictogramme de la famille (bibliothèque, pilote, Windows), sinon les initiales.</summary>
+    public string? FallbackGlyph => App.Kind switch
+    {
+        "runtime" => "\uE943",
+        "pilote" => "\uE772",
+        "systeme" or "windows" => "\uE770",
+        "store" => "\uE719",
+        _ => null
+    };
+
+    public bool ShowGlyph => !HasIcon && FallbackGlyph is not null;
+    public bool ShowMonogram => !HasIcon && FallbackGlyph is null;
+
+    /// <summary>Cochée pour une désinstallation groupée (jamais si elle est protégée).</summary>
+    public bool IsChecked
+    {
+        get => _isChecked;
+        set
+        {
+            if (Set(ref _isChecked, value && CanAct))
+            {
+                _notify?.Invoke(this, "checked");
+            }
+        }
+    }
+
+    internal void SetChecked(bool value)
+    {
+        value &= CanAct;
+        if (_isChecked != value)
+        {
+            _isChecked = value;
+            OnPropertyChanged(nameof(IsChecked));
+        }
+    }
+
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set
+        {
+            if (Set(ref _isExpanded, value) && value)
+            {
+                _notify?.Invoke(this, "expanded");
+            }
+        }
+    }
+
+    internal void Collapse()
+    {
+        if (_isExpanded)
+        {
+            _isExpanded = false;
+            OnPropertyChanged(nameof(IsExpanded));
+        }
+    }
+
+    internal void ExpandSilently()
+    {
+        _isExpanded = true;
+        OnPropertyChanged(nameof(IsExpanded));
+    }
+
+    // ------------------------------------------------------------------ Famille
+
+    public string Kind => App.Kind;
+
+    public string KindText => App.Kind switch
+    {
+        "store" => "Microsoft Store",
+        "windows" => "Intégrée à Windows",
+        "runtime" => "Bibliothèque",
+        "pilote" => "Pilote",
+        "systeme" => "Composant système",
+        _ => "Programme"
+    };
+
+    public bool IsEdge => App.Special == "edge";
+    public bool HasRisk => !App.Protected && !string.IsNullOrWhiteSpace(App.RiskNote);
+    public string RiskText => App.RiskNote ?? "";
+    public IReadOnlyList<string> RiskLines => (App.RiskNote ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    public bool IsRecent => App.InstallDate is { } d && DateTime.Now - d < TimeSpan.FromDays(30);
+    public bool IsLarge => App.SizeBytes >= 1L << 30;
+
+    /// <summary>
+    /// Composant interne : ce que Windows cache aussi de sa propre liste (composant système déclaré, morceaux d'un SDK, d'un runtime…).
+    /// Il n'apparaît que dans la rubrique « Composants système ».
+    /// </summary>
+    public bool IsHidden => App.Kind == "systeme" || (App.SystemComponent && App.Kind is not ("store" or "windows"));
+
+    /// <summary>Rubrique du rail de gauche.</summary>
+    public bool InCategory(string category) => category switch
+    {
+        "system" => IsHidden,
+        _ when IsHidden => false,
+        "programs" => App.Kind == "programme",
+        "store" => App.Kind == "store",
+        "windows" => App.Kind == "windows",
+        "runtime" => App.Kind == "runtime",
+        "drivers" => App.Kind == "pilote",
+        "broken" => App.Orphan,
+        "recent" => IsRecent,
+        "large" => IsLarge,
+        "protected" => App.Protected,
+        _ => true
+    };
+
+    // ------------------------------------------------------------------ Informations
+
     public long SizeBytes => App.SizeBytes;
     public DateTime InstallSort => App.InstallDate ?? DateTime.MinValue;
+    public string PublisherSort => App.Publisher.Length > 0 ? App.Publisher : "\uFFFF";
     public bool IsStore => App.Source == AppSource.Store;
     public bool Orphan => App.Orphan;
     public bool Protected => App.Protected;
@@ -98,21 +273,226 @@ public sealed class AppRow : ObservableObject
     public string DateText => App.InstallDate is { } d ? d.ToString("d MMM yyyy", Res.Fr) : "";
     public string VersionText => App.Version.Length > 0 ? App.Version : "—";
     public string PublisherText => App.Publisher.Length > 0 ? App.Publisher : "Éditeur inconnu";
+    /// <summary>« Bibliothèque · Microsoft Corporation · 14.40 » : la famille n'est rappelée que hors des programmes ordinaires.</summary>
+    public string SubLine => string.Join(" · ", new[] { App.Kind == "programme" ? "" : KindText, PublisherText, App.Version }.Where(p => p.Length > 0));
     public string SizeLongText => App.SizeBytes > 0 ? BytesConverter.Format(App.SizeBytes) : "Inconnue";
     public string DateLongText => App.InstallDate is { } d ? d.ToString("d MMMM yyyy", Res.Fr) : "Inconnue";
     public string SourceText => IsStore ? "Microsoft Store" : App.Scope.Length > 0 ? App.Scope : "—";
     public string? Location => App.InstallLocation;
     public bool HasLocation => App.InstallLocation is { } p && Directory.Exists(p);
+    public string LocationText => App.InstallLocation is { Length: > 0 } p ? p : "Non indiqué";
+    public string RegistryText => App.RegistryKey.Length > 0 ? App.RegistryKey : "—";
 
-    public string ActionText => Orphan ? "Supprimer ce qu'il en reste" : "Désinstaller";
+    // ------------------------------------------------------------------ Désinstallation
+
+    public string MethodTitle => Protected ? "Protégée"
+        : IsEdge ? "Méthode officielle de Microsoft"
+        : Orphan ? "Suppression des restes"
+        : IsStore ? "Silencieuse, par Windows"
+        : CanQuiet ? "Silencieuse"
+        : "Avec son assistant";
+
+    public string MethodText => Protected ? "Windows ou d'autres applications en ont besoin : Rempart refuse de la retirer."
+        : IsEdge ? "Rempart lance le programme de désinstallation d'Edge lui-même, après avoir vérifié qu'un autre navigateur est installé."
+        : Orphan ? "Son programme de désinstallation a disparu : Rempart supprime ce qu'il en reste (dossiers, réglages, raccourcis)."
+        : IsStore ? "Windows retire le paquet sans rien vous demander."
+        : CanQuiet ? "Rempart la désinstalle sans ouvrir de fenêtre, puis recherche ce qu'elle laisse."
+        : "Son programme de désinstallation s'ouvrira : suivez ses étapes, Rempart s'occupe ensuite des restes.";
+
+    public string CommandText => App.QuietUninstallString ?? App.UninstallString ?? (App.IsMsi && App.ProductCode is { } code ? $"msiexec /x {code}" : "—");
+
+    public string ActionText => Orphan ? "Supprimer ce qu'il en reste" : IsEdge ? "Désinstaller Edge…" : "Désinstaller";
 
     /// <summary>Une phrase quand l'application demande une attention particulière (sinon null).</summary>
     public string? Note => Protected ? (App.ProtectedReason ?? "Windows en a besoin.") + " Elle ne peut pas être désinstallée."
         : Orphan ? "Son programme de désinstallation a disparu. Rempart peut supprimer ce qu'il en reste."
+        : IsEdge ? "Retrait encadré : Rempart vous montre d'abord ses conditions et crée un point de restauration."
+        : HasRisk ? App.RiskNote
         : Shared ? App.SharedReason ?? "D'autres programmes en ont peut-être besoin."
         : null;
 
-    public string NoteTone => Protected ? "guard" : Orphan ? "warning" : "info";
+    public string NoteTone => Protected ? "guard" : Orphan || IsEdge || HasRisk ? "warning" : "info";
+
+    // ------------------------------------------------------------------ Signature
+
+    public TrustInfo? Trust
+    {
+        get => _trust;
+        private set
+        {
+            if (Set(ref _trust, value))
+            {
+                foreach (string p in new[] { nameof(IsSigned), nameof(IsUnsigned), nameof(SignatureText), nameof(SignerText), nameof(TrustTone) })
+                {
+                    OnPropertyChanged(p);
+                }
+
+                _notify?.Invoke(this, "trust");
+            }
+        }
+    }
+
+    public void SetTrust(TrustInfo trust) => Trust = trust;
+
+    public bool IsSigned => _trust?.Level is TrustLevel.Signed or TrustLevel.Microsoft;
+    public bool IsUnsigned => _trust?.Level is TrustLevel.Unsigned or TrustLevel.InvalidSignature or TrustLevel.UntrustedSignature;
+
+    public string SignatureText => _trust?.Level switch
+    {
+        null => "Vérification…",
+        TrustLevel.Microsoft => "Signée par Microsoft",
+        TrustLevel.Signed => "Signée",
+        TrustLevel.Unsigned => "Non signée",
+        TrustLevel.InvalidSignature => "Signature invalide",
+        TrustLevel.UntrustedSignature => "Signature non reconnue",
+        _ => "Inconnue"
+    };
+
+    public string SignerText => _trust?.Signer is { Length: > 0 } signer ? signer
+        : _trust?.Level == TrustLevel.Unknown ? _trust.Detail ?? "—"
+        : "—";
+
+    public string TrustTone => _trust?.Level switch
+    {
+        TrustLevel.Signed or TrustLevel.Microsoft => "accent",
+        TrustLevel.Unsigned or TrustLevel.UntrustedSignature => "warning",
+        TrustLevel.InvalidSignature => "danger",
+        _ => "muted"
+    };
+}
+
+/// <summary>Une rubrique du rail de gauche (Toutes, Programmes, Store…), avec son nombre d'applications.</summary>
+public sealed class CategoryItem : ObservableObject
+{
+    private int _count;
+
+    public CategoryItem(string key, string label, string glyph)
+    {
+        Key = key;
+        Label = label;
+        Glyph = glyph;
+    }
+
+    public string Key { get; }
+    public string Label { get; }
+    public string Glyph { get; }
+
+    public int Count
+    {
+        get => _count;
+        set => Set(ref _count, value);
+    }
+}
+
+/// <summary>Une application du plan de désinstallation (seule ou groupée) : sa méthode et où elle en est.</summary>
+public sealed class PlanRow : ObservableObject
+{
+    private string _status = "waiting";
+    private string _statusText = "En attente";
+
+    public PlanRow(AppRow app, string method)
+    {
+        App = app;
+        Method = method;
+    }
+
+    public AppRow App { get; }
+
+    /// <summary>quiet, store, edge (par le service), interactive (son assistant), orphan (restes seulement).</summary>
+    public string Method { get; }
+
+    public bool ViaService => Method is "quiet" or "store" or "edge";
+
+    public string MethodText => Method switch
+    {
+        "quiet" => "Silencieuse",
+        "store" => "Silencieuse, par Windows",
+        "edge" => "Méthode officielle de Microsoft",
+        "orphan" => "Suppression des restes",
+        _ => "Avec son assistant"
+    };
+
+    /// <summary>waiting, running, done, failed, skipped.</summary>
+    public string Status
+    {
+        get => _status;
+        private set => Set(ref _status, value);
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        private set => Set(ref _statusText, value);
+    }
+
+    public CleanerAnalysis? Analysis { get; set; }
+
+    public void Mark(string status, string text)
+    {
+        Status = status;
+        StatusText = text;
+    }
+}
+
+/// <summary>Région de Windows (pour Edge : Microsoft n'en autorise le retrait que dans l'Espace économique européen).</summary>
+internal static class WindowsRegion
+{
+    private static readonly HashSet<string> Eea = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK",
+        "SI", "ES", "SE", "IS", "LI", "NO"
+    };
+
+    public static (string Iso, string Name, bool InEea) Current()
+    {
+        string iso = "";
+        try
+        {
+            int geo = GetUserGeoID(16); // GEOCLASS_NATION
+            var sb = new StringBuilder(8);
+            if (GetGeoInfoW(geo, 4, sb, sb.Capacity, 0) > 0) // GEO_ISO2
+            {
+                iso = sb.ToString().Trim();
+            }
+        }
+        catch
+        {
+            // région illisible
+        }
+
+        if (iso.Length != 2)
+        {
+            try
+            {
+                iso = RegionInfo.CurrentRegion.TwoLetterISORegionName;
+            }
+            catch
+            {
+                iso = "";
+            }
+        }
+
+        string name = iso;
+        try
+        {
+            if (iso.Length == 2)
+            {
+                name = new RegionInfo(iso).NativeName;
+            }
+        }
+        catch
+        {
+            // garder le code
+        }
+
+        return (iso, name, Eea.Contains(iso));
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern int GetUserGeoID(int geoClass);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetGeoInfoW(int location, int geoType, StringBuilder data, int size, ushort langId);
 }
 
 /// <summary>Un élément laissé par une application (dossier, réglage, raccourci…), à cocher ou non.</summary>
@@ -129,6 +509,9 @@ public sealed class LeftoverRow : ObservableObject
     }
 
     public LeftoverItem Item { get; }
+
+    /// <summary>L'application qui l'a laissé (désinstallation groupée), vide sinon.</summary>
+    public string Group { get; init; } = "";
 
     public bool IsSelected
     {
@@ -235,6 +618,7 @@ public sealed class AnalysisPanel : ObservableObject
     private string _name = "";
     private AppRow? _app;
     private string _backupText = "";
+    private bool _many;
 
     public AnalysisPanel(Func<AnalysisPanel, Task> remove)
     {
@@ -292,11 +676,17 @@ public sealed class AnalysisPanel : ObservableObject
     /// <summary>busy, list, clean ou done : ce que la fenêtre affiche.</summary>
     public string State => Busy ? "busy" : Result is not null ? "done" : Rows.Count == 0 ? "clean" : "list";
 
-    public string Headline => Busy ? (_kind == "phantoms" ? "Traces d'anciennes applications" : $"« {_name} »")
-        : Result is not null ? (_kind == "phantoms" ? "Nettoyage terminé" : Problems.Count == 0 ? $"« {_name} » est entièrement supprimée" : $"« {_name} » : nettoyage terminé")
+    private string Quoted => _many ? _name : $"« {_name} »";
+
+    public string Headline => Busy ? (_kind == "phantoms" ? "Traces d'anciennes applications" : Quoted)
+        : Result is not null
+            ? _kind == "phantoms" ? "Nettoyage terminé"
+            : Problems.Count == 0 ? _many ? $"{_name} sont entièrement supprimées" : $"« {_name} » est entièrement supprimée"
+            : $"{Quoted} : nettoyage terminé"
         : _kind == "phantoms"
             ? Rows.Count == 0 ? "Aucune trace trouvée" : $"{Rows.Count} trace{S(Rows.Count)} d'anciennes applications"
-            : Rows.Count == 0 ? $"« {_name} » est partie proprement" : $"« {_name} » a laissé {Rows.Count} élément{S(Rows.Count)}";
+            : Rows.Count == 0 ? _many ? $"{_name} sont parties proprement" : $"« {_name} » est partie proprement"
+            : $"{Quoted} {(_many ? "ont" : "a")} laissé {Rows.Count} élément{S(Rows.Count)}";
 
     public string SubText => Busy || Result is not null ? ""
         : Rows.Count == 0
@@ -366,10 +756,11 @@ public sealed class AnalysisPanel : ObservableObject
     private static string S(int n) => n > 1 ? "s" : "";
 
     /// <summary>Ouvre la fenêtre en mode « recherche en cours ».</summary>
-    public void Start(string kind, AppRow? app, string name, string busyText)
+    public void Start(string kind, AppRow? app, string name, string busyText, bool many = false)
     {
         _kind = kind;
         _name = name;
+        _many = many;
         App = app;
         _analysis = null;
         Rows.Clear();
@@ -383,6 +774,7 @@ public sealed class AnalysisPanel : ObservableObject
     public void Load(CleanerAnalysis analysis)
     {
         _analysis = analysis;
+        Grouped(false);
         Rows.Clear();
         foreach (var item in analysis.Items)
         {
@@ -394,6 +786,57 @@ public sealed class AnalysisPanel : ObservableObject
         Busy = false;
         RowsView.Refresh();
         RaiseAll();
+    }
+
+    /// <summary>Les restes de plusieurs applications désinstallées ensemble, rangés par application (sans doublon).</summary>
+    public void LoadMany(IReadOnlyList<(string Group, CleanerAnalysis Analysis)> parts)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var all = new List<LeftoverItem>();
+        Rows.Clear();
+        Grouped(parts.Count > 1);
+        foreach (var (group, analysis) in parts)
+        {
+            foreach (var item in analysis.Items)
+            {
+                if (!seen.Add($"{item.Kind}|{item.Path}|{item.ValueName}") || !seen.Add("id:" + item.Id))
+                {
+                    continue;
+                }
+
+                all.Add(item);
+                Rows.Add(new LeftoverRow(item, SelectionChanged) { Group = group });
+            }
+        }
+
+        _analysis = new CleanerAnalysis
+        {
+            Title = parts.Count > 1 ? $"Restes de {parts.Count} applications" : $"Restes de « {parts[0].Group} »", Items = all, TotalBytes = all.Sum(i => i.SizeBytes), StillInstalled = parts.Any(p => p.Analysis.StillInstalled),
+            Seconds = parts.Sum(p => p.Analysis.Seconds)
+        };
+        Result = null;
+        Problems.Clear();
+        Busy = false;
+        RowsView.Refresh();
+        RaiseAll();
+    }
+
+    private void Grouped(bool grouped)
+    {
+        using (RowsView.DeferRefresh())
+        {
+            RowsView.GroupDescriptions.Clear();
+            RowsView.SortDescriptions.Clear();
+            if (grouped)
+            {
+                RowsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(LeftoverRow.Group)));
+                RowsView.SortDescriptions.Add(new SortDescription(nameof(LeftoverRow.Group), ListSortDirection.Ascending));
+            }
+
+            RowsView.SortDescriptions.Add(new SortDescription(nameof(LeftoverRow.Order), ListSortDirection.Ascending));
+            RowsView.SortDescriptions.Add(new SortDescription(nameof(LeftoverRow.Confidence), ListSortDirection.Ascending));
+            RowsView.SortDescriptions.Add(new SortDescription(nameof(LeftoverRow.Display), ListSortDirection.Ascending));
+        }
     }
 
     public void SetBusy(string text)
@@ -554,6 +997,17 @@ public sealed class CleanerViewModel : ObservableObject
     private string _watchText = "";
     private DateTime _lastAppsPoll;
     private readonly List<string> _running = new();
+    private readonly DispatcherTimer _trustRefresh;
+    private string _category = "all";
+    private string _publisher = "";
+    private string _signature = "all";
+    private string _planState = "";
+    private bool _restorePoint;
+    private bool _planAbort;
+    private PlanRow? _currentPlanRow;
+    private string? _planRefused;
+    private TaskCompletionSource<bool>? _interactiveDone;
+    private bool _bulkChecking;
 
     public CleanerViewModel(MainViewModel shell)
     {
@@ -569,6 +1023,12 @@ public sealed class CleanerViewModel : ObservableObject
             _save.Stop();
             await SaveAsync();
         };
+        _trustRefresh = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _trustRefresh.Tick += (_, _) =>
+        {
+            _trustRefresh.Stop();
+            RefreshApps();
+        };
         _watch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _watch.Tick += async (_, _) =>
         {
@@ -583,8 +1043,27 @@ public sealed class CleanerViewModel : ObservableObject
         };
 
         RefreshAppsCommand = new AsyncCommand(LoadAppsAsync, () => shell.IsOnline && !AppsLoading);
-        UninstallCommand = new AsyncCommand(p => UninstallAsync(p as AppRow ?? SelectedApp), p => (p as AppRow ?? SelectedApp)?.CanAct == true && !IsWatching && !IsBusy);
-        OpenLocationCommand = new RelayCommand(OpenLocation, () => SelectedApp?.HasLocation == true);
+        UninstallCommand = new AsyncCommand(p => UninstallAsync(p as AppRow ?? SelectedApp),
+            p => (p as AppRow ?? SelectedApp)?.CanAct == true && !IsWatching && !IsBusy && PlanState != "running");
+        UninstallSelectedCommand = new AsyncCommand(() => OpenPlanAsync(Apps.Where(a => a.IsChecked).ToList()), () => SelectedCount > 0 && !IsWatching && !IsBusy && PlanState != "running");
+        SelectVisibleCommand = new RelayCommand(SelectVisible);
+        ClearSelectionCommand = new RelayCommand(ClearSelection);
+        AnalyzeAppCommand = new AsyncCommand(p => p is AppRow a ? AnalyzeAsync(a, afterUninstall: false) : Task.CompletedTask, p => p is AppRow && !IsBusy && !IsWatching);
+        CopyInfoCommand = new RelayCommand(CopyInfo);
+        CollapseAllCommand = new RelayCommand(() =>
+        {
+            foreach (var a in Apps)
+            {
+                a.Collapse();
+            }
+        });
+        StartPlanCommand = new AsyncCommand(RunPlanAsync, () => PlanState == "confirm");
+        StopPlanCommand = new RelayCommand(() =>
+        {
+            _planAbort = true;
+            OnPropertyChanged(nameof(PlanStopping));
+        }, () => PlanState == "running" && !_planAbort);
+        OpenLocationCommand = new RelayCommand(p => OpenLocation(p as AppRow ?? SelectedApp), p => (p as AppRow ?? SelectedApp)?.HasLocation == true);
         WatchFindNowCommand = new AsyncCommand(() => FinishWatchAsync(force: true), () => IsWatching);
         WatchStopCommand = new RelayCommand(StopWatch, () => IsWatching);
         PhantomsCommand = new AsyncCommand(PhantomsAsync, () => (shell.IsOnline || shell.DemoMode) && !Running("phantoms"));
@@ -615,11 +1094,34 @@ public sealed class CleanerViewModel : ObservableObject
 
     public IReadOnlyList<Pick<string>> AppSortChoices { get; } = new[]
     {
-        new Pick<string>("name", "Nom"), new Pick<string>("size", "Taille"), new Pick<string>("date", "Date d'installation")
+        new Pick<string>("name", "Par nom"), new Pick<string>("size", "Les plus volumineuses"), new Pick<string>("date", "Les plus récentes"),
+        new Pick<string>("publisher", "Par éditeur")
+    };
+
+    public IReadOnlyList<Pick<string>> SignatureChoices { get; } = new[]
+    {
+        new Pick<string>("all", "Toutes les signatures"), new Pick<string>("signed", "Signées"), new Pick<string>("unsigned", "Non signées")
+    };
+
+    /// <summary>Rubriques du rail de gauche, avec leur nombre d'applications.</summary>
+    public IReadOnlyList<CategoryItem> Categories { get; } = new[]
+    {
+        new CategoryItem("all", "Toutes", "\uE71D"), new CategoryItem("programs", "Programmes", "\uECAA"), new CategoryItem("store", "Microsoft Store", "\uE719"),
+        new CategoryItem("windows", "Intégrées à Windows", "\uE770"), new CategoryItem("runtime", "Bibliothèques", "\uE943"), new CategoryItem("drivers", "Pilotes", "\uE772"),
+        new CategoryItem("broken", "Cassées", "\uE7BA"), new CategoryItem("recent", "Récentes", "\uE823"), new CategoryItem("large", "Volumineuses", "\uEDA2"),
+        new CategoryItem("protected", "Protégées", "\uE72E"), new CategoryItem("system", "Composants système", "\uE9F5")
     };
 
     public ICommand RefreshAppsCommand { get; }
     public ICommand UninstallCommand { get; }
+    public ICommand UninstallSelectedCommand { get; }
+    public ICommand SelectVisibleCommand { get; }
+    public ICommand ClearSelectionCommand { get; }
+    public ICommand AnalyzeAppCommand { get; }
+    public ICommand CopyInfoCommand { get; }
+    public ICommand CollapseAllCommand { get; }
+    public ICommand StartPlanCommand { get; }
+    public ICommand StopPlanCommand { get; }
     public ICommand OpenLocationCommand { get; }
     public ICommand WatchFindNowCommand { get; }
     public ICommand WatchStopCommand { get; }
@@ -639,11 +1141,11 @@ public sealed class CleanerViewModel : ObservableObject
     public ICommand CloseSheetCommand { get; }
     public ICommand ResetSettingsCommand { get; }
 
-    /// <summary>apps, junk ou force.</summary>
+    /// <summary>apps, junk, force ou guide.</summary>
     public string Tab
     {
         get => _tab;
-        set => Set(ref _tab, value is "apps" or "junk" or "force" ? value : "apps");
+        set => Set(ref _tab, value is "apps" or "junk" or "force" or "guide" ? value : "apps");
     }
 
     /// <summary>Fenêtre ouverte par-dessus la page : analysis, vault, settings (vide = aucune).</summary>
@@ -663,9 +1165,9 @@ public sealed class CleanerViewModel : ObservableObject
 
     private void CloseSheet()
     {
-        if (Sheet == "analysis" && Analysis.Busy)
+        if ((Sheet == "analysis" && Analysis.Busy) || (Sheet == "plan" && PlanState == "running"))
         {
-            return; // une recherche ou une suppression est en cours : on la laisse finir
+            return; // une désinstallation, une recherche ou une suppression est en cours : on la laisse finir
         }
 
         Sheet = "";
@@ -816,6 +1318,205 @@ public sealed class CleanerViewModel : ObservableObject
     public string AppsSummary => Apps.Count == 0 ? ""
         : $"{Apps.Count:N0} application{(Apps.Count > 1 ? "s" : "")} · {BytesConverter.Format(Apps.Sum(a => a.SizeBytes))}";
 
+    private static string N(int n) => n.ToString("N0", Res.Fr);
+    private int ListedCount => Apps.Count(a => !a.IsHidden);
+    public string AppsTabText => Apps.Count == 0 ? "Applications" : $"Applications ({N(ListedCount)})";
+    public string StatApps => N(ListedCount);
+    public string StatSize => BytesConverter.Format(Apps.Where(a => !a.IsHidden).Sum(a => a.SizeBytes));
+    public string StatBroken => N(Apps.Count(a => a.Orphan && !a.IsHidden));
+    public string StatProtected => N(Apps.Count(a => a.Protected && !a.IsHidden));
+    public bool HasBroken => Apps.Any(a => a.Orphan && !a.IsHidden);
+
+    public string HeroTitle => Apps.Count == 0 ? "Vos applications"
+        : HasBroken ? $"{N(ListedCount)} applications, dont {StatBroken} cassée{(Apps.Count(a => a.Orphan && !a.IsHidden) > 1 ? "s" : "")}"
+        : $"{N(ListedCount)} applications installées";
+
+    /// <summary>Rubrique choisie dans le rail (all, programs, store, windows, runtime, drivers, broken, recent, large, protected, system).</summary>
+    public string Category
+    {
+        get => _category;
+        set
+        {
+            if (Set(ref _category, value ?? "all"))
+            {
+                RefreshApps();
+                OnPropertyChanged(nameof(CategoryTitle));
+                OnPropertyChanged(nameof(CategoryHint));
+            }
+        }
+    }
+
+    public string CategoryTitle => Categories.FirstOrDefault(c => c.Key == _category)?.Label ?? "Toutes";
+
+    public string CategoryHint => _category switch
+    {
+        "programs" => "Les logiciels installés depuis un fichier d'installation.",
+        "store" => "Les applications installées depuis le Microsoft Store.",
+        "windows" => "Livrées avec Windows. Celles qui ne sont pas indispensables peuvent être retirées, avec précaution.",
+        "runtime" => "Des bibliothèques dont d'autres logiciels ont besoin pour démarrer. Les plus importantes sont protégées.",
+        "drivers" => "Ils font fonctionner votre matériel : Rempart les protège.",
+        "broken" => "Leur programme de désinstallation a disparu : Rempart peut supprimer ce qu'il en reste.",
+        "recent" => "Installées ces 30 derniers jours : pratique pour retrouver un logiciel arrivé avec un autre.",
+        "large" => "Plus de 1 Go chacune : c'est là que se cache l'espace disque.",
+        "protected" => "Ce dont Windows a besoin pour fonctionner : Rempart refuse de le retirer.",
+        "system" => "Les composants internes que Windows et les logiciels installent pour eux-mêmes ; Windows les cache de sa propre liste. Affichés pour information.",
+        _ => "Tout ce qui est installé, hors composants internes de Windows."
+    };
+
+    /// <summary>Éditeurs présents, du plus fréquent au plus rare (« » = tous).</summary>
+    public ObservableCollection<Pick<string>> Publishers { get; } = new();
+
+    public string Publisher
+    {
+        get => _publisher;
+        set
+        {
+            if (Set(ref _publisher, value ?? ""))
+            {
+                RefreshApps();
+            }
+        }
+    }
+
+    /// <summary>all, signed ou unsigned.</summary>
+    public string Signature
+    {
+        get => _signature;
+        set
+        {
+            if (Set(ref _signature, value ?? "all"))
+            {
+                RefreshApps();
+            }
+        }
+    }
+
+    public int SelectedCount => Apps.Count(a => a.IsChecked);
+    public bool HasSelection => SelectedCount > 0;
+
+    public string SelectionText
+    {
+        get
+        {
+            int n = SelectedCount;
+            long bytes = Apps.Where(a => a.IsChecked).Sum(a => a.SizeBytes);
+            return $"{n} application{(n > 1 ? "s" : "")} sélectionnée{(n > 1 ? "s" : "")}" + (bytes > 0 ? $" · {BytesConverter.Format(bytes)}" : "");
+        }
+    }
+
+    private void RaiseSelection()
+    {
+        OnPropertyChanged(nameof(SelectedCount));
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(SelectionText));
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void SelectVisible()
+    {
+        _bulkChecking = true;
+        foreach (var a in AppsView.Cast<AppRow>())
+        {
+            a.IsChecked = a.CanAct;
+        }
+
+        _bulkChecking = false;
+        RaiseSelection();
+    }
+
+    private void ClearSelection()
+    {
+        _bulkChecking = true;
+        foreach (var a in Apps)
+        {
+            a.IsChecked = false;
+        }
+
+        _bulkChecking = false;
+        RaiseSelection();
+    }
+
+    private void OnRowNotify(AppRow row, string what)
+    {
+        switch (what)
+        {
+            case "checked" when !_bulkChecking:
+                RaiseSelection();
+                break;
+            case "expanded":
+                foreach (var other in Apps)
+                {
+                    if (!ReferenceEquals(other, row))
+                    {
+                        other.Collapse();
+                    }
+                }
+
+                SelectedApp = row;
+                break;
+            case "icon":
+                LendIcon(row);
+                break;
+            case "trust" when _signature != "all":
+                _trustRefresh.Stop();
+                _trustRefresh.Start();
+                break;
+        }
+    }
+
+    /// <summary>Prête l'icône d'une application aux composants de sa famille qui n'en ont pas (runtimes, bibliothèques).</summary>
+    private void LendIcon(AppRow donor)
+    {
+        if (!donor.HasOwnIcon || donor.Icon is not { } image)
+        {
+            return;
+        }
+
+        foreach (var row in Apps)
+        {
+            if (!row.HasIcon && row.CanBorrowFrom(donor))
+            {
+                row.BorrowIcon(image);
+            }
+        }
+    }
+
+    private void UpdateCounts()
+    {
+        foreach (var c in Categories)
+        {
+            c.Count = Apps.Count(a => a.InCategory(c.Key));
+        }
+
+        string keep = _publisher;
+        if (Publishers.Count == 0)
+        {
+            Publishers.Add(new Pick<string>("", "Tous les éditeurs"));
+        }
+
+        for (int i = Publishers.Count - 1; i >= 1; i--)
+        {
+            Publishers.RemoveAt(i);
+        }
+
+        foreach (var g in Apps.Where(a => a.Publisher.Length > 0).GroupBy(a => a.Publisher, StringComparer.OrdinalIgnoreCase)
+                     .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase))
+        {
+            Publishers.Add(new Pick<string>(g.Key, $"{g.Key} ({g.Count()})"));
+        }
+
+        _publisher = Publishers.Any(p => string.Equals(p.Value, keep, StringComparison.OrdinalIgnoreCase)) ? keep : "";
+        OnPropertyChanged(nameof(Publisher));
+        foreach (string p in new[]
+                 {
+                     nameof(AppsTabText), nameof(StatApps), nameof(StatSize), nameof(StatBroken), nameof(StatProtected), nameof(HasBroken), nameof(HeroTitle),
+                     nameof(AppsSummary)
+                 })
+        {
+            OnPropertyChanged(p);
+        }
+    }
+
     public AppRow? SelectedApp
     {
         get => _selectedApp;
@@ -840,13 +1541,20 @@ public sealed class CleanerViewModel : ObservableObject
 
     private bool MatchesApp(AppRow r)
     {
+        if (!r.InCategory(_category) || (_publisher.Length > 0 && !string.Equals(r.Publisher, _publisher, StringComparison.OrdinalIgnoreCase)) ||
+            (_signature == "signed" && !r.IsSigned) || (_signature == "unsigned" && !r.IsUnsigned))
+        {
+            return false;
+        }
+
         if (string.IsNullOrWhiteSpace(Search))
         {
             return true;
         }
 
         string q = Search.Trim();
-        return r.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Publisher.Contains(q, StringComparison.OrdinalIgnoreCase);
+        return r.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Publisher.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+               (r.App.InstallLocation?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
     }
 
     private void ApplyAppSort()
@@ -861,6 +1569,9 @@ public sealed class CleanerViewModel : ObservableObject
                     break;
                 case "date":
                     AppsView.SortDescriptions.Add(new SortDescription(nameof(AppRow.InstallSort), ListSortDirection.Descending));
+                    break;
+                case "publisher":
+                    AppsView.SortDescriptions.Add(new SortDescription(nameof(AppRow.PublisherSort), ListSortDirection.Ascending));
                     break;
             }
 
@@ -891,105 +1602,434 @@ public sealed class CleanerViewModel : ObservableObject
     private void SetApps(IEnumerable<InstalledApp> list, bool loadIconsNow = false)
     {
         string? keep = SelectedApp?.Id;
+        var checkedIds = Apps.Where(a => a.IsChecked).Select(a => a.Id).ToHashSet();
+        string? open = Apps.FirstOrDefault(a => a.IsExpanded)?.Id;
         Apps.Clear();
         foreach (var a in list)
         {
-            Apps.Add(new AppRow(a, loadIconsNow));
+            var row = new AppRow(a, loadIconsNow, OnRowNotify);
+            if (checkedIds.Contains(a.Id))
+            {
+                row.SetChecked(true);
+            }
+
+            if (a.Id == open)
+            {
+                row.ExpandSilently();
+            }
+
+            Apps.Add(row);
+        }
+
+        foreach (var donor in Apps.Where(a => a.HasOwnIcon).ToList())
+        {
+            LendIcon(donor);
         }
 
         SelectedApp = keep is null ? null : Apps.FirstOrDefault(a => a.Id == keep);
+        UpdateCounts();
         RefreshApps();
-        OnPropertyChanged(nameof(AppsSummary));
+        RaiseSelection();
     }
 
-    private void OpenLocation()
+    /// <summary>Captures : charge un inventaire réel (fichier JSON du service) avec ses icônes, lues immédiatement.</summary>
+    internal void LoadSnapshotApps(IEnumerable<InstalledApp> list)
     {
-        if (SelectedApp?.Location is { } dir && Directory.Exists(dir))
+        _loaded = true;
+        _appsLoaded = true;
+        SetApps(list, loadIconsNow: true);
+    }
+
+    private void OpenLocation(AppRow? app)
+    {
+        if (app?.Location is { } dir && Directory.Exists(dir))
         {
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
         }
     }
 
+    private void CopyInfo(object? p)
+    {
+        if ((p as AppRow ?? SelectedApp) is not { } a)
+        {
+            return;
+        }
+
+        string text = string.Join(Environment.NewLine, a.Name, $"Éditeur : {a.PublisherText}", $"Version : {a.VersionText}", $"Installée le : {a.DateLongText}",
+            $"Taille : {a.SizeLongText}", $"Signature : {a.SignatureText} ({a.SignerText})", $"Dossier : {a.LocationText}", $"Désinstallation : {a.CommandText}",
+            $"Registre : {a.RegistryText}");
+        System.Windows.Clipboard.SetText(text);
+        _shell.ShowToast("Informations copiées", a.Name, Severity.Low);
+    }
+
     // ------------------------------------------------------------------ Désinstallation
 
-    private async Task UninstallAsync(AppRow? app)
+    private Task UninstallAsync(AppRow? app) => app is null ? Task.CompletedTask : OpenPlanAsync(new[] { app });
+
+    /// <summary>Comment une application sera retirée : par le service (silencieuse, Store, Edge), par son assistant, ou restes seulement.</summary>
+    private string MethodOf(AppRow a) => a.Orphan ? "orphan" : a.IsEdge ? "edge" : a.IsStore ? "store" : PreferQuiet && a.CanQuiet ? "quiet" : "interactive";
+
+    /// <summary>Ouvre la fenêtre de confirmation : ce qui sera retiré, comment, les précautions, le point de restauration.</summary>
+    private async Task OpenPlanAsync(IReadOnlyList<AppRow> apps)
     {
-        if (app is null)
+        var refused = apps.Where(a => !a.CanAct).ToList();
+        var list = apps.Where(a => a.CanAct).Distinct().ToList();
+        if (list.Count == 0)
+        {
+            if (refused.FirstOrDefault() is { } p)
+            {
+                _shell.ShowToast("Désinstallation impossible", p.App.ProtectedReason ?? "Windows a besoin de ce programme.", Severity.Medium);
+            }
+
+            return;
+        }
+
+        if (list.Count == 1 && list[0].Orphan)
+        {
+            await AnalyzeAsync(list[0], afterUninstall: false);
+            return;
+        }
+
+        PlanRows.Clear();
+        foreach (var a in list.OrderBy(a => MethodOf(a) == "interactive" ? 1 : 0).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            PlanRows.Add(new PlanRow(a, MethodOf(a)));
+        }
+
+        _planRefused = refused.Count == 0 ? null
+            : refused.Count == 1 ? $"« {refused[0].Name} » est protégée : elle reste en place."
+            : $"{refused.Count} applications protégées restent en place.";
+        RestorePoint = list.Any(a => a.IsEdge || a.HasRisk || a.Shared || a.Kind is "windows" or "runtime");
+        _planAbort = false;
+        _currentPlanRow = null;
+        PlanState = "confirm";
+        Sheet = "plan";
+    }
+
+    public ObservableCollection<PlanRow> PlanRows { get; } = new();
+
+    /// <summary>confirm, running ou done.</summary>
+    public string PlanState
+    {
+        get => _planState;
+        private set
+        {
+            _planState = value;
+            RaisePlan();
+        }
+    }
+
+    public bool RestorePoint
+    {
+        get => _restorePoint;
+        set => Set(ref _restorePoint, value);
+    }
+
+    public PlanRow? CurrentPlanRow => _currentPlanRow;
+    public bool PlanStopping => _planAbort;
+    public string? PlanRefused => _planRefused;
+    public bool PlanHasEdge => PlanRows.Any(r => r.App.IsEdge);
+    public AppRow? PlanEdge => PlanRows.FirstOrDefault(r => r.App.IsEdge)?.App;
+
+    public IReadOnlyList<string> PlanRisks => PlanRows
+        .Where(r => !r.App.IsEdge && (r.App.HasRisk || r.App.Shared))
+        .Select(r => $"{r.App.Name} : {(r.App.HasRisk ? r.App.RiskText : r.App.App.SharedReason ?? "d'autres programmes en ont peut-être besoin.")}")
+        .ToList();
+
+    public bool HasPlanRisks => PlanRisks.Count > 0;
+
+    public string PlanTitle => PlanState switch
+    {
+        "running" => PlanRows.Count == 1 ? $"Désinstallation de « {PlanRows[0].App.Name} »…" : "Désinstallation en cours…",
+        "done" => "Désinstallation terminée",
+        _ => PlanRows.Count == 1
+            ? PlanRows[0].App.IsEdge ? "Désinstaller Microsoft Edge ?" : $"Désinstaller « {PlanRows[0].App.Name} » ?"
+            : $"Désinstaller {PlanRows.Count} applications ?"
+    };
+
+    public string PlanText
+    {
+        get
+        {
+            if (PlanState == "running")
+            {
+                int done = PlanRows.Count(r => r.Status is "done" or "failed" or "skipped");
+                return IsWatching
+                    ? WatchText
+                    : $"{done} sur {PlanRows.Count} terminée{(done > 1 ? "s" : "")}. Vous pouvez continuer à utiliser le PC.";
+            }
+
+            if (PlanState == "done")
+            {
+                return "Certaines applications n'ont pas été désinstallées : le détail est ci-dessous.";
+            }
+
+            int quiet = PlanRows.Count(r => r.ViaService);
+            int interactive = PlanRows.Count(r => r.Method == "interactive");
+            if (PlanRows.Count == 1)
+            {
+                return PlanRows[0].App.MethodText;
+            }
+
+            var parts = new List<string>();
+            if (quiet > 0)
+            {
+                parts.Add(quiet == 1 ? "1 se désinstalle en silence, sans fenêtre" : $"{quiet} se désinstallent en silence, sans fenêtre");
+            }
+
+            if (interactive > 0)
+            {
+                parts.Add(interactive == 1 ? "1 ouvrira son assistant, à la fin" : $"{interactive} ouvriront leur assistant, l'une après l'autre, à la fin");
+            }
+
+            return string.Join(" ; ", parts) + ". Rempart cherchera ensuite ce qu'elles laissent, en un seul bilan.";
+        }
+    }
+
+    public string EdgeRegionText
+    {
+        get
+        {
+            var (iso, name, inEea) = WindowsRegion.Current();
+            return iso.Length != 2 ? "Région de Windows inconnue : si Microsoft refuse, Edge reste en place et rien n'est modifié."
+                : inEea ? $"Région de Windows : {name}, dans l'Espace économique européen. Microsoft autorise ce retrait."
+                : $"Région de Windows : {name}, hors de l'Espace économique européen. Edge refusera sans doute de se désinstaller ; Rempart ne force pas ce refus.";
+        }
+    }
+
+    public bool EdgeRegionOk => WindowsRegion.Current().InEea;
+
+    public string PlanStartText => PlanRows.Count == 1 ? PlanRows[0].App.IsEdge ? "Désinstaller Edge" : "Désinstaller" : $"Désinstaller les {PlanRows.Count}";
+
+    private void RaisePlan()
+    {
+        foreach (string p in new[]
+                 {
+                     nameof(PlanState), nameof(PlanTitle), nameof(PlanText), nameof(PlanHasEdge), nameof(PlanEdge), nameof(PlanRisks), nameof(HasPlanRisks), nameof(PlanStartText),
+                     nameof(PlanRefused), nameof(CurrentPlanRow), nameof(PlanStopping), nameof(EdgeRegionText), nameof(EdgeRegionOk)
+                 })
+        {
+            OnPropertyChanged(p);
+        }
+
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private Task<CleanerUninstallOutcome?> UninstallViaServiceAsync(AppRow app, bool restorePoint, bool prepareOnly) =>
+        RunJobAsync<CleanerUninstallOutcome>("uninstall", IpcCommands.CleanerUninstall, new CleanerUninstallRequest(app.Id, restorePoint, prepareOnly));
+
+    /// <summary>
+    /// Déroule le plan : d'abord les désinstallations silencieuses (service), puis les assistants, un par un. Un seul point de restauration
+    /// est créé, avant la première. Les restes de toutes les applications retirées sont ensuite réunis dans un seul bilan.
+    /// </summary>
+    private async Task RunPlanAsync()
+    {
+        if (PlanState != "confirm")
         {
             return;
         }
 
-        if (app.Protected)
+        PlanState = "running";
+        bool needPoint = RestorePoint;
+        bool pointDone = false;
+        var finished = new List<PlanRow>();
+        foreach (var row in PlanRows.ToList())
         {
-            _shell.ShowToast("Désinstallation impossible", app.App.ProtectedReason ?? "Windows a besoin de ce programme.", Severity.Medium);
-            return;
-        }
+            if (_planAbort)
+            {
+                row.Mark("skipped", "Non lancée");
+                continue;
+            }
 
-        if (app.Orphan)
-        {
-            await AnalyzeAsync(app, afterUninstall: false);
-            return;
-        }
+            _currentPlanRow = row;
+            RaisePlan();
+            if (_shell.DemoMode)
+            {
+                row.Mark("done", "Désinstallée");
+                finished.Add(row);
+                continue;
+            }
 
-        bool viaService = app.IsStore || (PreferQuiet && app.CanQuiet);
-        string shared = app.Shared ? $"\n\nAttention : {app.App.SharedReason ?? "d'autres programmes en ont peut-être besoin."}" : "";
-        string how = viaService
-            ? "Rempart la désinstalle, puis recherche ce qu'elle laisse derrière elle (fichiers, réglages, raccourcis)."
-            : "Son programme de désinstallation va s'ouvrir : suivez ses étapes. Rempart recherchera ensuite ce qu'elle laisse derrière elle.";
-        if (!await _shell.ConfirmAsync($"Désinstaller « {app.Name} » ?", how + shared, "Désinstaller"))
-        {
-            return;
-        }
-
-        if (_shell.DemoMode)
-        {
-            OpenAnalysis("leftovers", app, app.Name, "");
-            Analysis.Load(DemoAnalysis(app.Name));
-            return;
-        }
-
-        if (viaService)
-        {
-            OpenAnalysis("leftovers", app, app.Name, $"Désinstallation de « {app.Name} »…");
-            CleanerUninstallOutcome? outcome = null;
             try
             {
-                outcome = await RunJobAsync<CleanerUninstallOutcome>("uninstall", IpcCommands.CleanerUninstall, new CleanerUninstallRequest(app.Id));
-            }
-            finally
-            {
-                if (outcome?.Ok != true)
+                if (row.Method == "orphan")
                 {
-                    Analysis.StopBusy();
-                    Sheet = "";
+                    row.Mark("done", "Ses restes vont être recherchés");
+                    finished.Add(row);
+                    continue;
+                }
+
+                if (row.Method == "interactive")
+                {
+                    if (needPoint && !pointDone)
+                    {
+                        row.Mark("running", "Création d'un point de restauration…");
+                        var prep = await UninstallViaServiceAsync(row.App, restorePoint: true, prepareOnly: true);
+                        if (prep is { RestorePointFailed: true })
+                        {
+                            if (!await ContinueWithoutPointAsync(prep))
+                            {
+                                row.Mark("skipped", "Annulée : pas de point de restauration");
+                                _planAbort = true;
+                                continue;
+                            }
+
+                            needPoint = false;
+                        }
+                        else
+                        {
+                            pointDone = prep?.Ok == true;
+                        }
+                    }
+
+                    row.Mark("running", "Son assistant est ouvert : suivez ses étapes");
+                    RaisePlan();
+                    bool? ended = await RunInteractiveAsync(row.App);
+                    if (ended == true)
+                    {
+                        row.Mark("done", "Terminée");
+                        finished.Add(row);
+                    }
+                    else
+                    {
+                        row.Mark(ended is null ? "failed" : "skipped", ended is null ? "Son programme de désinstallation n'a pas pu s'ouvrir" : "Passée");
+                    }
+
+                    continue;
+                }
+
+                bool wantPoint = needPoint && !pointDone;
+                row.Mark("running", wantPoint ? "Point de restauration, puis désinstallation…" : "Désinstallation…");
+                var outcome = await UninstallViaServiceAsync(row.App, wantPoint, prepareOnly: false);
+                if (outcome is { RestorePointFailed: true })
+                {
+                    if (!await ContinueWithoutPointAsync(outcome))
+                    {
+                        row.Mark("skipped", "Annulée : pas de point de restauration");
+                        _planAbort = true;
+                        continue;
+                    }
+
+                    needPoint = false;
+                    row.Mark("running", "Désinstallation…");
+                    outcome = await UninstallViaServiceAsync(row.App, false, prepareOnly: false);
+                }
+                else if (wantPoint && outcome?.Ok == true)
+                {
+                    pointDone = true;
+                }
+
+                if (outcome?.Ok == true)
+                {
+                    row.Analysis = outcome.Analysis;
+                    row.Mark("done", "Désinstallée");
+                    finished.Add(row);
+                }
+                else
+                {
+                    row.Mark("failed", outcome?.Message is { Length: > 0 } m ? m : "La désinstallation n'a pas abouti.");
+                }
+            }
+            catch (Exception ex)
+            {
+                row.Mark("failed", ex.Message);
+            }
+        }
+
+        _currentPlanRow = null;
+        var failed = PlanRows.Where(r => r.Status == "failed").ToList();
+        if (!_shell.DemoMode)
+        {
+            await LoadAppsAsync();
+        }
+
+        if (finished.Count == 0)
+        {
+            PlanState = "done";
+            return;
+        }
+
+        if (failed.Count > 0)
+        {
+            _shell.ShowToast(failed.Count == 1 ? $"« {failed[0].App.Name} » n'a pas été désinstallée" : $"{failed.Count} applications n'ont pas été désinstallées",
+                failed[0].StatusText, Severity.Medium);
+        }
+
+        PlanState = "";
+        ClearSelection();
+        await AnalyzeFinishedAsync(finished);
+    }
+
+    /// <summary>Le point de restauration n'a pas pu être créé : rien n'a été retiré. Continuer sans ?</summary>
+    private Task<bool> ContinueWithoutPointAsync(CleanerUninstallOutcome outcome) =>
+        _shell.ConfirmAsync("Point de restauration impossible",
+            $"{outcome.RestorePointText ?? outcome.Message} Rien n'a été retiré. Voulez-vous continuer sans point de restauration ?", "Continuer sans");
+
+    private async Task<bool?> RunInteractiveAsync(AppRow app)
+    {
+        var done = new TaskCompletionSource<bool>();
+        _interactiveDone = done;
+        if (!StartInteractive(app))
+        {
+            _interactiveDone = null;
+            return null;
+        }
+
+        bool result = await done.Task;
+        _interactiveDone = null;
+        return result;
+    }
+
+    /// <summary>Cherche ce que les applications retirées ont laissé, et réunit tout dans la fenêtre des restes.</summary>
+    private async Task AnalyzeFinishedAsync(IReadOnlyList<PlanRow> finished)
+    {
+        string name = finished.Count == 1 ? finished[0].App.Name : $"Les {finished.Count} applications";
+        OpenAnalysis("leftovers", finished.Count == 1 ? finished[0].App : null, name,
+            finished.Count == 1 ? $"Recherche de ce que « {name} » a laissé…" : "Recherche de ce qu'elles ont laissé…", many: finished.Count > 1);
+        var parts = new List<(string Group, CleanerAnalysis Analysis)>();
+        foreach (var row in finished)
+        {
+            CleanerAnalysis? analysis = row.Analysis;
+            if (analysis is null)
+            {
+                if (_shell.DemoMode)
+                {
+                    analysis = DemoAnalysis(row.App.Name);
+                }
+                else
+                {
+                    try
+                    {
+                        analysis = await RunJobAsync<CleanerAnalysis>("analyze", IpcCommands.CleanerAnalyze, new CleanerAppRequest(row.App.Id, true));
+                    }
+                    catch (Exception ex)
+                    {
+                        _shell.ShowToast($"Restes de « {row.App.Name} »", ex.Message, Severity.Medium);
+                    }
                 }
             }
 
-            if (outcome is null)
+            if (analysis is not null)
             {
-                return;
+                parts.Add((row.App.Name, analysis));
             }
+        }
 
-            if (!outcome.Ok)
-            {
-                _shell.ShowToast($"« {app.Name} » n'a pas été désinstallée", outcome.Message, Severity.Medium);
-                return;
-            }
-
-            await LoadAppsAsync();
-            if (outcome.Analysis is { } found)
-            {
-                Analysis.Load(found);
-            }
-            else
-            {
-                await AnalyzeAsync(app, afterUninstall: true);
-            }
-
+        if (parts.Count == 0)
+        {
+            Analysis.StopBusy();
+            Sheet = "";
             return;
         }
 
-        StartInteractive(app);
+        if (parts.Count == 1 && finished.Count == 1)
+        {
+            Analysis.Load(parts[0].Analysis);
+        }
+        else
+        {
+            Analysis.LoadMany(parts);
+        }
     }
 
     /// <summary>Découpe la commande de désinstallation du registre en programme + arguments (guillemets absents, MSI…).</summary>
@@ -1033,13 +2073,13 @@ public sealed class CleanerViewModel : ObservableObject
         return space < 0 ? (cmd, "") : (cmd[..space], cmd[(space + 1)..].Trim());
     }
 
-    private void StartInteractive(AppRow app)
+    private bool StartInteractive(AppRow app)
     {
         var parsed = ParseUninstall(app.App);
         if (parsed is null)
         {
             _shell.ShowToast("Pas de programme de désinstallation", "Cette application n'en indique aucun. Rempart peut quand même supprimer ce qu'elle a laissé.", Severity.Medium);
-            return;
+            return false;
         }
 
         try
@@ -1049,15 +2089,21 @@ public sealed class CleanerViewModel : ObservableObject
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
             _shell.ShowToast("Désinstallation annulée", "L'autorisation administrateur a été refusée.", Severity.Low);
-            return;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _shell.ShowToast("Désinstallation impossible", ex.Message, Severity.Medium);
+            return false;
         }
 
         _watchApp = app;
         _watchStarted = DateTime.UtcNow;
         _watchExited = null;
-        WatchText = "Suivez les étapes de son programme de désinstallation. Rempart attend qu'il ait fini pour rechercher ce qui reste.";
+        WatchText = $"Suivez les étapes du programme de désinstallation de « {app.Name} ». Rempart attend qu'il ait fini pour passer à la suite.";
         RaiseWatch();
         _watch.Start();
+        return true;
     }
 
     public bool IsWatching => _watchApp is not null;
@@ -1067,7 +2113,13 @@ public sealed class CleanerViewModel : ObservableObject
     public string WatchText
     {
         get => _watchText;
-        private set => Set(ref _watchText, value);
+        private set
+        {
+            if (Set(ref _watchText, value))
+            {
+                OnPropertyChanged(nameof(PlanText));
+            }
+        }
     }
 
     private void RaiseWatch()
@@ -1075,6 +2127,7 @@ public sealed class CleanerViewModel : ObservableObject
         OnPropertyChanged(nameof(IsWatching));
         OnPropertyChanged(nameof(WatchApp));
         OnPropertyChanged(nameof(WatchTitle));
+        OnPropertyChanged(nameof(PlanText));
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -1129,7 +2182,7 @@ public sealed class CleanerViewModel : ObservableObject
         if (_watchExited is { } exited && DateTime.UtcNow - exited > TimeSpan.FromSeconds(12))
         {
             WatchText = "Le programme de désinstallation s'est fermé, mais l'application est toujours là : il a peut-être été annulé. " +
-                        "Cliquez sur « J'ai terminé » pour rechercher ce qui reste.";
+                        "Cliquez sur « J'ai terminé » pour passer à la suite, ou « Passer » pour la laisser.";
         }
 
         if (DateTime.UtcNow - _watchStarted > TimeSpan.FromMinutes(45))
@@ -1138,41 +2191,40 @@ public sealed class CleanerViewModel : ObservableObject
         }
     }
 
-    private async Task FinishWatchAsync(bool force)
+    /// <summary>L'assistant a fini (l'application a disparu) ou vous avez cliqué « J'ai terminé » : le plan passe à la suite.</summary>
+    private Task FinishWatchAsync(bool force)
     {
-        var app = _watchApp;
-        if (app is null)
+        if (_watchApp is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         _watch.Stop();
         _watchApp = null;
         _watchProcess = null;
         RaiseWatch();
-        await AnalyzeAsync(app, afterUninstall: true);
-        if (force)
-        {
-            await LoadAppsAsync();
-        }
+        _interactiveDone?.TrySetResult(true);
+        return Task.CompletedTask;
     }
 
+    /// <summary>« Passer » : l'application reste installée, le plan continue.</summary>
     private void StopWatch()
     {
         _watch.Stop();
         _watchApp = null;
         _watchProcess = null;
         RaiseWatch();
+        _interactiveDone?.TrySetResult(false);
     }
 
     // ------------------------------------------------------------------ Ce qu'une application a laissé
 
-    private void OpenAnalysis(string kind, AppRow? app, string name, string busyText)
+    private void OpenAnalysis(string kind, AppRow? app, string name, string busyText, bool many = false)
     {
         Analysis.BackupText = Backup
             ? $"Une sauvegarde est gardée {_s.VaultDays} jour{(_s.VaultDays > 1 ? "s" : "")} : tout peut être remis en place."
             : "Sauvegarde désactivée : la suppression sera définitive.";
-        Analysis.Start(kind, app, name, busyText);
+        Analysis.Start(kind, app, name, busyText, many);
         Sheet = "analysis";
     }
 
@@ -1766,15 +2818,48 @@ public sealed class CleanerViewModel : ObservableObject
             DemoApp("Ancien lecteur vidéo", "VideoSoft", "3.2.1", 327_000_000, -900, Path.Combine(sys, "imageres.dll"), -1005),
             DemoApp("Discord", "Discord Inc.", "1.0.9170", 412_000_000, -60, Path.Combine(sys, "imageres.dll"), -1029),
             DemoApp("Jeu de course 2", "Studio Vroum", "1.4", 48_300_000_000, -5, Path.Combine(sys, "imageres.dll"), -186),
-            DemoApp("Microsoft Edge", "Microsoft Corporation", "131.0.2903", 720_000_000, -10, edge, 0, prot: true),
-            DemoApp("Microsoft Visual C++ 2015-2022 Redistributable (x64)", "Microsoft Corporation", "14.40.33810", 25_000_000, -200, Path.Combine(sys, "imageres.dll"), -109, shared: true),
+            DemoApp("Microsoft Edge", "Microsoft Corporation", "131.0.2903", 720_000_000, -10, edge, 0, kind: "windows", special: "edge",
+                risk: "WebView2, dont Windows a besoin, est conservé, ainsi que son outil de mise à jour.\n" +
+                      "Certaines fonctions de Windows ouvrent encore Edge (Widgets, Copilot, liens de l'aide) : elles utiliseront votre autre navigateur ou ne s'ouvriront plus.\n" +
+                      "Une grande mise à jour de Windows peut le réinstaller. Rempart active aussi le réglage officiel de Microsoft qui empêche Edge Update de le remettre.\n" +
+                      "Microsoft n'autorise ce retrait que dans l'Espace économique européen (dont la France) ; ailleurs, Edge refusera et rien ne sera modifié."),
+            DemoApp("Microsoft Edge WebView2 Runtime", "Microsoft Corporation", "131.0.2903", 610_000_000, -10, edge, 0, kind: "runtime", prot: true,
+                reason: "Moteur d'affichage web de Windows : les Widgets, Teams, Outlook et de nombreuses applications s'en servent. Le retirer les casserait."),
+            DemoApp("Microsoft Visual C++ 2015-2022 Redistributable (x64)", "Microsoft Corporation", "14.40.33810", 25_000_000, -200, Path.Combine(sys, "imageres.dll"), -109,
+                kind: "runtime", prot: true, reason: "Bibliothèque de Visual C++ : la plupart des logiciels et des jeux en ont besoin pour démarrer."),
+            DemoApp("Microsoft .NET Desktop Runtime 8.0", "Microsoft Corporation", "8.0.11", 92_000_000, -120, null, 0, kind: "runtime", prot: true,
+                reason: "Bibliothèque .NET : des logiciels installés en ont besoin pour démarrer."),
+            DemoApp("Pilote audio Realtek", "Realtek Semiconductor Corp.", "6.0.9600", 180_000_000, -800, null, 0, kind: "pilote", prot: true,
+                reason: "Pilote de votre matériel : sans lui, le son ne fonctionnerait plus."),
+            DemoApp("Clipchamp", "Microsoft Corp.", "3.1.12", 210_000_000, -300, null, 0, store: true, kind: "windows"),
             DemoApp("Bloc-notes classique", "Microsoft Corporation", "11.2410", 3_200_000, -700, Path.Combine(win, "notepad.exe"), 0),
             DemoApp("Outil de capture", "Inconnu", "", 0, -1200, null, 0, orphan: true),
-            DemoApp("Spotify", "Spotify AB", "1.2.50", 380_000_000, -45, null, 0, store: true),
+            DemoApp("Spotify", "Spotify AB", "1.2.50", 380_000_000, -45, null, 0, store: true, kind: "store"),
             DemoApp("Visionneuse de photos", "Microsoft Corporation", "10.0", 12_000_000, -1500, Path.Combine(sys, "imageres.dll"), -72),
-            DemoApp("VLC media player", "VideoLAN", "3.0.21", 160_000_000, -300, Path.Combine(sys, "imageres.dll"), -1023)
+            DemoApp("VLC media player", "VideoLAN", "3.0.21", 160_000_000, -300, Path.Combine(sys, "imageres.dll"), -1023, quiet: true)
         }, loadIconsNow: true);
-        SelectedApp = Apps.FirstOrDefault(a => a.Name.StartsWith("Ancien"));
+
+        var signers = new Dictionary<string, TrustInfo>
+        {
+            ["7-Zip 24.08 (x64)"] = new(TrustLevel.Unsigned, null, null),
+            ["Ancien lecteur vidéo"] = new(TrustLevel.Unsigned, null, null),
+            ["Discord"] = new(TrustLevel.Signed, "Discord Inc.", null),
+            ["Jeu de course 2"] = new(TrustLevel.Signed, "Studio Vroum SAS", null),
+            ["Outil de capture"] = new(TrustLevel.Unknown, null, "Programme principal introuvable"),
+            ["Spotify"] = new(TrustLevel.Signed, "Spotify AB", "Paquet signé du Microsoft Store"),
+            ["VLC media player"] = new(TrustLevel.Signed, "VideoLAN", null)
+        };
+        foreach (var row in Apps)
+        {
+            row.SetTrust(signers.TryGetValue(row.Name, out var t) ? t : new TrustInfo(TrustLevel.Microsoft, "Microsoft Corporation", null));
+        }
+
+        var demoOpen = Apps.FirstOrDefault(a => a.Name.StartsWith("Ancien"));
+        if (demoOpen is not null)
+        {
+            demoOpen.IsExpanded = true;
+        }
+
         _appsLoaded = true;
 
         SetJunk(DemoJunk());
@@ -1788,20 +2873,27 @@ public sealed class CleanerViewModel : ObservableObject
     }
 
     private static InstalledApp DemoApp(string name, string publisher, string version, long size, int days, string? icon, int iconIndex, bool quiet = false,
-        bool shared = false, bool prot = false, bool orphan = false, bool store = false) => new()
+        bool shared = false, bool prot = false, bool orphan = false, bool store = false, string kind = "programme", string? special = null, string? risk = null,
+        string? reason = null) => new()
     {
         Id = AppInventoryId(name), Name = name, Publisher = publisher, Version = version, SizeBytes = size, InstallDate = DateTime.Now.AddDays(days),
-        InstallLocation = $@"C:\Program Files\{name}", UninstallString = $@"""C:\Program Files\{name}\uninstall.exe""", CanQuiet = quiet, Shared = shared,
-        SharedReason = shared ? "Bibliothèque partagée : des jeux et logiciels en ont besoin pour démarrer." : null, Protected = prot,
-        ProtectedReason = prot ? "Windows et de nombreuses applications en dépendent." : null, Orphan = orphan,
+        InstallLocation = store ? null : $@"C:\Program Files\{name}", UninstallString = store ? null : $@"""C:\Program Files\{name}\uninstall.exe""", CanQuiet = quiet,
+        Shared = shared, SharedReason = shared ? "Bibliothèque partagée : des jeux et logiciels en ont besoin pour démarrer." : null, Protected = prot,
+        ProtectedReason = prot ? reason ?? "Windows et de nombreuses applications en dépendent." : null, Orphan = orphan,
         OrphanReason = orphan ? "Le programme de désinstallation a disparu." : null, Source = store ? AppSource.Store : AppSource.Bureau,
-        Scope = "Tous les utilisateurs", RegistryKey = $@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{name}", IconPath = icon, IconIndex = iconIndex
+        Scope = store ? "Votre compte" : "Tous les utilisateurs", RegistryKey = store ? "" : $@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{name}",
+        IconPath = icon, IconIndex = iconIndex, Kind = kind, Special = special, RiskNote = risk
     };
 
     private static string AppInventoryId(string name) => "demo-" + Math.Abs(name.Aggregate(17, (h, c) => unchecked(h * 31 + c))).ToString("x");
 
     private static CleanerAnalysis DemoAnalysis(string name)
     {
+        if (!name.Contains("lecteur", StringComparison.OrdinalIgnoreCase))
+        {
+            return DemoSmallAnalysis(name);
+        }
+
         var items = new List<LeftoverItem>
         {
             new() { Kind = LeftoverKind.Dossier, Path = @"C:\Program Files\VideoSoft", Display = "VideoSoft", Detail = "Dossier d'installation", SizeBytes = 214_000_000, Files = 812,
@@ -1827,6 +2919,38 @@ public sealed class CleanerViewModel : ObservableObject
         return new CleanerAnalysis
         {
             AppId = "demo", Title = $"Restes de « {name} »", Items = items, Seconds = 2.4, TotalBytes = items.Sum(i => i.SizeBytes), Summary = ""
+        };
+    }
+
+    /// <summary>Démonstration : quelques restes propres à chaque application, pour un bilan groupé crédible.</summary>
+    private static CleanerAnalysis DemoSmallAnalysis(string name)
+    {
+        var items = new List<LeftoverItem>();
+        if (name.Contains("Edge", StringComparison.OrdinalIgnoreCase))
+        {
+            items.Add(new() { Kind = LeftoverKind.Dossier, Path = @"C:\Users\Vous\AppData\Local\Microsoft\Edge\User Data", Display = "Profil Edge (favoris, historique)",
+                SizeBytes = 412_000_000, Files = 1904, Confidence = Confidence.Probable, Reason = "Vos données de navigation", Personal = true });
+            items.Add(new() { Kind = LeftoverKind.Raccourci, Path = @"C:\Users\Public\Desktop\Microsoft Edge.lnk", Display = "Microsoft Edge (bureau)",
+                Confidence = Confidence.Certain, Reason = "Pointe vers un programme disparu", Selected = true });
+        }
+        else
+        {
+            string token = new string(name.TakeWhile(c => !char.IsWhiteSpace(c)).ToArray());
+            long size = 3_000_000 + name.Length * 4_100_000L;
+            items.Add(new() { Kind = LeftoverKind.Dossier, Path = $@"C:\Users\Vous\AppData\Roaming\{token}", Display = $"Réglages de {token}", SizeBytes = size, Files = 40,
+                Confidence = Confidence.Probable, Reason = "Porte le nom de l'application, à un emplacement typique", Selected = true });
+            items.Add(new() { Kind = LeftoverKind.Registre, Path = $@"HKCU\Software\{token}", Display = "Réglages enregistrés", Confidence = Confidence.Probable,
+                Reason = "Clé au nom de l'application", Selected = true });
+            if (name.Length % 2 == 0)
+            {
+                items.Add(new() { Kind = LeftoverKind.Demarrage, Path = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", ValueName = token, Display = token,
+                    Confidence = Confidence.Certain, Reason = "Démarrage automatique d'un programme disparu", Selected = true });
+            }
+        }
+
+        return new CleanerAnalysis
+        {
+            AppId = "demo", Title = $"Restes de « {name} »", Items = items, Seconds = 1.1, TotalBytes = items.Sum(i => i.SizeBytes), Summary = ""
         };
     }
 

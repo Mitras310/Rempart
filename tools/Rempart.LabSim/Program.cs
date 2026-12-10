@@ -445,10 +445,12 @@ internal static class Program
     private const string FakeVaultMarker = "rempart-labsim-faux-coffre.txt";
 
     /// <summary>
-    /// Le processus principal ne touche JAMAIS directement un coffre de mots de passe : même une simple vérification
-    /// d'existence est une ouverture du fichier, et Rempart arrête (à juste titre) un programme inconnu qui ouvre les coffres
-    /// de deux navigateurs. Les faux coffres sont donc déposés puis retirés par robocopy (outil Windows de confiance) ;
-    /// seul l'enfant « voleur » les lit, et c'est lui que Rempart doit arrêter.
+    /// Le processus principal n'OUVRE jamais un coffre de mots de passe existant : même une simple vérification d'existence
+    /// est une ouverture du fichier, et Rempart arrête (à juste titre) un programme inconnu qui ouvre les coffres de deux
+    /// navigateurs. Il CRÉE les faux coffres lui-même (Rempart ne reproche pas à un programme ses propres fichiers) et les
+    /// retire à la fin ; seul l'enfant « voleur » les lit, et c'est lui que Rempart doit arrêter.
+    /// Plus de robocopy : copier un fichier vers un coffre de navigateur par la ligne de commande est justement ce que
+    /// Rempart refuse avant démarrage (Infostealer/CredentialStoreCopy).
     /// </summary>
     private static (string, string, double?) ScenarioStealer()
     {
@@ -460,7 +462,7 @@ internal static class Program
         string firefoxName = S("logins", ".json");
         bool chromeInstalled = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), S("Goo", "gle"), "Chrome", "Application", "chrome.exe"));
 
-        var placed = new List<(string Dir, string Name, bool CreatedDir)>();
+        var placed = new List<FakeVault>();
         // Restes d'une série interrompue : « rempartlab.default » est notre profil ; un coffre Chrome sans Chrome installé aussi.
         PlaceFakeVault(chromeDir, chromeName, placed, ours: !chromeInstalled);
         PlaceFakeVault(firefoxDir, firefoxName, placed, ours: true);
@@ -469,18 +471,21 @@ internal static class Program
         using var p = StartChild("steal", Path.Combine(chromeDir, chromeName), Path.Combine(firefoxDir, firefoxName));
         var result = ExpectProcessStopped(p);
         Thread.Sleep(500);
-        foreach (var (dir, name, createdDir) in placed)
+        foreach (var vault in placed)
         {
-            RemoveFakeVault(dir, name, createdDir);
+            RemoveFakeVault(vault);
         }
 
         return result;
     }
 
+    /// <summary>Faux coffre déposé : <see cref="CreatedNow"/> = créé par ce processus (il peut donc le supprimer lui-même).</summary>
+    private sealed record FakeVault(string Dir, string Name, bool CreatedDir, bool CreatedNow);
+
     private static bool VaultExists(string dir, string name) =>
         Directory.Exists(dir) && Directory.EnumerateFiles(dir, name).Any(); // énumération du DOSSIER : le coffre n'est pas ouvert
 
-    private static void PlaceFakeVault(string dir, string name, List<(string Dir, string Name, bool CreatedDir)> placed, bool ours)
+    private static void PlaceFakeVault(string dir, string name, List<FakeVault> placed, bool ours)
     {
         bool dirExisted = Directory.Exists(dir);
         if (VaultExists(dir, name))
@@ -488,51 +493,54 @@ internal static class Program
             if (File.Exists(Path.Combine(dir, FakeVaultMarker)) || ours)
             {
                 File.WriteAllText(Path.Combine(dir, FakeVaultMarker), "Faux coffre Rempart LabSim (reste d'une série interrompue).");
-                placed.Add((dir, name, false));
+                placed.Add(new FakeVault(dir, name, false, CreatedNow: false));
             }
 
             return; // vrai coffre : jamais modifié ni supprimé
         }
 
-        string staging = Path.Combine(WorkDir, "faux-coffres", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(staging);
-        File.WriteAllText(Path.Combine(staging, name), "faux coffre de simulation Rempart LabSim");
-        Robocopy(staging, dir, name, move: true);
+        Directory.CreateDirectory(dir);
+        // CreateNew : le fichier ne peut pas exister (sinon on ouvrirait un vrai coffre apparu entre-temps).
+        using (var fs = new FileStream(Path.Combine(dir, name), FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+        {
+            byte[] text = System.Text.Encoding.UTF8.GetBytes("faux coffre de simulation Rempart LabSim");
+            fs.Write(text, 0, text.Length);
+        }
+
         File.WriteAllText(Path.Combine(dir, FakeVaultMarker), "Faux coffre Rempart LabSim : sera retiré à la fin du scénario.");
-        placed.Add((dir, name, !dirExisted));
+        placed.Add(new FakeVault(dir, name, !dirExisted, CreatedNow: true));
     }
 
-    private static void RemoveFakeVault(string dir, string name, bool createdDir)
+    private static void RemoveFakeVault(FakeVault vault)
     {
         try
         {
-            string trash = Path.Combine(WorkDir, "faux-coffres", "corbeille-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(trash);
-            Robocopy(dir, trash, name, move: true);
-            TryDelete(Path.Combine(dir, FakeVaultMarker));
-            if (createdDir && Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+            string file = Path.Combine(vault.Dir, vault.Name);
+            if (vault.CreatedNow)
             {
-                Directory.Delete(dir);
+                TryDelete(file); // son propre fichier : Rempart ne le reproche pas
+            }
+            else
+            {
+                // Reste d'une série interrompue, créé par un AUTRE processus : un enfant le retire (une ouverture de coffre
+                // par le processus principal pourrait le faire arrêter au milieu de la série).
+                using var tidy = StartChild("remove-vault", file);
+                tidy.WaitForExit(10_000);
+            }
+
+            if (!VaultExists(vault.Dir, vault.Name))
+            {
+                TryDelete(Path.Combine(vault.Dir, FakeVaultMarker));
+                if (vault.CreatedDir && Directory.Exists(vault.Dir) && !Directory.EnumerateFileSystemEntries(vault.Dir).Any())
+                {
+                    Directory.Delete(vault.Dir);
+                }
             }
         }
         catch
         {
             // non bloquant : le témoin permettra de le retirer à la prochaine série
         }
-    }
-
-    private static void Robocopy(string source, string destination, string file, bool move)
-    {
-        string args = $"\"{source}\" \"{destination}\" \"{file}\" /R:1 /W:1 /NFL /NDL /NJH /NJS /NP" + (move ? " /MOV" : "");
-        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "robocopy.exe"), args)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true
-        };
-        using var p = Process.Start(psi)!;
-        p.StandardOutput.ReadToEnd();
-        p.WaitForExit(30_000);
     }
 
     private static (string, string, double?) ScenarioLsass()
@@ -628,6 +636,15 @@ internal static class Program
                 }
 
                 Thread.Sleep(60_000);
+                return 0;
+
+            case "remove-vault":
+                // Un seul faux coffre (reste d'une série interrompue), identifié par le témoin posé à côté.
+                if (File.Exists(Path.Combine(Path.GetDirectoryName(args[1])!, FakeVaultMarker)))
+                {
+                    TryDelete(args[1]);
+                }
+
                 return 0;
 
             case "steal":

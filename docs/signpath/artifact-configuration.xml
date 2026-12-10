@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Rempart : configuration d'artefact SignPath (à coller dans le projet SignPath > Artifact Configurations).
+
+  L'artefact est le zip déposé par actions/upload-artifact dans .github/workflows/release.yml : le dossier de version
+  à la racine du zip. Seuls les programmes de Rempart sont signés (exigence de SignPath Foundation : signer uniquement
+  ses propres fichiers). Les bibliothèques de Microsoft (.NET, WPF), déjà signées par Microsoft, ne sont pas touchées.
+
+  Chaque fichier doit être présent une fois et une seule (min-matches = max-matches = 1 par défaut), et porter le nom
+  de produit et l'éditeur de Rempart : un fichier manquant, inattendu ou étranger fait échouer la signature.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file-set product-name="Rempart Antivirus" company-name="Rempart">
+      <!-- Interface, service et moteur -->
+      <include path="Rempart.exe" />
+      <include path="Rempart.dll" />
+      <include path="Rempart.Service.exe" />
+      <include path="Rempart.Service.dll" />
+      <include path="Rempart.Core.dll" />
+      <!-- Agents : copies du lanceur forgées au moment du paquet (icône et nom propres) -->
+      <include path="RempartSentinelles.exe" />
+      <include path="RempartDendritique.exe" />
+      <include path="RempartLymphocyteB.exe" />
+      <include path="RempartThymus.exe" />
+      <include path="RempartLymphocyteT.exe" />
+      <include path="RempartMacrophage.exe" />
+      <include path="RempartAnalyse.exe" />
+      <include path="RempartInspection.exe" />
+      <include path="RempartNettoyage.exe" />
+      <include path="RempartSuppression.exe" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

@@ -597,6 +597,37 @@ internal sealed class WfpSession : IDisposable
     /// <summary>Identifiants des filtres posés en ce moment (la vérification les cherche dans le journal de sécurité).</summary>
     public IReadOnlyCollection<ulong> FilterIds => Volatile.Read(ref _filters).Keys;
 
+    /// <summary>
+    /// Filtres de cette session retirés par un autre programme. Pendant la vérification, le gardien anti-sabotage du service
+    /// installé retire tout filtre qui coupe Rempart d'Internet, y compris ceux de la vérification : l'essai est alors refait.
+    /// </summary>
+    public int MissingFilters()
+    {
+        lock (_lock)
+        {
+            if (_engine == IntPtr.Zero)
+            {
+                return 0;
+            }
+
+            int missing = 0;
+            foreach (ulong id in _filters.Keys)
+            {
+                uint err = FwpmFilterGetById0(_engine, id, out IntPtr filter);
+                if (err == 0)
+                {
+                    FwpmFreeMemory0(ref filter);
+                }
+                else if (err == FWP_E_FILTER_NOT_FOUND)
+                {
+                    missing++;
+                }
+            }
+
+            return missing;
+        }
+    }
+
     /// <summary>Filtre de Rempart portant cet identifiant (refus lu dans le journal de sécurité).</summary>
     public PlannedFilter? FindFilter(ulong id) => Volatile.Read(ref _filters).GetValueOrDefault(id);
 

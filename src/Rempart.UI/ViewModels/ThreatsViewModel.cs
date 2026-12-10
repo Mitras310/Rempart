@@ -56,6 +56,50 @@ public sealed class ThreatItem : ObservableObject
     public int Score => Record.Score;
     public string AgoText => QuarantineRow.Ago(Record.TimestampUtc);
     public bool HasPath => !string.IsNullOrEmpty(Record.Path);
+    public bool CanDelete => InQuarantine && !Record.Trusted;
+    public bool HasDetail => !string.IsNullOrWhiteSpace(Record.Detail);
+    public string ShieldText => string.IsNullOrWhiteSpace(Record.ShieldName) ? "Rempart" : Record.ShieldName!;
+    public string Folder => Record.Path is { Length: > 0 } p ? Path.GetDirectoryName(p) ?? p : "";
+    public string SeenText => Record.Occurrences > 1 ? $"{Record.Occurrences} fois" : "1 fois";
+    public string ThreatId => string.IsNullOrWhiteSpace(Record.ThreatName) ? "—" : Record.ThreatName!;
+
+    private bool _isExpanded;
+
+    /// <summary>Carte dépliée : ce qui s'est passé, ce que Rempart a fait, le programme, les actions.</summary>
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set => Set(ref _isExpanded, value);
+    }
+
+    /// <summary>Gravité lisible, d'après la certitude de Rempart.</summary>
+    public string Severity => Record.Trusted ? "Autorisée" : Record.Score switch
+    {
+        >= 90 => "Critique",
+        >= 70 => "Élevée",
+        >= 45 => "Modérée",
+        _ => "Faible"
+    };
+
+    /// <summary>« danger », « warning », « info » ou « accent » (autorisée par vous) : couleur de la carte.</summary>
+    public string Tone => Record.Trusted ? "accent" : Record.Score switch
+    {
+        >= 70 => "danger",
+        >= 45 => "warning",
+        _ => "info"
+    };
+
+    /// <summary>Ce que Rempart a fait, en une phrase courte.</summary>
+    public string ActionSentence => Record.Action switch
+    {
+        ActionTaken.Quarantined => "Isolé en quarantaine",
+        ActionTaken.Terminated => "Processus arrêté",
+        ActionTaken.Suspended => "Mis en pause",
+        ActionTaken.Blocked => "Bloqué avant de démarrer",
+        ActionTaken.NetworkBlocked => "Accès à Internet coupé",
+        ActionTaken.Deleted => "Supprimé",
+        _ => "Signalé"
+    };
 
     /// <summary>Jour de la menace, pour regrouper la liste (« Aujourd'hui », « Hier », « Lundi 30 novembre »…).</summary>
     public string DayGroup
@@ -103,6 +147,7 @@ public sealed class ThreatsViewModel : ObservableObject
     private string _sort = "recent";
     private string _family = "";
     private bool _loading;
+    private string _tab = "journal";
 
     public ThreatsViewModel(MainViewModel shell)
     {
@@ -123,25 +168,35 @@ public sealed class ThreatsViewModel : ObservableObject
                 i.IsSelected = false;
             }
         });
-        OpenLocationCommand = new RelayCommand(OpenLocation, () => Selected?.Record.Path is { } p && (File.Exists(p) || Directory.Exists(Path.GetDirectoryName(p))));
-        CopyHashCommand = new RelayCommand(() =>
+        UnblockCommand = new AsyncCommand(p => Target(p) is { } t ? UnblockAsync(new List<ThreatItem> { t }) : Task.CompletedTask);
+        DeleteCommand = new AsyncCommand(p => Target(p) is { } t ? DeleteAsync(t) : Task.CompletedTask);
+        OpenLocationCommand = new RelayCommand(p => OpenLocation(Target(p)),
+            p => Target(p)?.Record.Path is { } path && (File.Exists(path) || Directory.Exists(Path.GetDirectoryName(path))));
+        CopyHashCommand = new RelayCommand(p =>
         {
-            if (Selected?.Record.Sha256 is { } h)
+            if (Target(p)?.Record.Sha256 is { } h)
             {
                 Clipboard.SetText(h);
                 _shell.ShowToast("Empreinte copiée", h, Severity.Low);
             }
-        }, () => Selected?.Record.Sha256 is not null);
-        VirusTotalCommand = new AsyncCommand(OpenVirusTotalAsync, () => Selected?.Record.Sha256 is not null);
+        }, p => Target(p)?.Record.Sha256 is not null);
+        VirusTotalCommand = new AsyncCommand(p => OpenVirusTotalAsync(Target(p)), p => Target(p)?.Record.Sha256 is not null);
         OpenQuarantineCommand = new RelayCommand(() => _shell.Navigate("quarantine"));
         OpenRulesCommand = new RelayCommand(() => _shell.Navigate("rules"));
-        OpenImmuneCommand = new RelayCommand(() =>
+        OpenImmuneCommand = new RelayCommand(p =>
         {
             _shell.Navigate("immune");
             _shell.Immune.Tab = "memory";
-            if (Selected is { } s)
+            if (Target(p) is { } s)
             {
                 _shell.Immune.Search = s.Record.Sha256 ?? s.DisplayName;
+            }
+        });
+        CollapseAllCommand = new RelayCommand(() =>
+        {
+            foreach (var i in Items)
+            {
+                i.IsExpanded = false;
             }
         });
         ClearFiltersCommand = new RelayCommand(() =>
@@ -158,10 +213,24 @@ public sealed class ThreatsViewModel : ObservableObject
     public ObservableCollection<FamilyChip> Families { get; } = new();
     public ICommand OpenImmuneCommand { get; }
     public ICommand ClearFiltersCommand { get; }
+    public ICommand UnblockCommand { get; }
+    public ICommand DeleteCommand { get; }
+    public ICommand CollapseAllCommand { get; }
+
+    /// <summary>« journal » ou « guide » (comment lire la page).</summary>
+    public string Tab
+    {
+        get => _tab;
+        set => Set(ref _tab, value);
+    }
+
+    private ThreatItem? Target(object? parameter) => parameter as ThreatItem ?? Selected;
+
+    public int CriticalCount => Items.Count(i => !i.Trusted && i.Score >= 90);
 
     public IReadOnlyList<Pick<string>> SortChoices { get; } = new[]
     {
-        new Pick<string>("recent", "Par jour, récentes d'abord"), new Pick<string>("score", "Les plus sûres d'abord"), new Pick<string>("name", "Par programme")
+        new Pick<string>("recent", "Par jour, récentes d'abord"), new Pick<string>("score", "Les plus graves d'abord"), new Pick<string>("name", "Par programme")
     };
 
     /// <summary>« all », « day » (24 h), « week » (7 jours).</summary>
@@ -210,8 +279,10 @@ public sealed class ThreatsViewModel : ObservableObject
     public string HeroTitle => Count switch
     {
         0 => "Rien à signaler depuis 30 jours",
-        _ when DayCount > 0 => $"{DayCount} menace(s) neutralisée(s) ces dernières 24 h",
-        _ => $"{Count} menace(s) neutralisée(s) en 30 jours"
+        _ when DayCount == 1 => "1 menace neutralisée ces dernières 24 h",
+        _ when DayCount > 1 => $"{DayCount} menaces neutralisées ces dernières 24 h",
+        1 => "1 menace neutralisée en 30 jours",
+        _ => $"{Count} menaces neutralisées en 30 jours"
     };
 
     public string HeroText => Count == 0
@@ -335,7 +406,7 @@ public sealed class ThreatsViewModel : ObservableObject
         foreach (string p in new[]
                  {
                      nameof(Count), nameof(SelectedCount), nameof(QuarantinedCount), nameof(UnblockedCount), nameof(DayCount), nameof(WeekCount),
-                     nameof(TopFamily), nameof(HeroTitle), nameof(HeroText), nameof(NothingMatches), nameof(VisibleCount)
+                     nameof(TopFamily), nameof(HeroTitle), nameof(HeroText), nameof(NothingMatches), nameof(VisibleCount), nameof(CriticalCount)
                  })
         {
             OnPropertyChanged(p);
@@ -408,13 +479,20 @@ public sealed class ThreatsViewModel : ObservableObject
     private void Set(IEnumerable<ThreatRecord> records)
     {
         string? keep = Selected?.Record.Id;
+        records = records.ToList();
+        var expanded = Items.Where(i => i.IsExpanded).Select(i => i.Record.Id).ToHashSet();
         Items.Clear();
         foreach (var r in records)
         {
-            Items.Add(new ThreatItem(r, RaiseCounts));
+            Items.Add(new ThreatItem(r, RaiseCounts) { IsExpanded = expanded.Contains(r.Id) });
         }
 
         Selected = Items.FirstOrDefault(i => i.Record.Id == keep) ?? ItemsView.Cast<ThreatItem>().FirstOrDefault();
+        if (_shell.DemoMode && Selected is not null && expanded.Count == 0)
+        {
+            Selected.IsExpanded = true; // démonstration : la plus récente est dépliée
+        }
+
         RaiseCounts();
     }
 
@@ -471,9 +549,48 @@ public sealed class ThreatsViewModel : ObservableObject
         await RefreshAsync();
     }
 
-    private void OpenLocation()
+    /// <summary>Supprime définitivement le fichier isolé de cette menace (il ne pourra plus être restauré).</summary>
+    private async Task DeleteAsync(ThreatItem item)
     {
-        string? path = Selected?.Record.Path;
+        if (item.Record.QuarantineId is not { } id)
+        {
+            return;
+        }
+
+        if (!await _shell.ConfirmAsync($"Supprimer {item.DisplayName} définitivement ?",
+                "Le fichier isolé sera détruit pour de bon : vous ne pourrez plus le restaurer. La mémoire immunitaire garde ses fragments, " +
+                "ses variantes resteront reconnues.", "Supprimer"))
+        {
+            return;
+        }
+
+        try
+        {
+            if (!_shell.DemoMode)
+            {
+                await _shell.Client.RequestAsync<bool>(IpcCommands.QuarantineDelete, new IdRequest(id));
+            }
+
+            _shell.ShowToast("Supprimé définitivement", item.DisplayName, Severity.Low);
+            if (_shell.DemoMode)
+            {
+                Items.Remove(item);
+            }
+            else
+            {
+                await RefreshAsync();
+                await _shell.Quarantine.RefreshAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _shell.ShowToast("Suppression impossible", ex.Message, Severity.High);
+        }
+    }
+
+    private void OpenLocation(ThreatItem? item)
+    {
+        string? path = item?.Record.Path;
         if (string.IsNullOrEmpty(path))
         {
             return;
@@ -493,9 +610,9 @@ public sealed class ThreatsViewModel : ObservableObject
     /// Ouvre la page VirusTotal de l'empreinte dans le navigateur, à la demande explicite de l'utilisateur. Rempart lui-même
     /// n'envoie rien : seule l'empreinte (pas le fichier) apparaît dans l'adresse ouverte par le navigateur.
     /// </summary>
-    private async Task OpenVirusTotalAsync()
+    private async Task OpenVirusTotalAsync(ThreatItem? item)
     {
-        string? hash = Selected?.Record.Sha256;
+        string? hash = item?.Record.Sha256;
         if (hash is null)
         {
             return;

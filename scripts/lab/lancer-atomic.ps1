@@ -69,20 +69,16 @@ if (-not $isAdmin -and -not $VerifSeule -and -not $SansElevation) {
 $ErrorActionPreference = 'Continue'
 $Host.UI.RawUI.WindowTitle = 'Rempart - lanceur Atomic Red Team'
 
-# Un simple clic dans une console Windows la fige (mode « Sélection ») jusqu'à l'appui sur Échap : on désactive ce mode.
-try {
-    Add-Type -Namespace RempartLab -Name ConsoleMode -MemberDefinition @'
-[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int nStdHandle);
-[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr handle, out uint mode);
-[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr handle, uint mode);
-'@
-    $stdin = [RempartLab.ConsoleMode]::GetStdHandle(-10)
-    [uint32]$conMode = 0
-    if ([RempartLab.ConsoleMode]::GetConsoleMode($stdin, [ref]$conMode)) {
-        [void][RempartLab.ConsoleMode]::SetConsoleMode($stdin, (($conMode -band (-bnot 0x40)) -bor 0x80))
-    }
+# Arrêt direct des processus, démarrages avec temps maximal, redémarrage de la VM en dernier recours.
+. (Join-Path $PSScriptRoot 'outils-labo.ps1')
+if (-not (Get-Command Start-LabProcess -ErrorAction SilentlyContinue)) {
+    Write-Host "outils-labo.ps1 n'a pas pu être chargé (absent, ou bloqué par un antivirus) : le lanceur ne peut pas démarrer." -ForegroundColor Red
+    Start-Sleep -Seconds 20
+    exit 1
 }
-catch { }
+
+# Un simple clic dans une console Windows la fige (mode « Sélection ») jusqu'à l'appui sur Échap : on désactive ce mode.
+try { [RempartLab.Proc]::DisableQuickEdit() } catch { }
 
 $ModulePath = Join-Path $AtomicRoot 'invoke-atomicredteam\Invoke-AtomicRedTeam.psd1'
 $AtomicsPath = Join-Path $AtomicRoot 'atomics'
@@ -90,6 +86,12 @@ $RempartData = 'C:\ProgramData\Rempart'
 $RempartLogs = Join-Path $RempartData 'Logs'
 $RempartDll = 'C:\Program Files\Rempart\Rempart.Service.dll'
 $StepScript = Join-Path $PSScriptRoot 'atomic-etape.ps1'
+# Tests « manuels » d'Atomic (aucune commande fournie) que le labo rejoue lui-même (voir atomic-etape.ps1, liste $manual).
+$ManualEquivalents = @{
+    'T1059.001-9' = 'équivalent automatisé : trois berceaux de téléchargement PowerShell, charge inoffensive d''Atomic'
+    'T1027-8'     = 'équivalent automatisé : téléchargement par certutil maquillé de tirets Unicode'
+    'T1003.001-5' = 'étape guidée : vidage de LSASS fait à la main dans le Gestionnaire des tâches'
+}
 # Fenêtres que les tests ouvrent souvent comme « cible » (injection, preuve d'exécution) : refermées après chaque test.
 $GuiLeftovers = @('notepad', 'calc', 'CalculatorApp', 'mspaint', 'wordpad', 'write', 'charmap', 'mmc', 'msconfig', 'regedit', 'taskmgr', 'msinfo32')
 $SettleSeconds = 6   # Rempart : surveillance du démarrage toutes les 2 s, évaluations différées, écriture du journal
@@ -184,11 +186,22 @@ function Write-Journal {
     if (-not $NoConsole) { Write-Host $Text -ForegroundColor $Color }
 }
 
+# Windows ne démarre plus de programme : inutile d'enchaîner les tests. Le lanceur s'arrête après le test en cours et le
+# signale (fichier systeme-bloque.txt) : tout-tester.ps1 redémarre alors la VM, la série reprend au test suivant.
+$script:SystemStuck = ''
+function Set-SystemStuck([string]$Why) {
+    if ($script:SystemStuck) { return }
+    $script:SystemStuck = $Why
+    Write-Journal "  ATTENTION : $Why. Arrêt de la série après ce test ; elle reprendra au test suivant." Red
+    if ($Battement) {
+        try { [IO.File]::WriteAllText((Join-Path (Split-Path $Battement) 'systeme-bloque.txt'), "$(Get-Date -Format o)`r`n$Why", $Utf8NoBom) } catch { }
+    }
+}
+
 # Lance un petit outil Windows sans jamais l'attendre plus de N secondes. Renvoie $true s'il s'est terminé.
 function Invoke-Bounded([string]$File, [string[]]$Arguments, [int]$Seconds) {
     try {
-        $p = Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru -ErrorAction Stop
-        $null = $p.Handle
+        $p = Start-LabProcess @{ FilePath = $File; ArgumentList = $Arguments; WindowStyle = 'Hidden' } ([Math]::Min($Seconds, 30)) { Set-Pulse }
         $sw = [Diagnostics.Stopwatch]::StartNew()
         while (-not $p.WaitForExit(250)) {
             Set-Pulse
@@ -199,17 +212,14 @@ function Invoke-Bounded([string]$File, [string[]]$Arguments, [int]$Seconds) {
         }
         return $true
     }
-    catch { return $false }
+    catch {
+        if ("$($_.Exception.Message)" -like 'Windows ne démarre plus*') { Set-SystemStuck $_.Exception.Message }
+        return $false
+    }
 }
 
-# Ferme un processus et tous ses enfants, en 15 s au plus.
-function Stop-Tree([int]$Id) {
-    if ($Id -le 4) { return 'aucun processus' }
-    $ok = Invoke-Bounded 'taskkill.exe' @('/PID', $Id, '/T', '/F') 15
-    Stop-Process -Id $Id -Force -ErrorAction SilentlyContinue
-    if ($ok) { return "processus $Id et ses enfants fermés" }
-    return "taskkill ne répondait pas : processus $Id fermé directement"
-}
+# Ferme un processus et tous ses enfants, directement (aucun programme lancé : marche même si Windows est saturé).
+function Stop-Tree([int]$Id) { return (Stop-LabTree $Id) }
 
 function Add-Details([string]$Text) { Add-Content -Path $DetailsFile -Value $Text -Encoding UTF8 }
 
@@ -555,14 +565,15 @@ function Invoke-Step([string]$Technique, [int]$Number, [string]$Mode, [int]$Limi
     $rawOut = $OutFile -replace '\.txt$', '-stdout.txt'
     $rawErr = $OutFile -replace '\.txt$', '-stderr.txt'
     try {
-        $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -PassThru -NoNewWindow `
-            -RedirectStandardInput $EmptyInput -RedirectStandardOutput $rawOut -RedirectStandardError $rawErr -ErrorAction Stop
-        $null = $p.Handle   # garde le handle : sans lui, PowerShell 5 perd le code de sortie
+        Set-Pulse "démarrage de l'étape $Mode"
+        $p = Start-LabProcess @{ FilePath = 'powershell.exe'; ArgumentList = $argList; NoNewWindow = $true
+            RedirectStandardInput = $EmptyInput; RedirectStandardOutput = $rawOut; RedirectStandardError = $rawErr } 90 { Set-Pulse }
         $r.Pid = $p.Id
         $script:StepPid = $p.Id
     }
     catch {
         $r.LaunchError = $_.Exception.Message
+        if ("$($r.LaunchError)" -like 'Windows ne démarre plus*') { Set-SystemStuck $r.LaunchError }
         $r.End = Get-Date
         Write-Journal "      Impossible de démarrer l'étape : $($r.LaunchError)" Red
         return $r
@@ -795,13 +806,24 @@ function Write-FinalReport {
             (& $count 4), (& $count 3), (& $count 2), (& $count 1), (& $count 0), (& $count -1)))
         $notRun = @($script:Rows | Where-Object { $_.Level -eq 0 -and $_.PrereqFailed }).Count
         if ($notRun -gt 0) {
-            $report.Add("  Dont $notRun test(s) qui n'ont pas vraiment tourné (prérequis manquants, programme de test en échec, ou test passé à ta demande) : rien à conclure.")
+            $report.Add("  Dont $notRun test(s) qui n'ont pas vraiment tourné (prérequis manquants, programme de test en échec, arrêté par Defender ou Windows avant Rempart, ou test passé à ta demande) : rien à conclure.")
         }
         $missed = @($script:Rows | Where-Object { $_.Level -eq 0 -and -not $_.PrereqFailed })
         if ($missed.Count) {
             $report.Add('')
             $report.Add('  À ANALYSER EN PRIORITÉ (le test a vraiment tourné, Rempart n''a rien signalé) :')
             foreach ($m in $missed) { $report.Add("    - $($m.Tag) : $($m.Name)") }
+        }
+        $stopped = @($script:Rows | Where-Object { $_.PSObject.Properties['Cause'] -and $_.Cause })
+        if ($stopped.Count) {
+            $report.Add('')
+            $report.Add('  ARRÊTÉS AVANT REMPART (Defender ou Windows a empêché le programme du test de démarrer : rien à conclure) :')
+            foreach ($m in $stopped) { $report.Add("    - $($m.Tag) : $($m.Name) (par $($m.Cause))") }
+        }
+        $again = @($script:Rows | Where-Object { $_.PSObject.Properties['ARejouer'] -and $_.ARejouer })
+        if ($again.Count) {
+            $report.Add('')
+            $report.Add("  À REJOUER ($($again.Count)) : double-clic sur rejouer-rates.cmd, il ne relance que ceux-là : $(($again | ForEach-Object { $_.Tag }) -join ', ')")
         }
     }
 
@@ -1015,7 +1037,7 @@ try {
             foreach ($t in $windows) {
                 $flags = @($t.Executor)
                 if ($t.HasDeps) { $flags += 'prérequis' }
-                if ($t.Executor -eq 'manual') { $flags += 'MANUEL : ignoré' }
+                if ($t.Executor -eq 'manual') { $flags += $(if ($ManualEquivalents.ContainsKey("$tech-$($t.Number)")) { 'MANUEL : rejoué par le labo' } else { 'MANUEL : ignoré' }) }
                 Write-Journal ('  {0,3}  {1}  [{2}]' -f $t.Number, (Get-Short $t.Name 70), ($flags -join ', '))
             }
             if ($windows.Count -eq 0) { continue }
@@ -1027,7 +1049,13 @@ try {
             }
             $chosen = $windows
             if ($selection) {
-                $numbers = @($selection -split '[,; ]+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ })
+                # Deux écritures : « 7,9,12 » (numéros, pour chaque technique) ou « T1218.005-1,T1059.001-20 »
+                # (test précis : seuls les numéros dont la technique correspond sont retenus ici).
+                $items = @($selection -split '[,; ]+' | Where-Object { $_ })
+                $numbers = @($items | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ })
+                foreach ($it in $items) {
+                    if ($it -match '^(T\d{4}(?:\.\d{3})?)-(\d+)$' -and $Matches[1] -eq $tech) { $numbers += [int]$Matches[2] }
+                }
                 $chosen = @($windows | Where-Object { $numbers -contains $_.Number })
             }
             Write-Journal "  Sélection pour $tech : $(if ($selection) { $selection } else { 'tous' }) → $($chosen.Count) test(s)" -NoConsole
@@ -1060,8 +1088,12 @@ try {
             try { [pscustomobject]@{ Tag = $tag; Name = $t.Name; StartUtc = [DateTime]::UtcNow } | Export-Clixml $CurrentFile -Encoding UTF8 } catch { }
             Sync-Shared
 
-            $row = [pscustomobject]@{ Tag = $tag; Name = $t.Name; Atomic = ''; Rempart = ''; Level = 0; PrereqFailed = $false }
-            if ($t.Executor -eq 'manual') {
+            # ARejouer : test à refaire par rejouer-rates.cmd (rien vu, arrêté par Defender ou Windows avant Rempart, étape guidée
+            # non faite, erreur du lanceur). Cause : qui a empêché le test de tourner, le cas échéant.
+            $row = [pscustomobject]@{ Tag = $tag; Name = $t.Name; Atomic = ''; Rempart = ''; Level = 0; PrereqFailed = $false; ARejouer = $false; Cause = '' }
+            $equivalent = if ($t.Executor -eq 'manual') { $ManualEquivalents[$tag] } else { $null }
+            if ($equivalent) { Write-Journal "   Test manuel d'Atomic, rejoué par le labo ($equivalent)." DarkCyan }
+            if ($t.Executor -eq 'manual' -and -not $equivalent) {
                 $row.Atomic = 'test manuel (ignoré)'; $row.Rempart = '-'; $row.Level = -1
                 $script:Rows.Add($row)
                 Save-Progress
@@ -1070,6 +1102,8 @@ try {
             }
 
             try {
+                # Defender : simple relevé avant chaque test (le labo ne change jamais ses réglages).
+                $mpBefore = Get-DefenderState
                 $testStart = Get-Date
                 $before = Get-ProcSnapshot
 
@@ -1100,6 +1134,18 @@ try {
                     Write-Journal '   2) Exécution du test…'
                     $ex = Invoke-Step $tech $t.Number 'execution' ($TimeoutSeconds + 60) "$prefix-2-execution.txt"
                 }
+                if ($equivalent -and $ex.ExitCode -eq 93) {
+                    # Étape guidée non faite dans le délai : le test n'a pas tourné, il ne compte ni pour ni contre Rempart.
+                    $row.Atomic = 'test manuel non fait (ignoré)'; $row.Rempart = '-'; $row.Level = -1; $row.ARejouer = $true
+                    $script:Rows.Add($row)
+                    Write-Journal '   Étape guidée non faite : test ignoré.' DarkGray
+                    Add-Details ''
+                    Add-Details ('=' * 100)
+                    Add-Details "$tag : $($t.Name)"
+                    Add-Details "Test manuel : étape guidée non faite dans le délai, test ignoré ($equivalent)."
+                    Save-Progress
+                    continue
+                }
                 Wait-Seconds $SettleSeconds
                 $execEndUtc = (Get-Date).ToUniversalTime()
                 $execEvents = @(Get-RempartEvents $ex.Start.ToUniversalTime().AddSeconds(-1) $execEndUtc)
@@ -1113,6 +1159,11 @@ try {
                 # (accents parfois mal transcrits par la console : « r├⌐ussi »)
                 $frenchQuirk = $selfFailed -and ($exText -match 'op.{1,3}ration a r.{1,3}ussi|completed successfully')
                 $exitCodes = (@([regex]::Matches($exText, '(?im)exit code:?\s*(-?\d+)') | ForEach-Object { $_.Groups[1].Value }) -join ', ')
+                # Le programme du test (cmd.exe, powershell.exe) n'a même pas pu démarrer : Windows a refusé sa création.
+                $startDenied = $exText -match '(?i)\bStart\b.{0,50}(Acc.{1,3}s refus|Access is denied)'
+                # Ce que Defender et le contrôle des applications de Windows ont fait pendant le test (prérequis compris).
+                $mpEvents = @(Get-DefenderEvents $testStart.AddSeconds(-1) (Get-Date))
+                $mpBlocks = @($mpEvents | Where-Object { $_.Blocks })
 
                 # 3. Processus apparus pendant le test et toujours là (ceux lancés par le test en premier)
                 $after = Get-ProcSnapshot
@@ -1167,7 +1218,24 @@ try {
 
                 # 5. Bilan du test
                 $reaction = Get-Reaction (@($prereqEvents) + @($execEvents))
+                # Le pilote a refusé le lancement (« Accès refusé » dans la sortie Atomic) mais l'événement manque au journal
+                # d'activité : la trace écrite par le service dans son propre journal fait foi.
+                if ($reaction.Level -lt 4) {
+                    $refused = @($svcLines | Where-Object { $_ -match 'Lancement refus. avant d.marrage' }) | Select-Object -First 1
+                    if ($refused) {
+                        $reaction = [pscustomobject]@{ Level = 4; Label = 'BLOQUÉ / ARRÊTÉ (journal du service)'; Color = 'Green'; Event = $null }
+                    }
+                }
+                # Arrêté AVANT Rempart : le programme du test n'a pas pu démarrer et Rempart n'a rien vu passer (aucun refus
+                # de sa part : il en garde toujours la trace). Le test n'a pas tourné : il ne compte ni pour ni contre Rempart.
+                $interceptedBy = ''
+                if ($reaction.Level -eq 0 -and ($startDenied -or $mpBlocks.Count)) {
+                    $interceptedBy = if ($mpBlocks.Count) { 'Defender' } else { 'Windows' }
+                    $reaction = [pscustomobject]@{ Level = 0; Label = "NON TESTÉ (arrêté par $interceptedBy avant Rempart)"; Color = 'DarkYellow'; Event = $null }
+                }
                 $atomicStatus = if ($ex.LaunchError) { 'étape non démarrée (bloquée ?)' }
+                elseif ($interceptedBy -eq 'Defender') { 'arrêté par Microsoft Defender avant Rempart' }
+                elseif ($interceptedBy) { 'non démarré : lancement refusé par Windows (« Accès refusé »)' }
                 elseif ($ex.SkippedByUser -and $ex.PausedByRempart) { "passé : processus en pause" }
                 elseif ($ex.SkippedByUser) { "passé à ta demande" }
                 elseif ($ex.KilledByLauncher) { 'bloqué : fermé par le lanceur' }
@@ -1176,13 +1244,15 @@ try {
                 elseif ($prereqFailed) { "prérequis manquants$(if ($exitCodes) { " (codes $exitCodes)" })" }
                 elseif ($exitCodes) { "terminé (codes $exitCodes)" }
                 else { "terminé (lanceur : code $($ex.ExitCode))" }
+                if ($equivalent) { $atomicStatus = "[manuel rejoué] $atomicStatus" }
                 $notes = @(Get-Interpretation $reaction $prereqEvents $ex $timedOut ($prereqFailed -or $selfFailed) $execEvents)
+                if ($equivalent) { $notes += "Test manuel d'Atomic (aucune commande fournie), rejoué par le labo : $equivalent." }
                 if ($selfFailed -and $reaction.Level -eq 0) {
                     $notes = @($notes | Where-Object { $_ -notmatch '^Prérequis manquants' })
                     $notes += $(if ($frenchQuirk) {
-                            "Le programme du test a abandonné avant d'agir : il attend le message anglais « The operation completed successfully » et Windows lui répond en français. Rien n'a été exécuté, donc rien à détecter."
+                            "Le programme du test a abandonné avant d'agir : il attend le message anglais « The operation completed successfully » et Windows lui répond en français. Aucune injection n'a eu lieu ; son lancement aurait dû être noté : à rejouer."
                         } else {
-                            "Le programme du test a signalé une erreur et s'est arrêté avant d'agir : rien à détecter."
+                            "Le programme du test a signalé une erreur et s'est arrêté avant d'agir. Aucune action à bloquer ; son lancement aurait dû être noté : à rejouer."
                         })
                 }
                 if ($ex.SkippedByUser -and $reaction.Level -eq 0) {
@@ -1190,12 +1260,27 @@ try {
                     $notes += $(if ($ex.PausedByRempart) { "Un processus du test est resté figé en pause : le lanceur est passé au test suivant sans attendre la fin du délai." }
                         else { "Test passé à ta demande avant sa fin : on ne peut rien conclure sur Rempart." })
                 }
+                if ($interceptedBy) {
+                    $notes = @($notes | Where-Object { $_ -notmatch '^(Prérequis manquants|À ANALYSER)' })
+                    $mpFirst = $mpBlocks | Select-Object -First 1
+                    $notes += $(if ($interceptedBy -eq 'Defender') {
+                            "Microsoft Defender a arrêté le test avant que Rempart ne le voie ($($mpFirst.What) : $(Get-Short $mpFirst.Text 160)). Le test n'a pas tourné : rien à conclure sur Rempart. À rejouer avec Defender coupé (rejouer-rates.cmd)."
+                        } else {
+                            "Windows a refusé de démarrer le programme du test (« Accès refusé »), avant que Rempart ne le voie : Rempart n'a rien refusé (il en garde toujours la trace). Defender au départ du test : $($mpBefore.Text). Le test n'a pas tourné : à rejouer (rejouer-rates.cmd)."
+                        })
+                }
                 $duration = [int]($ex.End - $ex.Start).TotalSeconds
 
                 $row.Atomic = $atomicStatus
                 $row.Rempart = $reaction.Label
                 $row.Level = $reaction.Level
-                $row.PrereqFailed = ($prereqFailed -or $selfFailed -or $ex.SkippedByUser)
+                $row.PrereqFailed = ($prereqFailed -or $selfFailed -or $ex.SkippedByUser -or ($ex.LaunchError -and $script:SystemStuck) -or [bool]$interceptedBy)
+                $row.Cause = $interceptedBy
+                # Échoué de lui-même sans que Rempart ne voie rien : le programme du test a pourtant démarré, et son lancement
+                # (programme inconnu, outil détourné) doit être vu. Ne compte pas contre Rempart, mais se rejoue (le 09/12 sans
+                # pilote, T1055-9 à 12 étaient dans ce cas : lancement trop bref perdu, vu avec le pilote).
+                $row.ARejouer = ($reaction.Level -eq 0 -and (-not $row.PrereqFailed -or [bool]$interceptedBy -or $ex.SkippedByUser -or $selfFailed)) -or
+                    ($ex.LaunchError -and $reaction.Level -lt 1)
                 $script:Rows.Add($row)
 
                 $first = if ($reaction.Event) { ' - ' + (Get-Short $reaction.Event.title 90) } else { '' }
@@ -1213,6 +1298,7 @@ try {
                     $ex.Start, $ex.End, $duration, $ex.Start.ToUniversalTime(), $ex.End.ToUniversalTime(), $ex.Pid)
                 Add-Details "Atomic     : $atomicStatus"
                 Add-Details "Rempart    : $($reaction.Label)"
+                Add-Details "Defender   : $($mpBefore.Text) (au départ du test)"
                 foreach ($n in $notes) { Add-Details "Analyse    : $n" }
                 Add-Details '--- Description du test (Atomic) ---'
                 Add-Details (Get-Short $t.Description 900)
@@ -1226,6 +1312,8 @@ try {
                 foreach ($e in $execEvents) { Add-Details ('  ' + (Format-RempartEvent $e)) }
                 Add-Details "--- Rempart pendant le nettoyage ($($cleanEvents.Count)) ---"
                 foreach ($e in $cleanEvents) { Add-Details ('  ' + (Format-RempartEvent $e)) }
+                Add-Details "--- Defender et contrôle des applications de Windows pendant le test ($($mpEvents.Count)) ---"
+                foreach ($e in $mpEvents) { Add-Details ('  {0:HH:mm:ss} [{1}] {2} : {3}' -f $e.Time, $e.Id, $e.What, $e.Text) }
                 Add-Details "--- Journal du service Rempart pendant l'exécution ($($svcLines.Count) lignes) ---"
                 foreach ($l in ($svcLines | Select-Object -First 80)) { Add-Details ('  ' + $l) }
                 $notable = @(($exText -split "`r?`n") | Where-Object {
@@ -1249,13 +1337,14 @@ try {
                 Add-Details ''
                 Add-Details "$tag : ERREUR DU LANCEUR : $($_.Exception.Message)"
                 Add-Details ($_.ScriptStackTrace)
-                $row.Atomic = 'erreur du lanceur'; $row.Rempart = '?'; $row.Level = -1
+                $row.Atomic = 'erreur du lanceur'; $row.Rempart = '?'; $row.Level = -1; $row.ARejouer = $true
                 $script:Rows.Add($row)
             }
 
             Save-Progress
             Copy-RempartLogs
             Sync-Shared
+            if ($script:SystemStuck) { break }   # reprise au test suivant après redémarrage (tout-tester.ps1)
             Wait-Seconds 3   # sépare les réactions de Rempart d'un test à l'autre
         }
         $script:Finished = $true
@@ -1267,8 +1356,9 @@ finally {
     try { Write-FinalReport } catch { Write-Journal "Écriture du rapport incomplète : $($_.Exception.Message)" Red }
     try { Stop-Transcript | Out-Null } catch { }
     Sync-Shared -Final
-    $script:PulseState = 'fini'
-    Set-Pulse 'série terminée'
+    # « fini » seulement si la série est vraiment finie (ou annulée) : sinon le garde la reprend au test suivant.
+    $script:PulseState = if ($script:Finished -or $aborted) { 'fini' } elseif ($script:SystemStuck) { 'bloque' } else { 'interrompu' }
+    Set-Pulse $(if ($script:PulseState -eq 'fini') { 'série terminée' } else { 'série interrompue' })
 
     $where = if ($SharedOut) { $SharedOut } else { $LocalOut }
     Write-Host ''

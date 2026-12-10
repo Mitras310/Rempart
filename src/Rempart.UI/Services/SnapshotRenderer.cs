@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -56,7 +57,7 @@ public static class SnapshotRenderer
         if (Wanted("immune"))
         {
             vm.CurrentPageKey = "immune";
-            foreach (string tab in new[] { "learn", "exceptions" })
+            foreach (string tab in new[] { "history", "stats", "learn", "exceptions", "guide" })
             {
                 vm.Immune.Tab = tab;
                 Pump();
@@ -64,7 +65,11 @@ public static class SnapshotRenderer
             }
 
             vm.Immune.Tab = "memory";
-            vm.Immune.Selected = vm.Immune.Souvenirs.FirstOrDefault(s => s.Id == "s2");
+            if (vm.Immune.Souvenirs.FirstOrDefault(s => s.Id == "s2") is { } withVariants)
+            {
+                vm.Immune.Expand(withVariants);
+            }
+
             Pump();
             Render(window, Path.Combine(directory, "immune-variants.png"));
             foreach (string sheet in new[] { "settings", "tech", "test" })
@@ -86,11 +91,30 @@ public static class SnapshotRenderer
             vm.Immune.Selected = vm.Immune.Souvenirs.FirstOrDefault();
         }
 
+        foreach (string page in new[] { "threats", "quarantine" }.Where(Wanted))
+        {
+            vm.CurrentPageKey = page;
+            if (page == "threats")
+            {
+                vm.Threats.Tab = "guide";
+            }
+            else
+            {
+                vm.Quarantine.Tab = "guide";
+            }
+
+            Pump();
+            Render(window, Path.Combine(directory, $"{page}-guide.png"));
+            vm.Threats.Tab = "journal";
+            vm.Quarantine.Tab = "files";
+        }
+
         if (Wanted("cleaner"))
         {
             vm.CurrentPageKey = "cleaner";
+            Pump();
             _ = vm.Cleaner.InspectAsync(@"C:\Users\Vous\Downloads\aux.tmp");
-            foreach (string tab in new[] { "junk", "force" })
+            foreach (string tab in new[] { "junk", "force", "guide" })
             {
                 vm.Cleaner.Tab = tab;
                 Pump();
@@ -98,15 +122,45 @@ public static class SnapshotRenderer
             }
 
             vm.Cleaner.Tab = "apps";
-            foreach (string sheet in new[] { "leftovers", "phantoms", "vault", "settings" })
+            foreach (string category in new[] { "windows", "runtime" })
             {
-                if (sheet == "leftovers")
-                {
-                    vm.Cleaner.UninstallCommand.Execute(null); // démonstration : confirmation puis restes
-                    Pump();
-                    vm.ConfirmYesCommand.Execute(null);
-                }
-                else if (sheet == "phantoms")
+                vm.Cleaner.Category = category;
+                Pump();
+                Render(window, Path.Combine(directory, $"cleaner-{category}.png"));
+            }
+
+            vm.Cleaner.Category = "all";
+
+            // Désinstallation groupée : la confirmation (avec Edge et ses conditions), puis le bilan des restes réunis.
+            foreach (var app in vm.Cleaner.Apps.Where(a => a.Name is "Discord" or "VLC media player" or "Spotify" or "Microsoft Edge"))
+            {
+                app.IsChecked = true;
+            }
+
+            Pump();
+            Render(window, Path.Combine(directory, "cleaner-selection.png"));
+            vm.Cleaner.UninstallSelectedCommand.Execute(null);
+            Pump();
+            Render(window, Path.Combine(directory, "cleaner-plan.png"));
+            vm.Cleaner.CloseSheetCommand.Execute(null);
+            if (vm.Cleaner.Apps.FirstOrDefault(a => a.IsEdge) is { } edgeRow)
+            {
+                vm.Cleaner.UninstallCommand.Execute(edgeRow);
+                Pump();
+                Render(window, Path.Combine(directory, "cleaner-edge.png"));
+                vm.Cleaner.CloseSheetCommand.Execute(null);
+            }
+
+            vm.Cleaner.UninstallSelectedCommand.Execute(null);
+            Pump();
+            vm.Cleaner.StartPlanCommand.Execute(null);
+            Pump();
+            Render(window, Path.Combine(directory, "cleaner-leftovers.png"));
+            vm.Cleaner.Sheet = "";
+
+            foreach (string sheet in new[] { "phantoms", "vault", "settings" })
+            {
+                if (sheet == "phantoms")
                 {
                     vm.Cleaner.PhantomsCommand.Execute(null);
                 }
@@ -118,6 +172,40 @@ public static class SnapshotRenderer
                 Pump();
                 Render(window, Path.Combine(directory, $"cleaner-{sheet}.png"));
                 vm.Cleaner.Sheet = "";
+            }
+
+            // Les vraies applications de ce PC (inventaire écrit par « Rempart.Service --cleaner-audit --json <fichier> ») : icônes et rapport de couverture.
+            if (Environment.GetEnvironmentVariable("REMPART_SNAPSHOT_APPS") is { Length: > 0 } inventory && File.Exists(inventory))
+            {
+                var apps = System.Text.Json.JsonSerializer.Deserialize<List<Rempart.Core.Models.InstalledApp>>(File.ReadAllText(inventory),
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new List<Rempart.Core.Models.InstalledApp>();
+                vm.Cleaner.LoadSnapshotApps(apps);
+                foreach (string category in new[] { "all", "programs", "store", "windows", "runtime", "system" })
+                {
+                    vm.Cleaner.Category = category;
+                    Pump();
+                    Render(window, Path.Combine(directory, $"cleaner-host-{category}.png"));
+                }
+
+                vm.Cleaner.Category = "all";
+                var lines = new List<string>();
+                foreach (var group in vm.Cleaner.Apps.GroupBy(a => a.Kind).OrderBy(g => g.Key))
+                {
+                    int real = group.Count(a => a.HasIcon);
+                    lines.Add($"== {group.Key} : {real}/{group.Count()} avec une icône");
+                    foreach (var a in group.OrderBy(a => a.HasIcon).ThenBy(a => a.IsHidden).ThenBy(a => a.Name))
+                    {
+                        string source = a.IconSource;
+                        lines.Add($"   {(a.HasIcon ? "icône " : "SANS  ")} {(a.IsHidden ? "[caché] " : "")}{a.Name} | {(source.Length > 0 ? source : "-")} | {a.SignatureText} {a.SignerText}");
+                    }
+                }
+
+                int listed = vm.Cleaner.Apps.Count(a => !a.IsHidden);
+                int withIcon = vm.Cleaner.Apps.Count(a => !a.IsHidden && a.HasIcon);
+                int own = vm.Cleaner.Apps.Count(a => !a.IsHidden && a.HasOwnIcon);
+                lines.Insert(0, $"Liste principale (hors composants que Windows cache) : {withIcon}/{listed} avec une icône, dont {own} propres ; " +
+                                $"tout l'inventaire : {vm.Cleaner.Apps.Count(a => a.HasIcon)}/{vm.Cleaner.Apps.Count}");
+                File.WriteAllLines(Path.Combine(directory, "cleaner-host-icons.txt"), lines);
             }
 
             Pump();

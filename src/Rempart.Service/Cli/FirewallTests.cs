@@ -290,14 +290,33 @@ internal static class FirewallTests
                 }
             }
 
+            bool guardNoticed = false;
             void Expect(string name, FirewallConfig config, bool allowed)
             {
                 try
                 {
-                    session.Apply(FirewallPlanner.Build(config, new PlanContext()));
-                    ourIds.UnionWith(session.FilterIds);
-                    Thread.Sleep(200);
-                    var result = Try();
+                    // La vérification bloque son propre programme (Rempart.Service.exe) : le gardien anti-sabotage du service
+                    // installé y voit une coupure de Rempart et retire le filtre s'il passe à ce moment-là (toutes les 30 s).
+                    // C'est son rôle : on refait alors l'essai, la mesure ne vaut que si nos filtres sont restés en place.
+                    var result = SocketError.Success;
+                    for (int attempt = 0; attempt < 4; attempt++)
+                    {
+                        session.Apply(FirewallPlanner.Build(config, new PlanContext()));
+                        ourIds.UnionWith(session.FilterIds);
+                        Thread.Sleep(200);
+                        result = Try();
+                        if (session.MissingFilters() == 0)
+                        {
+                            break;
+                        }
+
+                        if (!guardNoticed)
+                        {
+                            guardNoticed = true;
+                            Info("Le gardien anti-sabotage du service a retiré un filtre de la vérification qui coupait Rempart : c'est son rôle, essai refait.");
+                        }
+                    }
+
                     bool refused = result == SocketError.AccessDenied;
                     bool ok = allowed ? !refused : refused;
                     string seen = result switch

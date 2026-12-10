@@ -43,6 +43,7 @@ public static partial class CommandLineAnalyzer
     {
         ["svchost.exe"] = new[] { @"\system32\", @"\syswow64\" },
         ["lsass.exe"] = new[] { @"\system32\" },
+        ["lsm.exe"] = new[] { @"\system32\" },
         ["csrss.exe"] = new[] { @"\system32\" },
         ["smss.exe"] = new[] { @"\system32\" },
         ["wininit.exe"] = new[] { @"\system32\" },
@@ -71,6 +72,47 @@ public static partial class CommandLineAnalyzer
     [GeneratedRegex(@"(?:^|\s)[-/–—―]e(?:c|n|nc|nco|ncod|ncode|ncoded|ncodedc|ncodedco|ncodedcom|ncodedcomm|ncodedcomma|ncodedcomman|ncodedcommand)?\s+[""']?([A-Za-z0-9+/=]{8,})",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EncodedCommand();
+
+    /// <summary>« C:\Windows \System32 » : dossier imitant un dossier système, avec une espace avant la barre.</summary>
+    [GeneratedRegex(@"[a-z]:\\(?:windows|program files(?: \(x86\))?) +\\", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MockTrustedDirectory();
+
+    /// <summary>Fichier exécutable ou script situé DANS une archive ouverte (« …\facture.zip\facture.js »).</summary>
+    [GeneratedRegex(@"\.(?:zip|rar|7z|iso|img|vhdx?)\\(?:[^\\""]*\\)*[^\\""]+\.(?:(?<script>js|jse|vbs|vbe|wsf|wsh|hta|bat|cmd|ps1|lnk)|exe|scr|com|pif)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
+    private static partial Regex RunFromArchive();
+
+    /// <summary>« %LOCALAPPDATA:~-3,1% » : extrait de variable d'environnement (hors date et heure, d'usage courant).</summary>
+    [GeneratedRegex(@"%(?!date:|time:|random:|cd:)[a-z_][a-z0-9_()]{0,40}:~\s*-?\d+\s*,\s*-?\d+%", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EnvironmentSubstring();
+
+    /// <summary>Chemin complet vers un flux secondaire NTFS (« C:\dossier\fichier.txt:flux »), hors flux d'origine des téléchargements.</summary>
+    [GeneratedRegex(@"(?<![a-z0-9])[a-z]:\\(?:[^\\/:*?""<>|\r\n]+\\)*[^\\/:*?""<>|\s]+:(?!\$data\b|zone\.identifier\b|smartscreen\b)[a-z_][\w.\-]{0,63}(?![\\/\w])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AlternateStreamPath();
+
+    /// <summary>
+    /// Le programme est-il exécuté depuis un flux secondaire NTFS (« fichier.txt:flux ») ? Un deux-points dans le nom du
+    /// fichier, hors flux principal (« ::$DATA »). Publique et sans état pour l'auto-test.
+    /// </summary>
+    public static bool IsAlternateStreamPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        string p = path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\??\", StringComparison.Ordinal) ? path[4..] : path;
+        int slash = p.LastIndexOf('\\');
+        string name = slash >= 0 ? p[(slash + 1)..] : p.Length >= 2 && p[1] == ':' ? p[2..] : p;
+        int colon = name.IndexOf(':');
+        if (colon <= 0 || colon == name.Length - 1)
+        {
+            return false;
+        }
+
+        return !name[(colon + 1)..].Equals(":$DATA", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static bool IsInterpreter(string imagePath) => Interpreters.Contains(Path.GetFileName(imagePath));
 
@@ -105,6 +147,14 @@ public static partial class CommandLineAnalyzer
             {
                 Add("TOOL." + transfer.Id, transfer.ThreatName, transfer.Category, transfer.Score, transfer.Description);
                 analysis.TransferDestination ??= transfer.Destination;
+            }
+
+            // Script écrit dans la commande (« & {…} », -Command) : les guillemets y sont échappés (\"…\"), ce qui masque des
+            // motifs aux règles. Le texte rétabli est jugé à son tour (sans compter deux fois une même règle).
+            if (InlineScript(cmd) is { } inline && !inline.Equals(cmd, StringComparison.Ordinal))
+            {
+                var known = analysis.Findings.Select(f => f.RuleId).ToHashSet(StringComparer.Ordinal);
+                analysis.Findings.AddRange(rules.EvaluateText(inline, FileKind.Script, commandLine: true).Where(f => known.Add(f.RuleId)));
             }
 
             string? payload = ExtractEncodedCommand(cmd);
@@ -163,6 +213,45 @@ public static partial class CommandLineAnalyzer
                 $"Nom de processus imitant un processus Windows ({image}).");
         }
 
+        // Faux dossier système (« C:\Windows \System32 ») : Windows le prend pour le vrai et élève sans demander.
+        if (MockTrustedDirectory().IsMatch(cmd) || MockTrustedDirectory().IsMatch(imagePath ?? ""))
+        {
+            Add("MOCKDIR", "Rempart:Evasion/MockTrustedDirectory", ThreatCategory.Evasion, 85,
+                "Faux dossier système (nom d'un dossier de Windows suivi d'une espace) : il imite un dossier de confiance pour obtenir les droits d'administrateur sans demande.");
+        }
+
+        // Programme caché dans un flux secondaire NTFS (« fichier.txt:flux ») : invisible dans l'Explorateur et pour la plupart
+        // des outils. Aucun logiciel légitime ne s'exécute de cette façon.
+        if (IsAlternateStreamPath(imagePath))
+        {
+            Add("ADS.IMAGE", "Rempart:Evasion/AlternateDataStream.Exec", ThreatCategory.Evasion, 95,
+                $"Programme exécuté depuis un flux caché d'un fichier (« {image} ») : la charge est dissimulée dans un fichier d'apparence anodine.");
+        }
+        else if (AlternateStreamPath().Match(cmd) is { Success: true } stream)
+        {
+            Add("ADS.COMMAND", "Rempart:Evasion/AlternateDataStream", ThreatCategory.Evasion, 60,
+                $"La commande vise un flux caché d'un fichier (« {Path.GetFileName(stream.Value)} ») : technique pour dissimuler une charge ou des commandes.");
+        }
+
+        // Programme ou script lancé depuis l'intérieur d'une archive : piège classique des pièces jointes (Windows extrait
+        // le fichier dans un dossier temporaire et l'exécute aussitôt). Visible, pas bloqué : des installateurs passent aussi par là.
+        if ((RunFromArchive().Match(cmd) is { Success: true } packed ? packed : RunFromArchive().Match(imagePath ?? "")) is { Success: true } inArchive)
+        {
+            bool script = inArchive.Groups["script"].Success;
+            Add("ARCHIVE.EXEC", "Rempart:Behavior/RunFromArchive", ThreatCategory.Heuristic, script ? 45 : 35,
+                script ? "Script lancé directement depuis l'intérieur d'une archive compressée (méthode courante des pièces jointes piégées)."
+                       : "Programme lancé directement depuis l'intérieur d'une archive compressée.");
+        }
+
+        // Nom de programme reconstitué avec des lettres tirées de variables d'environnement (« %LOCALAPPDATA:~-3,1%md » = cmd).
+        var pieces = EnvironmentSubstring().Matches(cmd);
+        if (pieces.Count >= 2 || pieces.Any(m => (m.Index > 0 && char.IsLetter(cmd[m.Index - 1])) ||
+                                                 (m.Index + m.Length < cmd.Length && char.IsLetter(cmd[m.Index + m.Length]))))
+        {
+            Add("OBFUSCATION.ENVSUBSTRING", "Rempart:Obfuscation/Cmd.EnvironmentSubstring", ThreatCategory.Evasion, 60,
+                "Commande obscurcie : des lettres sont tirées de variables d'environnement (%VARIABLE:~n,m%) pour cacher ce qui est lancé.");
+        }
+
         // Usages d'outils : le plus fort compte (plusieurs petites traces ne font pas une menace).
         int tools = analysis.ToolFinding?.Score ?? 0;
         analysis.Score = Math.Min(100, tools + analysis.Findings.Where(f => !f.RuleId.StartsWith("CMD.TOOL.", StringComparison.Ordinal)).Sum(f => f.Score));
@@ -171,6 +260,27 @@ public static partial class CommandLineAnalyzer
         analysis.Category = top?.Category ?? ThreatCategory.None;
         return analysis;
     }
+
+    /// <summary>Script PowerShell passé dans la commande (bloc « & {…} » ou texte après -Command), guillemets échappés rétablis.</summary>
+    public static string? InlineScript(string commandLine)
+    {
+        string? body = null;
+        int block = commandLine.IndexOf("& {", StringComparison.Ordinal);
+        int end = commandLine.LastIndexOf('}');
+        if (block >= 0 && end > block)
+        {
+            body = commandLine[(block + 3)..end];
+        }
+        else if (InlineCommand().Match(commandLine) is { Success: true } m)
+        {
+            body = m.Groups[1].Value;
+        }
+
+        return string.IsNullOrWhiteSpace(body) ? null : body.Replace("\\\"\"", "\"", StringComparison.Ordinal).Replace("\\\"", "\"", StringComparison.Ordinal).Trim();
+    }
+
+    [GeneratedRegex(@"\s[-/]c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?\s+(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex InlineCommand();
 
     public static string? ExtractEncodedCommand(string commandLine)
     {

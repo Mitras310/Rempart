@@ -6,6 +6,7 @@
     LabSim\          banc d'essai inoffensif Rempart.LabSim.exe (fichier unique)
     setup-lab.ps1    a lancer dans la VM : copie locale + installation de Rempart
     lancer-tests.cmd a lancer dans la VM : execute tous les scenarios (en administrateur)
+    SANS-PILOTE\     labo independant SANS pilote noyau (comme chez les utilisateurs) : setup + serie + rejeu
     LISEZMOI.txt
 
   Usage (sur le PC hote) :
@@ -227,7 +228,7 @@ powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -ArgumentLi
 # ------------------------------------------------------------------ lanceur Atomic Red Team intelligent (execute DANS la VM)
 # Les scripts contiennent des accents : UTF-8 AVEC BOM, sinon Windows PowerShell 5.1 les lit mal.
 $bom = New-Object System.Text.UTF8Encoding($true)
-foreach ($name in 'lancer-atomic.ps1', 'atomic-etape.ps1', 'garde-atomic.ps1', 'tout-tester.ps1') {
+foreach ($name in 'lancer-atomic.ps1', 'atomic-etape.ps1', 'garde-atomic.ps1', 'tout-tester.ps1', 'outils-labo.ps1') {
     $text = [IO.File]::ReadAllText((Join-Path $root "scripts\lab\$name"), [Text.Encoding]::UTF8)
     [IO.File]::WriteAllText((Join-Path $Out $name), $text, $bom)
 }
@@ -245,6 +246,7 @@ if /i not "%~dp0"=="C:\RempartLab\" (
   copy /y "%~dp0lancer-atomic.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0atomic-etape.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0garde-atomic.ps1" "C:\RempartLab\" >nul 2>&1
+  copy /y "%~dp0outils-labo.ps1" "C:\RempartLab\" >nul 2>&1
 )
 rem Le garde demarre le lanceur et le surveille : si tout se fige, il propose "Passer au test suivant".
 if "%~1"=="" (
@@ -268,6 +270,7 @@ if /i not "%~dp0"=="C:\RempartLab\" (
   copy /y "%~dp0lancer-atomic.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0atomic-etape.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0garde-atomic.ps1" "C:\RempartLab\" >nul 2>&1
+  copy /y "%~dp0outils-labo.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0LabSim\Rempart.LabSim.exe" "C:\RempartLab\LabSim\" >nul 2>&1
 )
 if "%~1"=="" (
@@ -276,6 +279,246 @@ if "%~1"=="" (
   powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\RempartLab\tout-tester.ps1','-Profil','%~1'"
 )
 '@ | Set-Content -Path "$Out\tout-tester.cmd" -Encoding ASCII
+
+@'
+@echo off
+rem Rempart - rejoue SEULEMENT les tests rates de la derniere serie (VM de test uniquement), en administrateur.
+rem Quelques minutes au lieu de 3 h. Relance apres un rejeu : ne refait que ce qui reste a refaire.
+if not exist "C:\RempartLab\LabSim\Rempart.LabSim.exe" (
+  echo Lancez d'abord setup-lab.ps1 ^(clic droit ^> Executer avec PowerShell^).
+  pause
+  exit /b 1
+)
+if /i not "%~dp0"=="C:\RempartLab\" (
+  copy /y "%~dp0tout-tester.ps1" "C:\RempartLab\" >nul 2>&1
+  copy /y "%~dp0lancer-atomic.ps1" "C:\RempartLab\" >nul 2>&1
+  copy /y "%~dp0atomic-etape.ps1" "C:\RempartLab\" >nul 2>&1
+  copy /y "%~dp0garde-atomic.ps1" "C:\RempartLab\" >nul 2>&1
+  copy /y "%~dp0outils-labo.ps1" "C:\RempartLab\" >nul 2>&1
+)
+powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\RempartLab\tout-tester.ps1','-Rejouer'"
+'@ | Set-Content -Path "$Out\rejouer-rates.cmd" -Encoding ASCII
+
+# ------------------------------------------------------------------ LABO SANS PILOTE (dossier a part, execute DANS la VM)
+# Rempart tel que les utilisateurs l'installent : le pilote noyau de test (signe pour la VM seulement) est retire.
+New-Item -ItemType Directory -Force "$Out\SANS-PILOTE" | Out-Null
+
+@'
+# Rempart - installation du labo SANS PILOTE dans la VM de test : Rempart tel que les utilisateurs l'installent.
+#   1. copie le labo dans C:\RempartLab ;
+#   2. arrete Rempart (maintenance) et retire le pilote noyau de test s'il y est (les utilisateurs ne l'auront pas) ;
+#   3. installe Rempart et verifie que c'est bien la version du paquet ;
+#   4. verifie en quelques secondes que les programmes tres brefs sont bien vus sans pilote.
+param([switch]$Copie)   # -Copie : labo deja copie dans C:\RempartLab (relance en administrateur)
+$ErrorActionPreference = 'Stop'
+$dst = 'C:\RempartLab'
+$self = Join-Path $dst 'SANS-PILOTE\setup-lab-sans-pilote.ps1'
+
+function Copy-Lab {
+    $src = Split-Path -Parent $PSScriptRoot
+    if ($src.TrimEnd('\') -ieq $dst) { return }
+    # Garde-fou : la copie remplace tout C:\RempartLab, seulement depuis un paquet complet (jamais depuis un dossier SANS-PILOTE isole).
+    if (-not (Test-Path (Join-Path $src 'Rempart\install.ps1')) -or -not (Test-Path (Join-Path $src 'tout-tester.ps1'))) {
+        throw "Paquet incomplet autour de $PSScriptRoot : lancez 1-installer-labo-sans-pilote.cmd depuis le dossier SANS-PILOTE du paquet complet (dossier partage)."
+    }
+    Write-Host "==> Copie locale du labo dans $dst" -ForegroundColor Cyan
+    robocopy $src $dst /MIR /XD resultats /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Copie impossible depuis $src" }
+}
+
+$id = [Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    # Copie d'abord (le dossier partage n'est pas toujours visible en administrateur), puis relance de la copie locale.
+    Copy-Lab
+    Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$self`"", '-Copie')
+    exit 0
+}
+
+function Stop-Setup([string]$Message) {
+    Write-Host ""
+    Write-Host $Message -ForegroundColor Red
+    Read-Host "Appuyez sur Entree pour fermer" | Out-Null
+    exit 1
+}
+
+trap {
+    Stop-Setup "ERREUR : $_"
+}
+
+Write-Host ""
+Write-Host "   Rempart - labo SANS PILOTE (comme chez les utilisateurs)" -ForegroundColor Green
+Write-Host ""
+if (-not $Copie) { Copy-Lab }
+
+try { $mp = Get-MpComputerStatus } catch { $mp = $null }
+if ($mp -and $mp.RealTimeProtectionEnabled) {
+    Write-Host "Windows Defender est actif dans cette VM. Avant la serie, coupez-le dans la VM uniquement :" -ForegroundColor Yellow
+    Write-Host "  Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Desactive"
+    Write-Host ""
+}
+
+function Stop-RempartService {
+    # Rempart (forteresse) refuse l'ordre d'arret : il s'arrete lui-meme, apres accord de l'utilisateur dans sa propre fenetre.
+    $svc = Get-Service -Name 'Rempart' -ErrorAction SilentlyContinue
+    if (-not $svc -or $svc.Status -eq 'Stopped') { return $true }
+    if ($svc.CanStop) {
+        Stop-Service -Name 'Rempart' -Force -ErrorAction SilentlyContinue
+    }
+    else {
+        $ui = Join-Path $env:ProgramFiles 'Rempart\Rempart.exe'
+        if (-not (Test-Path $ui)) { return $false }
+        Write-Host "    -> Rempart se protege : acceptez la maintenance dans SA fenetre." -ForegroundColor Yellow
+        $p = Start-Process -FilePath $ui -ArgumentList '--maintenance' -PassThru -Wait
+        if ($p.ExitCode -eq 1) { Write-Host "    Maintenance refusee." -ForegroundColor Red; return $false }
+    }
+    for ($i = 0; $i -lt 60; $i++) {
+        if ((Get-Service -Name 'Rempart' -ErrorAction SilentlyContinue).Status -eq 'Stopped') { Start-Sleep -Seconds 1; return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return $false
+}
+
+# Rempart deja installe : arrete AVANT tout le reste. Encore actif, il jugerait l'installation elle-meme comme une attaque
+# contre lui (arret de son service, remplacement de ses fichiers) et l'arreterait des son lancement, sans un mot.
+if (Get-Service Rempart -ErrorAction SilentlyContinue) {
+    Write-Host "==> Arret de la version installee de Rempart (maintenance)" -ForegroundColor Cyan
+    if (-not (Stop-RempartService)) { Stop-Setup "Rempart n'a pas pu etre arrete : relancez ce script et acceptez la maintenance dans la fenetre de Rempart." }
+    Write-Host "    Rempart arrete." -ForegroundColor Green
+}
+
+# Pilote noyau de test : retire de cette VM (il ne sert qu'aux tests AVEC pilote).
+if (Get-Service RempartDrv -ErrorAction SilentlyContinue) {
+    Write-Host "==> Retrait du pilote noyau de test (les utilisateurs ne l'auront pas)" -ForegroundColor Cyan
+    Write-Host "    Pour revenir plus tard aux tests AVEC pilote : C:\RempartLab\Pilote\install-driver.ps1" -ForegroundColor Gray
+    & fltmc unload RempartDrv 2>$null | Out-Null
+    & sc.exe delete RempartDrv | Out-Null
+    Start-Sleep -Seconds 1
+    Remove-Item (Join-Path $env:SystemRoot 'System32\drivers\rempartdrv.sys') -Force -ErrorAction SilentlyContinue
+    if ((& fltmc filters) -match 'RempartDrv') { Stop-Setup "Le pilote est encore charge : redemarrez la VM, puis relancez ce script." }
+    Write-Host "    Pilote retire." -ForegroundColor Green
+}
+else {
+    Write-Host "==> Pilote noyau : absent de la VM (rien a retirer)" -ForegroundColor Cyan
+}
+
+Write-Host "==> Installation de Rempart" -ForegroundColor Cyan
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$dst\Rempart\install.ps1"
+$installCode = $LASTEXITCODE
+
+# C'est bien la version du paquet qui est installee ? (sinon le controle mesurerait l'ancienne, ou la lancerait comme service)
+$installed = Join-Path $env:ProgramFiles 'Rempart\Rempart.Service.dll'
+$packaged = Join-Path $dst 'Rempart\Rempart.Service.dll'
+$same = (Test-Path $installed) -and ((Get-FileHash $installed).Hash -eq (Get-FileHash $packaged).Hash)
+if (-not $same) {
+    Stop-Setup ("L'installation de Rempart ne s'est pas faite (code $installCode) : la version installee n'est pas celle du paquet." +
+        "`nRelancez 1-installer-labo-sans-pilote.cmd. Si cela se repete, envoyez a Claude une capture de cette fenetre.")
+}
+
+Write-Host "==> Demarrage de la protection (30 secondes)..." -ForegroundColor Cyan
+for ($i = 0; $i -lt 60 -and (Get-Service Rempart -ErrorAction SilentlyContinue).Status -ne 'Running'; $i++) { Start-Sleep -Seconds 1 }
+if ((Get-Service Rempart -ErrorAction SilentlyContinue).Status -ne 'Running') { Stop-Setup "Le service Rempart ne demarre pas : journal dans C:\ProgramData\Rempart\Logs." }
+Start-Sleep -Seconds 30
+
+# Dossier des resultats : S:\ (dossier partage) s'il existe. Jamais New-Item sur une racine de lecteur (refuse par PowerShell 5.1).
+$dest = if (Test-Path 'S:\') { 'S:\' } else { Join-Path $dst 'resultats' }
+if (-not (Test-Path $dest)) { New-Item -ItemType Directory -Force $dest | Out-Null }
+$out = Join-Path $dest ("controle-sans-pilote-{0:yyyyMMdd-HHmmss}.txt" -f (Get-Date))
+
+Write-Host "==> Controle des lancements sans pilote (quelques secondes)" -ForegroundColor Cyan
+$exe = Join-Path $env:ProgramFiles 'Rempart\Rempart.Service.exe'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$cp = Start-Process -FilePath $exe -ArgumentList '--launch-check' -NoNewWindow -RedirectStandardOutput $out -PassThru
+$null = $cp.Handle   # garde le code de sortie lisible apres la fin du processus
+if (-not $cp.WaitForExit(90000)) {
+    try { $cp.Kill() } catch { }
+    Stop-Setup "Le controle ne finissait pas (90 s) : envoyez $out a Claude."
+}
+$lines = @(Get-Content $out -Encoding UTF8 -ErrorAction SilentlyContinue)
+$lines | ForEach-Object { Write-Host $_ }
+$ok = $cp.ExitCode -eq 0 -and [bool]($lines | Where-Object { $_ -match 'R\S{1,3}SULTAT : OK' })
+Write-Host ""
+if ($ok) {
+    Write-Host "Labo SANS PILOTE pret (controle : $out)." -ForegroundColor Green
+    Write-Host "Ensuite : instantane VirtualBox '04 - Labo sans pilote', Defender coupe, sentinelles au repos," -ForegroundColor Green
+    Write-Host "puis double-clic sur SANS-PILOTE\2-tout-tester-sans-pilote.cmd." -ForegroundColor Green
+}
+else {
+    Write-Host "Controle en ECHEC (code $($cp.ExitCode)) : envoyez $out a Claude AVANT de lancer la serie." -ForegroundColor Red
+}
+Read-Host "Appuyez sur Entree pour fermer" | Out-Null
+'@ | Set-Content -Path "$Out\SANS-PILOTE\setup-lab-sans-pilote.ps1" -Encoding ASCII
+
+@'
+@echo off
+rem Rempart - labo SANS PILOTE (VM de test uniquement) : retire le pilote de test, installe Rempart, verifie les lancements.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-lab-sans-pilote.ps1"
+'@ | Set-Content -Path "$Out\SANS-PILOTE\1-installer-labo-sans-pilote.cmd" -Encoding ASCII
+
+foreach ($entry in @(
+        @{ Name = '2-tout-tester-sans-pilote.cmd'; Note = 'TOUS les tests SANS PILOTE (comme chez les utilisateurs)'; Args = "'-SansPilote'" },
+        @{ Name = '3-rejouer-rates-sans-pilote.cmd'; Note = 'rejoue SEULEMENT les tests rates de la derniere serie SANS PILOTE'; Args = "'-Rejouer','-SansPilote'" })) {
+    $profilArgs = $entry.Args -replace "^'-SansPilote'$", "'-Profil','%~1','-SansPilote'"
+    $lines = @(
+        '@echo off'
+        "rem Rempart - $($entry.Note), en administrateur. VM de test uniquement."
+        'if not exist "C:\RempartLab\LabSim\Rempart.LabSim.exe" ('
+        '  echo Lancez d''abord 1-installer-labo-sans-pilote.cmd.'
+        '  pause'
+        '  exit /b 1'
+        ')'
+        'if /i not "%~dp0"=="C:\RempartLab\SANS-PILOTE\" ('
+        '  copy /y "%~dp0..\tout-tester.ps1" "C:\RempartLab\" >nul 2>&1'
+        '  copy /y "%~dp0..\lancer-atomic.ps1" "C:\RempartLab\" >nul 2>&1'
+        '  copy /y "%~dp0..\atomic-etape.ps1" "C:\RempartLab\" >nul 2>&1'
+        '  copy /y "%~dp0..\garde-atomic.ps1" "C:\RempartLab\" >nul 2>&1'
+        '  copy /y "%~dp0..\outils-labo.ps1" "C:\RempartLab\" >nul 2>&1'
+        '  copy /y "%~dp0..\LabSim\Rempart.LabSim.exe" "C:\RempartLab\LabSim\" >nul 2>&1'
+        ')'
+    )
+    if ($entry.Name -like '2-*') {
+        $lines += @(
+            'if "%~1"=="" ('
+            "  powershell -NoProfile -Command `"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\RempartLab\tout-tester.ps1',$($entry.Args)`""
+            ') else ('
+            "  powershell -NoProfile -Command `"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\RempartLab\tout-tester.ps1',$profilArgs`""
+            ')'
+        )
+    }
+    else {
+        $lines += "powershell -NoProfile -Command `"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\RempartLab\tout-tester.ps1',$($entry.Args)`""
+    }
+    $lines | Set-Content -Path (Join-Path "$Out\SANS-PILOTE" $entry.Name) -Encoding ASCII
+}
+
+@'
+REMPART - LABO SANS PILOTE (a utiliser UNIQUEMENT dans la machine virtuelle)
+
+POURQUOI : les utilisateurs n'auront PAS le pilote noyau de test (il n'est signe que pour la VM). Ce labo mesure Rempart
+exactement comme il sera installe chez eux. Sans pilote, Rempart juge chaque lancement d'apres la ligne de commande que
+Windows fige a la creation du programme : meme un programme qui ne vit que quelques millisecondes est vu.
+
+1. (conseille) Instantane VirtualBox avant de commencer.
+2. Double-clic sur 1-installer-labo-sans-pilote.cmd (acceptez la demande d'administrateur). Il :
+     - copie le labo dans C:\RempartLab ;
+     - arrete la version de Rempart deja installee : acceptez la fenetre "Maintenance de Rempart" qui s'ouvre ;
+     - retire le pilote de test de la VM s'il y est ;
+     - installe Rempart (repondez a la question sur l'Acces controle aux dossiers, puis Entree) et verifie que c'est
+       bien la version du paquet ;
+     - verifie en quelques secondes que les programmes tres brefs sont bien vus sans pilote.
+   A la fin, il doit afficher "RESULTAT : OK". Sinon, envoyez a Claude le fichier controle-sans-pilote-<date>.txt
+   (dans S:\) AVANT de lancer la serie.
+3. Instantane VirtualBox "04 - Labo sans pilote".
+4. Avant la serie : protection en temps reel de Defender coupee dans la VM (Securite Windows), sentinelles au repos,
+   Rempart en mode Automatique.
+5. Double-clic sur 2-tout-tester-sans-pilote.cmd : la meme serie que tout-tester.cmd (environ 3 h), 100 % autonome.
+   Elle refait le controle au depart et s'arrete d'elle-meme si le pilote est encore charge.
+   Resultat : S:\complet-sans-pilote-<date>\RAPPORT-GLOBAL.txt
+6. S'il reste des tests a refaire : 3-rejouer-rates-sans-pilote.cmd (quelques minutes). Il ne reprend que les series
+   SANS pilote (et rejouer-rates.cmd, a la racine, seulement celles AVEC pilote).
+
+REVENIR AUX TESTS AVEC PILOTE : C:\RempartLab\Pilote\install-driver.ps1 (clic droit > Executer avec PowerShell),
+puis tout-tester.cmd a la racine du paquet. Ou restaurez un instantane d'avant ce labo.
+'@ | Set-Content -Path "$Out\SANS-PILOTE\LISEZMOI.txt" -Encoding ASCII
 
 @'
 REMPART - LABO DE TEST (a utiliser UNIQUEMENT dans la machine virtuelle)
@@ -302,6 +545,23 @@ TOUT TESTER EN UNE SEULE FOIS (recommande, remplace les lanceurs separes) :
          Si votre session Windows demande un mot de passe, ouvrez-la : la reprise se fait toute seule ensuite.
          (Relancer tout-tester.cmd propose aussi de reprendre une serie inachevee.)
    - A la fin : S:\complet-<date>\RAPPORT-GLOBAL.txt (un seul rapport pour tout), puis restaurez l'instantane.
+   - Defender : coupez vous-meme sa protection en temps reel dans la VM (Securite Windows) ; le labo ne touche jamais a
+     ses reglages. S'il se rallume pendant la serie, les tests qu'il arrete sont notes "arrete par Defender" : rejouez-les
+     ensuite avec rejouer-rates.cmd.
+
+REJOUER SEULEMENT LES TESTS RATES (quelques minutes au lieu de 3 h) :
+   - Avant : coupez la protection en temps reel de Defender dans la VM (Securite Windows).
+   - Double-clic sur rejouer-rates.cmd : il relit le bilan de la derniere serie (S:\ ou C:\RempartLab\resultats) et ne
+     relance QUE les tests a refaire (rien vu, arretes par Defender ou Windows avant Rempart, etape guidee non faite).
+   - Restez devant l'ecran si T1003.001-5 est dans la liste : c'est une etape guidee, c'est vous qui cliquez.
+   - Resultat : S:\rejeu-<date>\RAPPORT-GLOBAL.txt avec AVANT -> APRES pour chaque test et le score total mis a jour.
+   - Relance apres un rejeu : il ne refait que ce qui reste a refaire.
+
+TESTS SANS PILOTE (comme chez les utilisateurs) : dossier SANS-PILOTE, mode d'emploi dans SANS-PILOTE\LISEZMOI.txt.
+   1-installer-labo-sans-pilote.cmd retire le pilote de test de la VM et installe Rempart ; 2-tout-tester-sans-pilote.cmd
+   lance la meme serie que tout-tester.cmd ; 3-rejouer-rates-sans-pilote.cmd rejoue ses rates. Resultats a part :
+   S:\complet-sans-pilote-<date>\ et S:
+ejeu-sans-pilote-<date>\.
 
 FORTERESSE : Rempart refuse desormais d'etre arrete, modifie ou supprime. Pour une mise a jour, les scripts ouvrent une
    fenetre "Maintenance de Rempart" : acceptez-la SEULEMENT si vous venez de lancer le script vous-meme.

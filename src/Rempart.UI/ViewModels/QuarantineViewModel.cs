@@ -81,6 +81,20 @@ public sealed class QuarantineRow : ObservableObject
         }
     }
 
+    private bool _isExpanded;
+
+    /// <summary>Carte dépliée : la menace, le fichier, sa situation et les actions.</summary>
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set => Set(ref _isExpanded, value);
+    }
+
+    public string SourceText => $"Isolé par {Source}";
+    public string Situation => PendingDeletion
+        ? "Sera effacé pour de bon au prochain redémarrage."
+        : "Chiffré et renommé : il ne peut ni s'exécuter ni être ouvert. Vous pouvez le remettre à sa place à tout moment.";
+
     public bool Matches(string search) =>
         FileName.Contains(search, StringComparison.OrdinalIgnoreCase) || OriginalPath.Contains(search, StringComparison.OrdinalIgnoreCase) ||
         ThreatName.Contains(search, StringComparison.OrdinalIgnoreCase) || Family.Contains(search, StringComparison.OrdinalIgnoreCase) ||
@@ -131,6 +145,7 @@ public sealed class QuarantineViewModel : ObservableObject
     private string _family = "";
     private string _period = "all";
     private string _sort = "recent";
+    private string _tab = "files";
 
     public QuarantineViewModel(MainViewModel shell)
     {
@@ -161,31 +176,38 @@ public sealed class QuarantineViewModel : ObservableObject
                 r.IsSelected = false;
             }
         });
-        CopyHashCommand = new RelayCommand(() =>
+        CopyHashCommand = new RelayCommand(p =>
         {
-            if (Selected?.Sha256 is { Length: > 0 } h)
+            if (Target(p)?.Sha256 is { Length: > 0 } h)
             {
                 Clipboard.SetText(h);
                 _shell.ShowToast("Empreinte copiée", h, Severity.Low);
             }
-        }, () => Selected?.HasHash == true);
-        CopyPathCommand = new RelayCommand(() =>
+        }, p => Target(p)?.HasHash == true);
+        CopyPathCommand = new RelayCommand(p =>
         {
-            if (Selected is { } s)
+            if (Target(p) is { } s)
             {
                 Clipboard.SetText(s.OriginalPath);
                 _shell.ShowToast("Chemin copié", s.OriginalPath, Severity.Low);
             }
-        }, () => Selected is not null);
-        OpenFolderCommand = new RelayCommand(OpenFolder, () => Selected is { } s && Directory.Exists(s.Folder));
-        VirusTotalCommand = new AsyncCommand(OpenVirusTotalAsync, () => Selected?.HasHash == true);
-        OpenImmuneCommand = new RelayCommand(() =>
+        }, p => Target(p) is not null);
+        OpenFolderCommand = new RelayCommand(p => OpenFolder(Target(p)), p => Target(p) is { } s && Directory.Exists(s.Folder));
+        VirusTotalCommand = new AsyncCommand(p => OpenVirusTotalAsync(Target(p)), p => Target(p)?.HasHash == true);
+        OpenImmuneCommand = new RelayCommand(p =>
         {
             _shell.Navigate("immune");
             _shell.Immune.Tab = "memory";
-            if (Selected is { } s)
+            if (Target(p) is { } s)
             {
                 _shell.Immune.Search = s.Sha256 ?? s.FileName;
+            }
+        });
+        CollapseAllCommand = new RelayCommand(() =>
+        {
+            foreach (var r in Rows)
+            {
+                r.IsExpanded = false;
             }
         });
         OpenThreatsCommand = new RelayCommand(() => _shell.Navigate("threats"));
@@ -218,6 +240,16 @@ public sealed class QuarantineViewModel : ObservableObject
     public ICommand OpenImmuneCommand { get; }
     public ICommand OpenThreatsCommand { get; }
     public ICommand ClearFiltersCommand { get; }
+    public ICommand CollapseAllCommand { get; }
+
+    /// <summary>« files » ou « guide ».</summary>
+    public string Tab
+    {
+        get => _tab;
+        set => Set(ref _tab, value);
+    }
+
+    private QuarantineRow? Target(object? parameter) => parameter as QuarantineRow ?? Selected;
 
     public IReadOnlyList<Pick<string>> SortChoices { get; } = new[]
     {
@@ -456,13 +488,18 @@ public sealed class QuarantineViewModel : ObservableObject
     {
         string? keep = Selected?.Id;
         var selected = Rows.Where(r => r.IsSelected).Select(r => r.Id).ToHashSet();
+        var expanded = Rows.Where(r => r.IsExpanded).Select(r => r.Id).ToHashSet();
         Rows.Clear();
         foreach (var item in list)
         {
-            Rows.Add(new QuarantineRow(item, SelectionChanged) { IsSelected = selected.Contains(item.Id) });
+            Rows.Add(new QuarantineRow(item, SelectionChanged) { IsSelected = selected.Contains(item.Id), IsExpanded = expanded.Contains(item.Id) });
         }
 
         Selected = RowsView.Cast<QuarantineRow>().FirstOrDefault(r => r.Id == keep) ?? RowsView.Cast<QuarantineRow>().FirstOrDefault();
+        if (_shell.DemoMode && Selected is not null && expanded.Count == 0)
+        {
+            Selected.IsExpanded = true; // démonstration : le plus récent est déplié
+        }
         SelectionChanged();
     }
 
@@ -655,18 +692,18 @@ public sealed class QuarantineViewModel : ObservableObject
         _shell.ShowToast("Fichier isolé", $"{Path.GetFileName(path)} est en quarantaine, chiffré et inoffensif.", Severity.Low);
     }
 
-    private void OpenFolder()
+    private void OpenFolder(QuarantineRow? row)
     {
-        if (Selected is { } s && Directory.Exists(s.Folder))
+        if (row is { } s && Directory.Exists(s.Folder))
         {
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{s.Folder}\"") { UseShellExecute = true });
         }
     }
 
     /// <summary>Page VirusTotal de l'empreinte, ouverte par le navigateur à la demande de l'utilisateur : seule l'empreinte figure dans l'adresse.</summary>
-    private async Task OpenVirusTotalAsync()
+    private async Task OpenVirusTotalAsync(QuarantineRow? row)
     {
-        if (Selected?.Sha256 is not { Length: > 0 } hash)
+        if (row?.Sha256 is not { Length: > 0 } hash)
         {
             return;
         }

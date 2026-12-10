@@ -5,6 +5,7 @@ using Rempart.Core.Engine.Rules;
 using Rempart.Core.Models;
 using Rempart.Service.Core;
 using Rempart.Service.Etw;
+using Rempart.Service.Native;
 
 namespace Rempart.Service.Shields;
 
@@ -69,6 +70,8 @@ public sealed class SpywareShield : ShieldBase
     private readonly ConcurrentDictionary<(int, string), DateTime> _seen = new();
     private CancellationTokenSource? _cts;
     private Thread? _worker;
+    private Timer? _lsassWatch;
+    private int _lsassFrozenTicks;
 
     public SpywareShield(ProtectionEngine engine) : base(engine)
     {
@@ -80,6 +83,8 @@ public sealed class SpywareShield : ShieldBase
 
     protected override void OnStart()
     {
+        // Indépendant d'ETW : LSASS gelé (outil de vidage arrêté en plein travail) bloque toute la machine.
+        _lsassWatch = new Timer(_ => WatchLsassFrozen(), null, 2000, 2000);
         if (!Engine.Etw.IsRunning)
         {
             SetStatus(ShieldStatus.Degraded, "Mode dégradé — détection statique uniquement (installez le service pour la protection des identifiants)");
@@ -100,8 +105,94 @@ public sealed class SpywareShield : ShieldBase
     protected override void OnStop()
     {
         Engine.Etw.Unsubscribe(Owner);
+        _lsassWatch?.Dispose();
         _cts?.Cancel();
         _worker?.Join(TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>
+    /// Un vidage de mémoire met en pause les threads du processus visé le temps de la copie. Si l'outil est arrêté (ou mis
+    /// en pause) au milieu, LSASS reste gelé : connexions, tâches planifiées, PowerShell distant, installations… toute la
+    /// machine se fige. Rempart vérifie donc LSASS en continu et le dégèle s'il reste gelé plus de 2 secondes.
+    /// </summary>
+    private void WatchLsassFrozen()
+    {
+        try
+        {
+            if (!IsLsassFrozen())
+            {
+                _lsassFrozenTicks = 0;
+                return;
+            }
+
+            if (++_lsassFrozenTicks >= 2)
+            {
+                _lsassFrozenTicks = 0;
+                ThawLsass("ses threads étaient en pause depuis plusieurs secondes");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.LogDebug(ex, "Surveillance du gel de LSASS interrompue");
+        }
+    }
+
+    /// <summary>LSASS est-il gelé : la majorité de ses threads en pause (vidage de mémoire en cours ou interrompu) ?</summary>
+    private bool IsLsassFrozen()
+    {
+        int lsass = Engine.Processes.LsassPid;
+        if (lsass <= 4)
+        {
+            return false;
+        }
+
+        var (suspended, total) = ProcessNative.CountSuspendedThreads(lsass);
+        return suspended >= 2 && suspended * 2 >= total;
+    }
+
+    private void ThawLsass(string why)
+    {
+        int lsass = Engine.Processes.LsassPid;
+        int rounds = ProcessNative.Thaw(lsass);
+        if (rounds <= 0)
+        {
+            return;
+        }
+
+        Log.LogWarning("LSASS dégelé ({Why}) : {Rounds} reprise(s)", why, rounds);
+        Engine.Activity.Publish(new ActivityEvent
+        {
+            Kind = ActivityKind.Spyware,
+            Severity = Severity.High,
+            Title = "LSASS dégelé",
+            Detail = $"Un outil de vidage de mémoire avait mis LSASS en pause ({why}). Rempart l'a relancé pour que Windows ne reste pas figé.",
+            ProcessName = "lsass.exe",
+            Pid = lsass,
+            ShieldId = Id
+        });
+    }
+
+    /// <summary>Après l'arrêt d'un programme qui lisait LSASS : dégel immédiat si l'outil l'a laissé en pause.</summary>
+    private void ThawLsassAfterResponse()
+    {
+        Task.Run(async () =>
+        {
+            foreach (int delay in new[] { 250, 1000, 3000 })
+            {
+                await Task.Delay(delay).ConfigureAwait(false);
+                try
+                {
+                    if (IsLsassFrozen())
+                    {
+                        ThawLsass("outil de vidage arrêté en plein travail");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.LogDebug(ex, "Dégel de LSASS impossible");
+                }
+            }
+        });
     }
 
     private void WorkerLoop()
@@ -381,6 +472,52 @@ public sealed class SpywareShield : ShieldBase
         string.Concat("out-mini", "dump"), string.Concat("lsass", ".dmp")
     };
 
+    /// <summary>Séparateurs des arguments d'une ligne de commande (espaces, guillemets, « = », « : », virgules).</summary>
+    private static readonly char[] Separators = { ' ', (char)9, (char)34, (char)39, '=', ':', ',' };
+
+    /// <summary>
+    /// Outil de vidage de mémoire lancé CONTRE LSASS : sa ligne de commande nomme LSASS ou donne son numéro de processus.
+    /// Bloqué avant démarrage : l'arrêter en plein vidage laisserait LSASS gelé. Les autres usages (vidage d'un programme
+    /// qui plante, outils de développement) restent permis. Publique et sans état pour l'auto-test.
+    /// </summary>
+    public static bool IsLsassDumpLaunch(string imagePath, string? commandLine, int lsassPid)
+    {
+        if (string.IsNullOrEmpty(commandLine) || !DumpTools.Contains(Path.GetFileName(imagePath)))
+        {
+            return false;
+        }
+
+        if (commandLine.Contains("lsass", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (lsassPid <= 4)
+        {
+            return false;
+        }
+
+        // Le premier mot est le programme lui-même (son chemin peut contenir des chiffres) : seuls les arguments comptent.
+        var tokens = commandLine.Split(Separators, StringSplitOptions.RemoveEmptyEntries);
+        string self = Path.GetFileName(imagePath);
+        bool pastImage = false;
+        foreach (string token in tokens)
+        {
+            if (!pastImage)
+            {
+                pastImage = token.EndsWith(self, StringComparison.OrdinalIgnoreCase) || token.EndsWith(Path.GetFileNameWithoutExtension(self), StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            if (int.TryParse(token, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int value) && value == lsassPid)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Décision pour un accès à la mémoire de LSASS : (score, preuve) ; preuve nulle = simple surveillance, aucun arrêt.
     /// Publique et sans état pour être vérifiée par l'auto-test (--selftest).
@@ -461,6 +598,7 @@ public sealed class SpywareShield : ShieldBase
             Engine.Response.HandleProcessThreat(rec, score, "Rempart:HackTool/LsassMemoryAccess", ThreatCategory.HackTool,
                 $"{rec.Name} tente de lire la mémoire de LSASS (vol des mots de passe Windows) : {evidence}.", this,
                 quarantineImage: true, suspendOnSuspicious: true, blockNetwork: true);
+            ThawLsassAfterResponse();
             return;
         }
 
@@ -521,6 +659,7 @@ public sealed class SpywareShield : ShieldBase
         var action = Engine.Response.HandleProcessThreat(rec, 95, "Rempart:HackTool/LsassDump", ThreatCategory.HackTool,
             $"{rec.Name} a créé un vidage de mémoire ({Path.GetFileName(path)}) après avoir lu LSASS : vol des mots de passe Windows.",
             this, quarantineImage: true, suspendOnSuspicious: true, blockNetwork: true);
+        ThawLsassAfterResponse();
 
         if (action is ActionTaken.Terminated or ActionTaken.Quarantined)
         {
