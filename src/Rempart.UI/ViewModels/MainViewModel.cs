@@ -196,6 +196,40 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>Une phrase simple sous le titre du tableau de bord : ce que l'état veut dire pour l'utilisateur.</summary>
+    public string StateMessage => !IsOnline
+        ? Loc.T("Le service de protection Rempart n'est pas démarré. Installez-le ou démarrez-le pour être protégé.")
+        : State switch
+        {
+            ProtectionState.Protected => Loc.T(PendingCount > 0
+                ? "Rempart surveille votre PC en temps réel."
+                : "Rempart surveille votre PC en temps réel. Aucune action n'est nécessaire."),
+            ProtectionState.Threat => Loc.T("Une menace attend votre décision dans Menaces bloquées."),
+            _ => Loc.T("Votre PC reste surveillé, mais la protection n'est pas complète.")
+        };
+
+    /// <summary>Repères du tableau de bord : boucliers actifs, dernière analyse, règles de détection.</summary>
+    public string ShieldsFact => IsOnline
+        ? Loc.F("{0} sur {1}", Status.Shields.Count(s => s.Enabled && s.Status == ShieldStatus.Active), Status.Shields.Count)
+        : "—";
+
+    public string LastScanFact
+    {
+        get
+        {
+            if (!IsOnline)
+            {
+                return "—";
+            }
+
+            DateTime? quick = Status.Stats.LastQuickScanUtc, full = Status.Stats.LastFullScanUtc;
+            DateTime? last = quick is null ? full : full is null ? quick : quick > full ? quick : full;
+            return TimeAgoConverter.Format(last);
+        }
+    }
+
+    public string RulesFact => IsOnline ? Status.RuleCount.ToString("N0", Loc.Culture) : "—";
+
     public string EngineDetail => IsOnline
         ? string.Join(" · ", new[]
           {
@@ -227,6 +261,10 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(StateText));
         OnPropertyChanged(nameof(StateDetail));
         OnPropertyChanged(nameof(EngineDetail));
+        OnPropertyChanged(nameof(StateMessage));
+        OnPropertyChanged(nameof(ShieldsFact));
+        OnPropertyChanged(nameof(LastScanFact));
+        OnPropertyChanged(nameof(RulesFact));
         OnPropertyChanged(nameof(ShortState));
         OnPropertyChanged(nameof(HasAlerts));
     }
@@ -452,8 +490,10 @@ public sealed class MainViewModel : ObservableObject
                     {
                         if (Alerts.All(a => a.Id != alert.Id))
                         {
+                            bool wasUnderAttack = UnderAttack;
                             Alerts.Insert(0, alert);
                             OnPropertyChanged(nameof(HasAlerts));
+                            AlertSounds.Play(UnderAttack && !wasUnderAttack ? AlertSound.Attack : AlertSound.Decision);
                         }
 
                         ShowToast(alert.Title, alert.Detail ?? "", alert.Severity);
@@ -482,6 +522,7 @@ public sealed class MainViewModel : ObservableObject
                     if (IpcProtocol.FromElement<NetPrompt>(data) is { } prompt)
                     {
                         Firewall.OnPrompt(prompt);
+                        AlertSounds.Play(AlertSound.Decision);
                         string way = Loc.T(prompt.Direction == NetDirection.In ? "veut recevoir une connexion de" : "veut se connecter à");
                         SystemNotification?.Invoke(new DesktopNotice(
                             NoticeKind.Decision,
@@ -522,7 +563,19 @@ public sealed class MainViewModel : ObservableObject
                     if (IpcProtocol.FromElement<DetectionNotice>(data) is { } notice)
                     {
                         string family = ThreatExplainer.Explain(notice.ThreatName).Family;
+                        bool wasUnderAttack = UnderAttack;
                         RegisterBlock(notice.Target, family);
+
+                        // Une alarme quand l'attaque commence ; pendant l'attaque, la carte se met à jour sans bruit.
+                        if (!UnderAttack)
+                        {
+                            AlertSounds.Play(AlertSound.Blocked);
+                        }
+                        else if (!wasUnderAttack)
+                        {
+                            AlertSounds.Play(AlertSound.Attack);
+                        }
+
                         if (UnderAttack)
                         {
                             // Une seule bannière qui se met à jour, pas une rafale de messages.
@@ -868,7 +921,8 @@ public sealed class MainViewModel : ObservableObject
                  {
                      nameof(RecentBlockedCount), nameof(PendingCount), nameof(HasSituation), nameof(UnderAttack), nameof(SituationTone),
                      nameof(SituationTitle), nameof(SituationText), nameof(BlockedSummary), nameof(PendingSummary), nameof(LastBlockedText),
-                     nameof(LastBlockedTime), nameof(HasRecentBlocks), nameof(SituationAction), nameof(ThreatsAttention), nameof(HasAlerts)
+                     nameof(LastBlockedTime), nameof(HasRecentBlocks), nameof(SituationAction), nameof(ThreatsAttention), nameof(HasAlerts),
+                     nameof(StateMessage)
                  })
         {
             OnPropertyChanged(name);

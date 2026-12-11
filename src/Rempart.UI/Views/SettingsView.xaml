@@ -379,6 +379,66 @@
                             <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Notifications, Mode=TwoWay}" />
                         </Grid>
                         <Border Style="{StaticResource Separator}" />
+                        <!-- Signaux sonores : un réglage, un volume, et chaque son à écouter -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,20,0">
+                                <TextBlock Text="Signaux sonores" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}"
+                                           Text="Un signal bref quand une menace est bloquée, une alarme quand une attaque est en cours. Discrets pendant les jeux et les présentations en plein écran." />
+                            </StackPanel>
+                            <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding SoundsEnabled, Mode=TwoWay}" />
+                        </Grid>
+                        <StackPanel Margin="0,14,0,0" Visibility="{Binding SoundsEnabled, Converter={StaticResource BoolToVis}}">
+                            <Grid>
+                                <TextBlock Text="Volume" Style="{StaticResource Body}" VerticalAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <RadioButton Style="{StaticResource Segment}" Content="Doux" GroupName="SoundVolume"
+                                                 IsChecked="{Binding SoundVolume, Converter={StaticResource EqBool}, ConverterParameter=low, Mode=TwoWay}" />
+                                    <RadioButton Style="{StaticResource Segment}" Content="Normal" GroupName="SoundVolume"
+                                                 IsChecked="{Binding SoundVolume, Converter={StaticResource EqBool}, ConverterParameter=normal, Mode=TwoWay}" />
+                                    <RadioButton Style="{StaticResource Segment}" Content="Fort" GroupName="SoundVolume"
+                                                 IsChecked="{Binding SoundVolume, Converter={StaticResource EqBool}, ConverterParameter=high, Mode=TwoWay}" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Écouter" Style="{StaticResource Body}" VerticalAlignment="Center" Margin="0,0,20,0" />
+                                <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="6,0,0,0" Command="{Binding PreviewSoundCommand}" CommandParameter="Blocked">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" />
+                                            <TextBlock Text="Menace bloquée" FontSize="12.5" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="6,0,0,0" Command="{Binding PreviewSoundCommand}" CommandParameter="Attack">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" />
+                                            <TextBlock Text="Attaque en cours" FontSize="12.5" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="6,0,0,0" Command="{Binding PreviewSoundCommand}" CommandParameter="Decision">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" />
+                                            <TextBlock Text="Décision demandée" FontSize="12.5" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="6,0,0,0" Command="{Binding PreviewSoundCommand}" CommandParameter="ScanDone">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" />
+                                            <TextBlock Text="Analyse terminée" FontSize="12.5" />
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
+                            </Grid>
+                        </StackPanel>
+                        <Border Style="{StaticResource Separator}" />
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

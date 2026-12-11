@@ -12,7 +12,17 @@ internal static class Res
 {
     public static Brush Brush(string key) => Application.Current?.TryFindResource(key) as Brush ?? Brushes.Gray;
 
-    public static readonly CultureInfo Fr = new("fr-FR");
+    /// <summary>Français, avec une espace insécable normale entre les milliers : l'espace fine
+    /// par défaut (U+202F) disparaît presque en petite taille (« 45120 » au lieu de « 45 120 »).</summary>
+    public static readonly CultureInfo Fr = CreateFr();
+
+    private static CultureInfo CreateFr()
+    {
+        var culture = (CultureInfo)new CultureInfo("fr-FR").Clone();
+        culture.NumberFormat.NumberGroupSeparator = "\u00A0";
+        culture.NumberFormat.PercentGroupSeparator = "\u00A0";
+        return culture;
+    }
 }
 
 /// <summary>Traduit à l'affichage un texte venu du service (explications, conseils) quand il figure dans le dictionnaire.</summary>
@@ -412,9 +422,9 @@ public sealed class NumberConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch
     {
-        long l => l.ToString("N0", Res.Fr),
-        int i => i.ToString("N0", Res.Fr),
-        double d => d.ToString("N0", Res.Fr),
+        long l => l.ToString("N0", Loc.Culture),
+        int i => i.ToString("N0", Loc.Culture),
+        double d => d.ToString("N0", Loc.Culture),
         _ => "0"
     };
 

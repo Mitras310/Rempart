@@ -32,6 +32,7 @@ public static class SnapshotRenderer
         MainWindow.DisableAnimations = true;
         Infrastructure.LayoutStore.Disabled = true;
         InterfacePrefs.ReadOnly = true;
+        AlertSounds.Muted = true;
         Loc.MissingLog = Loc.IsEnglish ? new HashSet<string>() : null;
         var vm = new MainViewModel(demoMode: true);
         vm.Start();
@@ -55,6 +56,27 @@ public static class SnapshotRenderer
             vm.CurrentPageKey = page;
             Pump();
             Render(window, Path.Combine(directory, $"{page}.png"));
+
+            // Le tableau de bord dépasse la fenêtre : on rend aussi le bas de la page.
+            if (page == "dashboard")
+            {
+                var viewer = Descendants(window).OfType<System.Windows.Controls.ScrollViewer>()
+                    .FirstOrDefault(v => v.ScrollableHeight > 0 && v.TemplatedParent is null);
+                if (viewer is not null)
+                {
+                    viewer.ScrollToEnd();
+                    Pump();
+                    Render(window, Path.Combine(directory, "dashboard-bottom.png"));
+                    viewer.ScrollToHome();
+                    Pump();
+                }
+            }
+        }
+
+        // Les signaux sonores, en WAV, pour les écouter sans déclencher d'alerte.
+        if (Wanted("sounds"))
+        {
+            AlertSounds.Export(Path.Combine(directory, "sounds"));
         }
 
         if (Wanted("immune"))

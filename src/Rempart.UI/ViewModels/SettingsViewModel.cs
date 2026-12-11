@@ -11,6 +11,7 @@ using Rempart.Core.Ipc;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
 using Rempart.UI.Infrastructure;
+using Rempart.UI.Services;
 
 namespace Rempart.UI.ViewModels;
 
@@ -42,6 +43,13 @@ public sealed class SettingsViewModel : ObservableObject
         TestProtectionCommand = new AsyncCommand(CreateTestFileAsync);
         OpenLogsCommand = new RelayCommand(() => OpenFolder(RempartPaths.Logs));
         OpenDataCommand = new RelayCommand(() => OpenFolder(RempartPaths.DataRoot));
+        PreviewSoundCommand = new RelayCommand(p =>
+        {
+            if (Enum.TryParse<AlertSound>(p as string, out var sound))
+            {
+                AlertSounds.Preview(sound);
+            }
+        });
         UpdateSignaturesCommand = new AsyncCommand(UpdateSignaturesAsync, () => shell.IsConnected && !shell.Status.SignatureUpdateRunning);
         shell.PropertyChanged += (_, e) =>
         {
@@ -119,6 +127,7 @@ public sealed class SettingsViewModel : ObservableObject
     public ICommand TestProtectionCommand { get; }
     public ICommand OpenLogsCommand { get; }
     public ICommand OpenDataCommand { get; }
+    public ICommand PreviewSoundCommand { get; }
 
     public string UiVersion => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? "0.1.0";
 
@@ -295,6 +304,39 @@ public sealed class SettingsViewModel : ObservableObject
 
             Loc.SetLanguage(value);
             OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Signaux sonores (menace bloquée, attaque, décision, fin d'analyse) : réglage de l'utilisateur, appliqué tout de suite.</summary>
+    public bool SoundsEnabled
+    {
+        get => AlertSounds.Enabled;
+        set
+        {
+            if (value == AlertSounds.Enabled)
+            {
+                return;
+            }
+
+            AlertSounds.Enabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Volume des signaux (« low », « normal », « high ») ; un changement fait entendre le nouveau niveau.</summary>
+    public string SoundVolume
+    {
+        get => AlertSounds.Volume;
+        set
+        {
+            if (value is null || value == AlertSounds.Volume)
+            {
+                return;
+            }
+
+            AlertSounds.Volume = value;
+            OnPropertyChanged();
+            AlertSounds.Preview(AlertSound.Blocked);
         }
     }
 

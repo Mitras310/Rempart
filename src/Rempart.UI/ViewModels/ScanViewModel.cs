@@ -10,6 +10,7 @@ using Microsoft.Win32;
 using Rempart.Core.Ipc;
 using Rempart.Core.Models;
 using Rempart.UI.Infrastructure;
+using Rempart.UI.Services;
 
 namespace Rempart.UI.ViewModels;
 
@@ -497,6 +498,7 @@ public sealed class ScanViewModel : ObservableObject
 
         int malicious = progress.Results.Count(r => r.Verdict == Verdict.Malicious);
         int suspicious = progress.Results.Count(r => r.Verdict == Verdict.Suspicious);
+        AlertSounds.Play(malicious > 0 ? AlertSound.Blocked : suspicious > 0 ? AlertSound.Decision : AlertSound.ScanDone);
         if (malicious + suspicious == 0)
         {
             _shell.ShowToast("Analyse terminée", $"Aucune menace détectée sur {progress.FilesScanned:N0} fichiers.", Severity.Low);

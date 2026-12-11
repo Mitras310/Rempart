@@ -6,7 +6,8 @@ avec une interface sombre, claire et complète.
 
 > **État du projet : pré-version, en cours de test.** Les versions publiées jusqu'ici ne sont pas signées : Windows affichera
 > un avertissement à l'installation (voir [Signature du code](#signature-du-code)). Rempart fonctionne en complément de
-> Windows Defender, pas à sa place. Interface en français ou en anglais (Paramètres > Interface > Langue).
+> Windows Defender, pas à sa place. Interface en français ou en anglais (Paramètres > Interface > Langue), avec des
+> signaux sonores discrets quand une menace est bloquée ou qu'une attaque est en cours (désactivables).
 
 **Télécharger :** page [Releases](https://github.com/Mitras310/Rempart/releases). Le plus simple est l'installateur
 `Rempart-<version>-Setup.exe` : il voit quelle version est déjà installée et propose d'installer, de mettre à jour, de
