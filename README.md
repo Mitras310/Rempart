@@ -1,342 +1,383 @@
-# Rempart — antivirus local et souverain pour Windows 10/11
+<p align="center">
+  <img src="docs/assets/logo.png" width="96" alt="Rempart logo">
+</p>
 
-Rempart est un antivirus / EDR **100 % local** : aucune télémétrie, aucun cloud, aucun certificat payant.
-Il combine un moteur d'analyse multicouche et six boucliers temps réel alimentés par la télémétrie du noyau Windows (ETW),
-avec une interface sombre, claire et complète.
+<h1 align="center">Rempart</h1>
 
-> **État du projet : pré-version, en cours de test.** Les versions publiées jusqu'ici ne sont pas signées : Windows affichera
-> un avertissement à l'installation (voir [Signature du code](#signature-du-code)). Rempart fonctionne en complément de
-> Windows Defender, pas à sa place. Interface en français ou en anglais (Paramètres > Interface > Langue), avec des
-> signaux sonores discrets quand une menace est bloquée ou qu'une attaque est en cours (désactivables).
+<p align="center"><b>Your security first. Your privacy, always.</b></p>
 
-**Télécharger :** page [Releases](https://github.com/Mitras310/Rempart/releases). Le plus simple est l'installateur
-`Rempart-<version>-Setup.exe` : il voit quelle version est déjà installée et propose d'installer, de mettre à jour, de
-réparer ou de désinstaller. Le zip contient `Apercu-sans-installer.cmd` pour voir l'interface avec des données de
-démonstration, sans rien installer.
+<p align="center">
+  A free, open-source antivirus for Windows 10 and 11 that runs 100% on your PC.<br>
+  No cloud. No account. No telemetry. No ads.
+</p>
 
-![Tableau de bord de Rempart](docs/captures/tableau-de-bord.png)
+<p align="center">
+  <a href="https://github.com/Mitras310/Rempart/releases"><img src="https://img.shields.io/github/v/release/Mitras310/Rempart?include_prereleases&label=release&color=18a0ff" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2ee6a6" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0b0f17" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/telemetry-none-2ee6a6" alt="Telemetry: none">
+</p>
 
-![Pare-feu de Rempart](docs/captures/pare-feu.png)
+<p align="center">
+  <a href="https://github.com/Mitras310/Rempart/releases"><b>Download</b></a> ·
+  <a href="https://mitras310.github.io/Rempart/">Website</a> ·
+  <a href="README.fr.md">Français</a>
+</p>
 
-## Fonctionnalités
+![Rempart dashboard](docs/assets/dashboard.png)
 
-| Bouclier | Ce qu'il fait |
+> [!IMPORTANT]
+> **Rempart is a preview, still being tested.** Releases are not code-signed yet, so Windows SmartScreen shows a warning
+> when you run the installer (see [Code signing](#code-signing)). Rempart runs **alongside** Microsoft Defender, not
+> instead of it, and it has not been tested by an independent lab. The interface is available in English and French;
+> a few advanced pages (firewall, live activity, sentinels…) are still being translated.
+
+## Why Rempart
+
+* **Private by design.** No telemetry, no account, no cloud lookups. Rempart goes online only when you click
+  *Update signatures*, to download public rule lists. Nothing leaves your PC unless you ask.
+* **No ads, no upsell, no subscription.** No premium tier, no bundled browser or VPN, no scare pop-ups. Rempart is free
+  software (GPL-3.0) and stays that way.
+* **Quiet when nothing is wrong.** A single weak clue never triggers an action, and signed software is never quarantined
+  on suspicion alone. Sounds and non-urgent alerts wait while you play or present in full screen.
+* **Explains itself.** Every block comes with what Rempart saw, what it did and how sure it is, in plain language.
+  A mistake? Restore and allow in one click.
+* **Works with Microsoft Defender.** Nothing to remove. Rempart adds a transparent second layer: behavior analysis,
+  ransomware decoys, protection for browser passwords and cookies, and a firewall that can ask before an app connects.
+* **Uninstalls cleanly.** *Settings > Apps > Rempart* removes the service, the firewall filters, the `hosts` section and
+  the decoy files.
+
+## Download and install
+
+1. Download `Rempart-<version>-Setup.exe` from the [Releases](https://github.com/Mitras310/Rempart/releases) page.
+2. Optional but recommended: compare its SHA-256 with the `.sha256` file published next to it
+   (`Get-FileHash .\Rempart-<version>-Setup.exe -Algorithm SHA256` in PowerShell).
+3. Run it. Because releases are not signed yet, SmartScreen says "Windows protected your PC": click **More info**, then
+   **Run anyway**. Only do this for a file downloaded from this repository.
+4. The installer detects what is already installed and offers to install, update, repair or uninstall.
+
+Just want to look? The zip on the same page contains `Apercu-sans-installer.cmd`: it opens the interface with demo data
+and installs nothing.
+
+## Screenshots
+
+| Under attack | Blocked threats |
 |---|---|
-| **Protection des fichiers** | Analyse chaque fichier téléchargé, copié, créé ou renommé (tous les disques + clés USB) dès qu'il est entièrement écrit, avant qu'il puisse être ouvert. |
-| **Contrôle des processus** | Met en pause chaque programme inconnu au lancement le temps de l'analyser (image + ligne de commande décodée), détecte Word→PowerShell, les faux `svchost.exe`, les tentatives d'arrêt de Rempart, et juge le comportement en cours d'exécution avec **Discernement** (ci-dessous). |
-| **Anti-ransomware** | Fichiers leurres invisibles (Documents, Bureau, Images), détection noyau des renommages/suppressions massifs, tempêtes de changements d'extension, blocage de `vssadmin delete shadows` & co. |
-| **Anti-espion** | Seul le navigateur propriétaire peut lire ses mots de passe et cookies ; protection des portefeuilles crypto, jetons Discord/Telegram, clés SSH, coffres DPAPI ; blocage du vol de la mémoire de LSASS (type Mimikatz) ; coupure réseau immédiate (anti-exfiltration). |
-| **Protection des scripts** | Analyse en mémoire de tout ce qui passe par AMSI (PowerShell, VBScript, JScript, macros VBA, assemblages .NET chargés en mémoire) et des blocs PowerShell désobfusqués. |
-| **Pare-feu intelligent** | Qui a le droit de sortir du PC et d'y entrer : modes, droits par programme, règles ordonnées, protections prêtes à l'emploi, listes d'adresses, sites, horaires, volumes (page **Pare-feu**). |
+| ![Rempart during an attack](docs/assets/under-attack.png) | ![Blocked threats page](docs/assets/blocked-threats.png) |
 
-**Moteur** : 48 règles intégrées (Aho-Corasick ASCII + UTF-16) **+ ~4 800 règles YARA** (interpréteur YARA intégré, sans
-bibliothèque externe), analyse PE (empaqueteurs, entropie, importations d'injection, de keylogger, de rançongiciel…), analyse
-d'obfuscation des scripts, archives ZIP et documents Office (macros, modèles distants, Follina), heuristiques de nom (double
-extension, RTLO), marque du Web, et vérification Authenticode hors-ligne (signature intégrée et catalogues Windows).
+| Quarantine | Notifications |
+|---|---|
+| ![Quarantine page](docs/assets/quarantine.png) | ![Threat blocked notification](docs/assets/notification-blocked.png)<br>![Firewall question](docs/assets/notification-firewall.png) |
 
-### Discernement : un jugement d'analyste
+## Features
 
-Pour chaque programme non approuvé (non signé, outil Windows souvent détourné…), Rempart tient un **dossier** :
-qui il est (signature, dossier d'origine, ancienneté du fichier), ce qu'il fait pendant qu'il tourne (code exécuté hors de
-tout fichier du disque, threads créés dans d'autres programmes, ouverture d'autres programmes avec droits d'écriture, code
-malveillant connu en mémoire) et les conséquences (ce que le programme visé lance juste après). Les indices sont combinés
-comme des probabilités indépendantes et pondérés par la réputation : un indice faible isolé ne déclenche **jamais** d'action,
-seule leur concordance forge la certitude. Rempart met alors en pause ou arrête le programme, nettoie le programme visé, et
-explique sa décision en clair (« … Conclusion : injection de code dans un autre programme (certitude 95 %) »).
-`Rempart.Service.exe --behavior-audit` montre ce que ce jugement penserait des programmes qui tournent sur le PC, et
-`--memsig-check` vérifie que les signatures de charges d'attaque en mémoire ne correspondent à aucun programme légitime.
+| Shield | What it does |
+|---|---|
+| **File protection** | Scans every file that is downloaded, copied, created or renamed (all drives and USB sticks) as soon as it is fully written, before it can be opened. |
+| **Process control** | Pauses every unknown program at launch while it is analyzed (image and decoded command line), catches Word→PowerShell chains, fake `svchost.exe` and attempts to stop Rempart, and judges behavior at run time with **Discernment** (below). |
+| **Anti-ransomware** | Invisible decoy files (Documents, Desktop, Pictures), kernel-level detection of mass renames and deletions, extension-change storms, blocking of `vssadmin delete shadows` and similar commands. |
+| **Anti-spyware** | Only the browser that owns them may read its passwords and cookies; protects crypto wallets, Discord/Telegram tokens, SSH keys and DPAPI vaults; blocks LSASS memory theft (Mimikatz-style); cuts the network immediately (anti-exfiltration). |
+| **Script protection** | In-memory scanning of everything that goes through AMSI (PowerShell, VBScript, JScript, VBA macros, .NET assemblies loaded in memory) and of deobfuscated PowerShell blocks. |
+| **Smart firewall** | Decides who may leave and enter the PC: modes, per-app rights, ordered rules, ready-made protections, address lists, sites, schedules and data volumes (**Firewall** page). |
 
-### Menaces bloquées
+**Engine:** 48 built-in rules (Aho-Corasick, ASCII and UTF-16) **plus ~4,800 YARA rules** (built-in YARA interpreter, no
+external library), PE analysis (packers, entropy, injection, keylogger and ransomware imports…), script obfuscation
+analysis, ZIP archives and Office documents (macros, remote templates, Follina), name heuristics (double extension,
+RTLO), Mark of the Web, and offline Authenticode verification (embedded signatures and Windows catalogs).
 
-La page **Menaces bloquées** liste tout ce que Rempart a bloqué, arrêté, isolé ou mis en pause (30 derniers jours), avec
-une fiche par menace : explication en clair, ce que Rempart a observé, état actuel (quarantaine, fichier présent,
-approuvé), signature, taille, empreinte. On peut en sélectionner une ou plusieurs et les **débloquer** (restauration de
-quarantaine, mise en confiance, réseau rétabli), avec un avertissement renforcé pour les outils de Windows. Le bouton
-« Voir sur VirusTotal » ouvre, à la demande, la page de l'empreinte dans le navigateur : Rempart lui-même n'envoie rien.
+### Discernment: an analyst's judgment
 
-### Activité en direct : le gestionnaire des tâches de Rempart
+For every program that is not approved (unsigned, a Windows tool that is often abused…), Rempart keeps a **case file**:
+who it is (signature, origin folder, file age), what it does while running (code executed outside any file on disk,
+threads created in other programs, other programs opened with write access, known malicious code in memory) and the
+consequences (what the targeted program starts right after). Clues are combined as independent probabilities and weighted
+by reputation: a single weak clue **never** triggers an action, only agreeing clues build certainty. Rempart then pauses
+or stops the program, cleans up the targeted program and explains its decision in plain language
+("… Conclusion: code injection into another program (95% confidence)").
+`Rempart.Service.exe --behavior-audit` shows what this judgment would think of the programs running on the PC, and
+`--memsig-check` checks that the in-memory attack signatures match no legitimate program.
 
-Neuf onglets : **Processus** (groupes, arbre ou liste, une quarantaine de colonnes au choix), **Performances**, **Réseau**,
-**Fichiers** (qui crée, modifie, renomme, supprime quoi), **Éclairs** (programmes qui n'ont vécu qu'un instant, invisibles dans
-le Gestionnaire des tâches), **Services**, **Démarrage** (avec l'avis de Rempart), **Pilotes** et **Journal Rempart**. La liste
-des processus vient directement du noyau, et Rempart la compare à d'autres sources pour débusquer un **processus caché**.
+### Blocked threats
 
-La recherche filtre vraiment : `cpu>20`, `mem>1go`, `signe:non`, `editeur:google`, `-signature:microsoft`, `cpu>5 ou reseau>100ko`…
-(bouton **?**). Une recherche s'enregistre comme une **vue** (étoile) et se rappelle d'un clic ; colonnes, ordre, largeurs et tri
-sont mémorisés. Clic droit ou panneau **Détails** : arrêter, mettre en pause, priorité, bloquer le réseau, analyser, dossier…
-**Ctrl** maintenu fige le tableau. Les actions demandent un compte administrateur ; les processus vitaux de Windows et Rempart
-sont refusés.
+The **Blocked threats** page lists everything Rempart blocked, stopped, isolated or paused in the last 30 days, with a card
+per threat: plain-language explanation, what Rempart observed, current state (quarantine, file present, allowed),
+signature, size and hash. Select one or more to **allow** them (restore from quarantine, trust, network restored), with a
+stronger warning for Windows tools. The VirusTotal button opens the file's hash page in your browser when you click it:
+Rempart itself sends nothing.
 
-### Pare-feu
+### Live activity: Rempart's task manager
 
-Page **Pare-feu** : cinq modes (Normal, Demander, Strict, Réseau local seulement, Hors ligne), chacun permanent ou pour un temps ;
-réglages tout prêts ; droits, horaires et volume maximum par jour pour chaque programme ; protections à interrupteur (partage de
-fichiers, Bureau à distance, outils Windows détournés…) ; règles lues de haut en bas (programme, éditeur, adresse, réseau, ports,
-protocole, sens, horaire, durée) ; listes d'adresses et de sites ; connexions en direct ; connexions refusées et pourquoi ;
-consommation par programme ; essai d'une connexion sans la faire ; export / import. Un programme autorisé qui est **remplacé**
-par un autre fichier perd son accès. Filtrage par la Windows Filtering Platform en session dynamique : si Rempart s'arrête, tous
-les filtres disparaissent. Les sites bloqués occupent une section balisée du fichier `hosts` (retirée à la désinstallation).
+Nine tabs: **Processes** (groups, tree or list, about forty optional columns), **Performance**, **Network**, **Files**
+(who creates, modifies, renames or deletes what), **Flashes** (programs that lived only an instant, invisible in Task
+Manager), **Services**, **Startup** (with Rempart's opinion), **Drivers** and **Rempart log**. The process list comes
+straight from the kernel, and Rempart compares it with other sources to expose a **hidden process**.
 
-### Forteresse : Rempart se protège lui-même
+The search box really filters: `cpu>20`, `-signature:microsoft`, `editeur:google` (publisher)… A search can be saved as a
+**view** and recalled in one click; columns, order, widths and sorting are remembered. Right-click or the **Details**
+panel: stop, pause, priority, block network, scan, open folder… Holding **Ctrl** freezes the table. Actions require an
+administrator account; Windows' vital processes and Rempart itself are refused.
 
-Page **Boucliers → Forteresse**. Le service refuse l'ordre d'arrêt et verrouille ses droits ; son processus refuse l'injection ;
-un gardien vérifie toutes les 10 secondes son démarrage, ses réglages, ses fichiers, son pilote et sa surveillance, et répare ce
-qui a été touché ; le pilote (VM) verrouille processus, fichiers et registre depuis le noyau. Un **code de protection** facultatif
-est demandé avant toute action qui affaiblit Rempart. Une seule porte : la **maintenance** (`Rempart.exe --maintenance`, ouverte
-par `install.ps1`, `uninstall.ps1` et `install-driver.ps1`). Secours : le mode sans échec de Windows, où la forteresse s'efface.
+### Firewall
 
-### Outils détournés
+**Firewall** page: five modes (Normal, Ask, Strict, Local network only, Offline), each permanent or for a set time;
+ready-made presets; rights, schedules and a daily data cap for each program; switchable protections (file sharing, Remote
+Desktop, abused Windows tools…); rules read top to bottom (program, publisher, address, network, ports, protocol,
+direction, schedule, duration); address and site lists; live connections; refused connections and why; usage per
+program; test a connection without making it; export and import. An allowed program that is **replaced** by another file
+loses its access. Filtering uses the Windows Filtering Platform in a dynamic session: if Rempart stops, all its filters
+disappear. Blocked sites live in a marked section of the `hosts` file, removed on uninstall.
 
-Rempart comprend ce que font les outils légitimes (Windows ou tiers) d'après leurs arguments : un usage sans raison honnête est
-refusé (l'outil seulement, pas le terminal) ; un transfert ordinaire est noté « Sous surveillance », sans fenêtre ni pause.
+### Fortress: Rempart protects itself
 
-### Sentinelles : les globules blancs du PC
+**Shields → Fortress** page. The service refuses stop requests and locks its permissions; its process refuses injection;
+a guardian checks every 10 seconds its startup, settings, files, driver and monitoring, and repairs anything that was
+touched; the kernel driver (test machines only) locks processes, files and registry. An optional **protection code** is
+asked before any action that weakens Rempart. There is a single door: **maintenance** (`Rempart.exe --maintenance`, opened
+by `install.ps1`, `uninstall.ps1` and `install-driver.ps1`). Fallback: Windows Safe Mode, where the fortress steps aside.
 
-La page **Sentinelles** déploie des gardiennes qui patrouillent en arrière-plan et examinent les fichiers : nombre et rythme
-(modes Hibernation, Homéostasie, Meute, Fièvre, Nocturne ou Personnalisé, avec leur impact annoncé), endroits, types de
-fichiers. Inspirées du système immunitaire et des sociétés animales : une menace les attire dans son dossier, un fichier connu
-n'est pas relu, une menace isolée est recherchée partout ailleurs, et l'effort s'adapte au PC. Un simple soupçon ne déclenche
-jamais d'alerte : il attend dans « À examiner ». Mode d'emploi : [docs/SENTINELLES.md](docs/SENTINELLES.md).
+### Abused tools
 
-### Apparence et notifications
+Rempart understands what legitimate tools (Windows or third-party) are doing from their arguments: a use with no honest
+reason is refused (the tool only, not the terminal); an ordinary transfer is marked "under watch", with no window and no
+pause.
 
-**Paramètres > Apparence** : sept thèmes (Émeraude, Océan, Améthyste, Aurore, Or royal, Néon, Platine) ou une couleur libre
-(teinte, intensité ou code hexadécimal), appliqués instantanément à toute l'interface ; les couleurs d'alerte restent fixes.
-Les **notifications de bureau** sont des cartes aux couleurs de Rempart (en bas à droite, sans voler le focus) : nature de
-l'événement, programme, famille de menace, certitude, action effectuée et bouton « Voir le détail ».
+### Sentinels: the PC's white blood cells
 
-### Base de signatures
+The **Sentinels** page deploys guards that patrol in the background and examine files: number and pace (Hibernation,
+Homeostasis, Pack, Fever, Night or Custom modes, each with its expected impact), places and file types. They are inspired
+by the immune system and animal societies: a threat draws them to its folder, a known file is not read again, an isolated
+threat is searched for everywhere else, and the effort adapts to the PC. A mere suspicion never raises an alert: it waits
+in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 
-| Source | Contenu | Accès |
+### Appearance, notifications and sounds
+
+* **Themes** (*Settings > Appearance*): Emerald, Ocean, Amethyst, Aurora, Royal gold, Neon, Platinum, or any color (hue,
+  intensity or hex code), applied instantly; alert colors stay fixed.
+* **Desktop notifications**: Rempart-styled cards in the bottom-right corner that never steal focus: what happened, which
+  program, threat family, confidence, action taken and a **View details** button.
+* **Alert sounds** (*Settings > Interface*): four short original sounds (threat blocked, attack in progress, decision
+  needed, scan finished) with three volume levels. They stay silent in full screen and presentations, and can be turned
+  off.
+* **Language** (*Settings > Interface > Language*): English or French.
+
+### Detection rules
+
+| Source | Content | Access |
 |---|---|---|
-| [signature-base](https://github.com/Neo23x0/signature-base) (Florian Roth / Nextron Systems) | ~4 800 règles YARA actives : familles de malwares, outils offensifs, webshells, rançongiciels, APT | public, licence **DRL 1.1** (attribution conservée dans `Signatures\signature-base-LICENCE.txt`) |
-| [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | adresses IP de serveurs de commande actifs (bloquées par le pare-feu WFP ; adresses privées toujours ignorées) | public |
-| [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | centaines de milliers d'empreintes SHA-256 de malwares | clé gratuite (auth.abuse.ch), facultative |
+| [signature-base](https://github.com/Neo23x0/signature-base) (Florian Roth / Nextron Systems) | ~4,800 active YARA rules: malware families, offensive tools, webshells, ransomware, APT | public, **DRL 1.1** license (attribution kept in `Signatures\signature-base-LICENCE.txt`) |
+| [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | IP addresses of active command-and-control servers (blocked by the WFP firewall; private addresses always ignored) | public |
+| [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | hundreds of thousands of malware SHA-256 hashes | free key (auth.abuse.ch), optional |
 
-* **Aucune connexion automatique** : la base livrée fonctionne hors-ligne ; le réseau n'est utilisé que lorsque vous cliquez
-  sur **Paramètres → Mettre à jour les signatures** (ou `Rempart.Service.exe --update-signatures`). Ce sont de simples
-  téléchargements : aucune donnée du PC n'est envoyée.
-* Les règles YARA sont stockées **chiffrées** (`signature-base.rybin`) : aucun texte de malware en clair sur le disque, ce qui
-  évite que d'autres antivirus prennent la base de Rempart pour une menace.
-* Interpréteur YARA : chaînes texte (`ascii`, `wide`, `nocase`, `fullword`) et hexadécimales (jokers, sauts, alternatives),
-  conditions complètes (`and/or/not`, `N of`, `#`, `@`, `at`, `in`, `uintXX()`, `filesize`, références de règles). Les règles
-  qui utilisent des expressions régulières, des modules (`pe`, `math`…) ou `xor/base64` sont ignorées (~1 100 sur ~5 900).
-* Anti-faux positifs : un logiciel signé ne peut pas être mis en quarantaine par YARA seul ; plusieurs règles qui se recoupent
-  ne s'additionnent pas (la plus forte + 10 points par règle supplémentaire, 20 au plus).
+* **No automatic connection:** the bundled rules work offline. The network is used only when you click
+  **Settings → Update signatures** (or run `Rempart.Service.exe --update-signatures`). These are plain downloads: no data
+  from your PC is sent.
+* YARA rules are stored **encrypted** (`signature-base.rybin`): no malware text in clear on disk, so other antivirus
+  products don't mistake Rempart's rules for a threat.
+* YARA interpreter: text strings (`ascii`, `wide`, `nocase`, `fullword`) and hex strings (wildcards, jumps, alternatives),
+  full conditions (`and/or/not`, `N of`, `#`, `@`, `at`, `in`, `uintXX()`, `filesize`, rule references). Rules that use
+  regular expressions, modules (`pe`, `math`…) or `xor/base64` are skipped (~1,100 of ~5,900).
+* Against false positives: signed software can't be quarantined by YARA alone, and overlapping rules don't add up (the
+  strongest one, plus 10 points per extra rule, 20 at most).
 
-**Zéro faux positif gênant** : un logiciel signé par un éditeur de confiance n'est jamais mis en quarantaine sur simple
-soupçon ; quarantaine chiffrée et restaurable en un clic (avec ajout automatique aux fichiers de confiance) ; exclusions par
-dossier, fichier, processus ou empreinte ; mode « surveillance seule » pour valider avant de bloquer.
-Vérifié avec les règles YARA : **0 faux positif** sur 20 172 fichiers de `C:\Program Files` (aussi en sensibilité maximale),
-8 883 de `C:\Program Files (x86)`, 13 158 de `AppData\Local\Programs` (VS Code, Cursor…) et 3 552 de Téléchargements
-(après correction des cas trouvés).
+**Built to avoid false alarms:** software signed by a trusted publisher is never quarantined on suspicion alone;
+quarantine is encrypted and restorable in one click (the file is then trusted automatically); exclusions by folder, file,
+process or hash; a "monitor only" mode to validate before blocking. Checked with the YARA rules on a real PC:
+**0 false positives** across 20,172 files in `C:\Program Files` (also at maximum sensitivity), 8,883 in
+`C:\Program Files (x86)`, 13,158 in `AppData\Local\Programs` (VS Code, Cursor…) and 3,552 in Downloads, after fixing the
+cases we found.
 
-Architecture détaillée : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Detailed architecture (in French): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Prérequis
+## Build from source
 
-* Windows 10/11 x64
-* SDK .NET 10
+Requirements: Windows 10/11 x64 and the .NET 10 SDK.
 
-## Compiler
-
-> Le script compile depuis une copie des sources dans `%LOCALAPPDATA%\Rempart`. Ainsi, même si les sources sont dans un
-> dossier protégé par l'**Accès contrôlé aux dossiers** de Windows Defender (comme `Documents`), aucune protection n'est
-> affaiblie.
+> The script builds from a copy of the sources in `%LOCALAPPDATA%\Rempart`. That way, even if the sources sit in a folder
+> protected by Windows Defender's **Controlled folder access** (such as `Documents`), no protection has to be weakened.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Publish -SelfTest
 ```
 
-Résultat : `%LOCALAPPDATA%\Rempart\dist` (service + interface).
+Output: `%LOCALAPPDATA%\Rempart\dist` (service and interface).
 
-## Installer (protection complète)
+## Install (full protection)
 
-### Avec l'installateur
+### With the installer
 
-`Rempart-<version>-Setup.exe` (français ou anglais) contient la version complète et son empreinte SHA-256, vérifiée avant
-toute copie. Il détecte la version installée :
+`Rempart-<version>-Setup.exe` (English or French) contains the full version and its SHA-256 hash, checked before anything
+is copied. It detects the installed version:
 
-* **rien d'installé** : licence, choix des raccourcis, de l'icône au démarrage de Windows et, si l'Accès contrôlé aux
-  dossiers est actif, de l'autorisation des leurres (désactivée par défaut) ;
-* **version plus ancienne** : mise à jour en gardant les réglages, la quarantaine et la mémoire immunitaire ;
-* **même version** : réparer ou désinstaller ; **version plus récente** : retour en arrière seulement si vous le confirmez.
+* **nothing installed:** license, choice of shortcuts, of the tray icon at Windows startup and, if Controlled folder access
+  is on, of the permission for the decoy files (off by default);
+* **older version:** update, keeping settings, quarantine and immune memory;
+* **same version:** repair or uninstall; **newer version:** downgrade only if you confirm.
 
-Rempart se protégeant lui-même, l'arrêt de l'ancienne version passe par sa fenêtre de maintenance : c'est vous qui
-acceptez. Si une étape échoue, l'ancienne version est remise en place et redémarrée. L'installateur ajoute aussi Rempart
-à **Paramètres > Applications** (désinstallation par `Rempart.Setup.exe`). Journal : `C:\ProgramData\Rempart\Logs\setup-*.log`.
+Because Rempart protects itself, stopping the old version goes through its maintenance window: you are the one who
+accepts. If a step fails, the old version is put back and restarted. The installer also adds Rempart to
+**Settings > Apps** (uninstall with `Rempart.Setup.exe`). Log: `C:\ProgramData\Rempart\Logs\setup-*.log`.
 
-Déploiement par script : `Rempart-<version>-Setup.exe /quiet` (options : `/?`). Codes de sortie : 0 réussi, 1602 annulé
-ou refusé, 1603 échec, 1638 version plus récente déjà installée. Sans `/allowcfa`, l'Accès contrôlé aux dossiers n'est
-jamais modifié.
+Scripted deployment: `Rempart-<version>-Setup.exe /quiet` (options: `/?`). Exit codes: 0 success, 1602 cancelled or
+refused, 1603 failure, 1638 a newer version is already installed. Without `/allowcfa`, Controlled folder access is never
+changed.
 
-### Avec le script
+### With the script
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-Le script demande l'élévation administrateur, copie Rempart dans `C:\Program Files\Rempart`, crée le service `Rempart`
-(LocalSystem, démarrage automatique, redémarrage en cas d'échec), propose d'autoriser Rempart dans l'Accès contrôlé aux
-dossiers (nécessaire aux leurres), ajoute le raccourci du menu Démarrer et lance l'interface.
+The script asks for administrator elevation, copies Rempart to `C:\Program Files\Rempart`, creates the `Rempart` service
+(LocalSystem, automatic start, restart on failure), offers to allow Rempart in Controlled folder access (needed by the
+decoys), adds the Start menu shortcut and opens the interface.
 
-Désinstaller : **Paramètres > Applications > Rempart**, ou `C:\Program Files\Rempart\uninstall.ps1` (ajoutez `-Purge`
-pour supprimer aussi la quarantaine).
+Uninstall: **Settings > Apps > Rempart**, or `C:\Program Files\Rempart\uninstall.ps1` (add `-Purge` to delete the
+quarantine too).
 
-## Essayer sans installer
+## Try without installing
 
-| Commande | Effet |
+| Command | Effect |
 |---|---|
-| `Rempart.exe --demo` | Interface avec des données de démonstration. |
-| `Rempart.Service.exe --selftest` | Auto-test du moteur sur des échantillons inoffensifs générés en mémoire. |
-| `Rempart.Service.exe --scan <fichier\|dossier> [--all]` | Analyse en ligne de commande. |
-| `Rempart.Service.exe --command-audit` | Juge toutes les commandes réelles de ce PC (programmes, démarrages, services) : contrôle des fausses alertes, lecture seule. |
-| `Rempart.Service.exe --safe-dev` | Service en mode console (non élevé : boucliers noyau en mode dégradé, sans leurres). |
-| `Rempart.Service.exe --update-signatures [--out <dossier>] [--abusech-key <clé>]` | Télécharge signature-base + Feodo (+ MalwareBazaar avec une clé). Par défaut : `C:\ProgramData\Rempart\Signatures` (admin) ou `%LOCALAPPDATA%\Rempart\signatures`. |
-| `Rempart.Service.exe --firewall-check` | (administrateur) Pose de vrais filtres de pare-feu le temps de l'essai et vérifie leur effet. |
-| `Rempart.Service.exe --monitor-check` | Mesures du gestionnaire des tâches sur ce PC (lecture seule). |
-| `Rempart.Service.exe --yara-stats [--sigdir <dossier>]` | Statistiques de chargement des règles YARA (actives, ignorées et pourquoi, par catégorie). |
+| `Rempart.exe --demo` | Interface with demo data. |
+| `Rempart.Service.exe --selftest` | Engine self-test on harmless samples generated in memory. |
+| `Rempart.Service.exe --scan <file\|folder> [--all]` | Command-line scan. |
+| `Rempart.Service.exe --command-audit` | Judges every real command on this PC (programs, startup entries, services) to check for false alarms; read-only. |
+| `Rempart.Service.exe --safe-dev` | Service in console mode (not elevated: kernel shields degraded, no decoys). |
+| `Rempart.Service.exe --update-signatures [--out <folder>] [--abusech-key <key>]` | Downloads signature-base and Feodo (and MalwareBazaar with a key). Default: `C:\ProgramData\Rempart\Signatures` (admin) or `%LOCALAPPDATA%\Rempart\signatures`. |
+| `Rempart.Service.exe --firewall-check` | (administrator) Sets real firewall filters for the duration of the test and checks their effect. |
+| `Rempart.Service.exe --monitor-check` | Task-manager measurements on this PC (read-only). |
+| `Rempart.Service.exe --yara-stats [--sigdir <folder>]` | YARA loading statistics (active, skipped and why, by category). |
 
-Pour tester la protection temps réel : **Paramètres → Tester la protection**. Un fichier de test inoffensif est déposé dans
-Téléchargements, puis neutralisé en moins d'une seconde.
+To test real-time protection: **Settings → Test the protection**. A harmless test file is dropped in Downloads, then
+neutralized in under a second.
 
-## Labo de test (machine virtuelle)
+## Test lab (virtual machine)
 
-`scripts\prepare-lab.ps1` produit dans `D:\RempartLab\to-vm` un paquet pour la VM : Rempart **autonome** (.NET embarqué),
-le banc d'essai **Rempart.LabSim** et les scripts `setup-lab.ps1` / `lancer-tests.cmd` / `verifier-parefeu.cmd`.
+`scripts\prepare-lab.ps1` builds a package for the VM in `D:\RempartLab\to-vm`: a **self-contained** Rempart (.NET
+included), the **Rempart.LabSim** test bench and the `setup-lab.ps1` / `lancer-tests.cmd` / `verifier-parefeu.cmd`
+scripts.
 
-LabSim joue 12 scénarios **inoffensifs** qui imitent des comportements malveillants et mesure la réaction de Rempart :
-fichier test, script piégé (jamais exécuté), archive piégée, double extension, faux `svchost.exe`, PowerShell caché encodé,
-code assemblé en mémoire (AMSI), thread distant (`Sleep(0)` seulement), rançongiciel sur 200 documents bidons (avec mesure
-des fichiers touchés avant l'arrêt), fichier leurre, lecture de faux coffres de mots de passe, accès à LSASS + faux vidage.
-Il refuse de s'exécuter hors d'une machine virtuelle. `Rempart.LabSim.exe bench <dossier>` mesure la détection statique sur
-des échantillons que vous fournissez vous-même (dans la VM uniquement, sans réseau).
+LabSim plays **harmless** scenarios that imitate malicious behavior and measures how Rempart reacts: test file, booby-
+trapped script (never run), booby-trapped archive, double extension, fake `svchost.exe`, hidden encoded PowerShell, code
+assembled in memory (AMSI), remote thread (`Sleep(0)` only), ransomware on 200 dummy documents (counting the files touched
+before it is stopped), decoy file, reading fake password vaults, LSASS access and a fake dump. It refuses to run outside
+a virtual machine. `Rempart.LabSim.exe bench <folder>` measures static detection on samples you provide yourself (inside
+the VM only, without network).
 
-## Pilote noyau (machine de test uniquement)
+## Kernel driver (test machines only)
 
-`src/Rempart.Driver` contient **rempartdrv.sys**, un minifiltre du système de fichiers écrit en C (WDK) :
+`src/Rempart.Driver` contains **rempartdrv.sys**, a file-system minifilter written in C (WDK):
 
-| Protection | Mécanisme |
+| Protection | Mechanism |
 |---|---|
-| Blocage **avant** exécution | `PsSetCreateProcessNotifyRoutineEx` : Windows demande le verdict de Rempart pendant la création du processus, avant sa première instruction (délai maximal 4 s, au-delà le programme démarre). |
-| Autodéfense | `ObRegisterCallbacks` : personne (sauf le gestionnaire de services) ne peut arrêter, suspendre ou injecter du code dans le service Rempart. |
-| Fichiers de Rempart | Refus de toute écriture / suppression dans `C:\Program Files\Rempart` et `C:\ProgramData\Rempart` par un autre processus que le service. |
-| Forteresse (protocole 2) | Registre du service et du pilote verrouillé (`CmRegisterCallbackEx`), déchargement et détachement refusés hors maintenance, port réservé à `Program Files\Rempart\Rempart.Service.exe`, interface protégée elle aussi. |
+| Blocking **before** execution | `PsSetCreateProcessNotifyRoutineEx`: Windows asks for Rempart's verdict while the process is being created, before its first instruction (4 s maximum; after that, the program starts). |
+| Self-defense | `ObRegisterCallbacks`: nobody (except the service manager) can stop, suspend or inject code into the Rempart service. |
+| Rempart's files | Any write or delete in `C:\Program Files\Rempart` and `C:\ProgramData\Rempart` by a process other than the service is refused. |
+| Fortress (protocol 2) | Service and driver registry keys locked (`CmRegisterCallbackEx`), unload and detach refused outside maintenance, port reserved for `Program Files\Rempart\Rempart.Service.exe`, interface protected too. |
 
-Toutes les protections cessent dès que le service se déconnecte (arrêt normal, mise à jour). Sans pilote, Rempart
-fonctionne comme avant (ETW). Compilation : `scripts\build-driver.ps1` (Visual Studio 2026 + composant « Windows Driver
-Kit » ; le kit est téléchargé depuis nuget.org avec `-DownloadWdk`), signature avec un **certificat de test** : le pilote
-ne se charge qu'en mode `testsigning`, donc **uniquement dans la VM** (`scripts\prepare-lab.ps1` l'ajoute au paquet du
-labo, avec `install-driver.ps1` qui refuse de s'exécuter hors d'une machine virtuelle).
+All protections stop as soon as the service disconnects (normal stop, update). Without the driver, Rempart works as before
+(ETW). Build: `scripts\build-driver.ps1` (Visual Studio 2026 with the "Windows Driver Kit" component; the kit is downloaded
+from nuget.org with `-DownloadWdk`), signed with a **test certificate**: the driver only loads in `testsigning` mode, so
+**only in the VM** (`scripts\prepare-lab.ps1` adds it to the lab package, with `install-driver.ps1`, which refuses to run
+outside a virtual machine).
 
-## Données (tout reste sur le PC)
+## Data (everything stays on the PC)
 
-`C:\ProgramData\Rempart` : `settings.json`, `exclusions.json`, `Quarantine\` (chiffrée), `Logs\` (journal technique et
-journal d'activité JSONL, 14 et 30 jours), `Signatures\` et `Rules\`.
+`C:\ProgramData\Rempart`: `settings.json`, `exclusions.json`, `Quarantine\` (encrypted), `Logs\` (technical log and JSONL
+activity log, kept 14 and 30 days), `Signatures\` and `Rules\`.
 
-### Enrichir la détection hors-ligne
+### Extend offline detection
 
-* **Empreintes** : déposez des fichiers `.txt` / `.csv` dans `Signatures\` (une empreinte SHA-256 par ligne,
-  éventuellement `empreinte;nom`, ou un export CSV MalwareBazaar). Rechargés au démarrage du service.
-* **Liste noire IP** : `Signatures\ip-blocklist.txt` (une adresse par ligne, `#` pour les commentaires).
-* **Règles YARA** : fichiers `.yar` / `.yara` dans `Signatures\` ou `Rules\` (même sous-ensemble YARA que ci-dessus).
-  La base livrée est dans `C:\Program Files\Rempart\Signatures` ; une mise à jour l'emporte sur elle (même nom de fichier).
-* **Règles personnalisées** : fichiers `.json` dans `Rules\` :
+* **Hashes:** drop `.txt` / `.csv` files in `Signatures\` (one SHA-256 per line, optionally `hash;name`, or a MalwareBazaar
+  CSV export). Reloaded when the service starts.
+* **IP blocklist:** `Signatures\ip-blocklist.txt` (one address per line, `#` for comments).
+* **YARA rules:** `.yar` / `.yara` files in `Signatures\` or `Rules\` (same YARA subset as above). The bundled rules live in
+  `C:\Program Files\Rempart\Signatures`; an update takes precedence (same file name).
+* **Custom rules:** `.json` files in `Rules\`:
 
 ```json
 [
   {
-    "id": "PERSO.MONOUTIL",
-    "name": "Rempart:Custom/MonIndicateur",
+    "id": "CUSTOM.MYTOOL",
+    "name": "Rempart:Custom/MyIndicator",
     "category": "Trojan",
     "score": 80,
     "targets": "PE, Script",
-    "description": "Chaîne caractéristique observée dans une campagne.",
-    "groups": [ [ "motif-texte-1", "motif-texte-2" ], [ "hex:4D5A9000" ] ],
+    "description": "Characteristic string seen in a campaign.",
+    "groups": [ [ "text-pattern-1", "text-pattern-2" ], [ "hex:4D5A9000" ] ],
     "minMatches": 1
   }
 ]
 ```
 
-## Structure
+## Project structure
 
 ```
-src/Rempart.Core      moteur d'analyse, règles, quarantaine, exclusions, protocole IPC (aucune dépendance externe)
-src/Rempart.Service   service Windows : boucliers, ETW, WFP, réponse aux menaces, canal de contrôle
-src/Rempart.UI        interface WPF (Rempart.exe)
-src/Rempart.Setup     installateur et programme de désinstallation (.NET Framework 4.8, fourni avec Windows)
-scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, package-release.ps1 + zip-release.ps1 (zip téléchargeable)
-                      + build-setup.ps1 (Rempart-<version>-Setup.exe)
-.github/workflows/    release.yml (version compilée par GitHub et signée par SignPath Foundation)
-tools/make-icon.ps1   génération de l'icône (aucun binaire versionné)
+src/Rempart.Core      scan engine, rules, quarantine, exclusions, IPC protocol (no external dependency)
+src/Rempart.Service   Windows service: shields, ETW, WFP, threat response, control channel
+src/Rempart.UI        WPF interface (Rempart.exe)
+src/Rempart.Setup     installer and uninstaller (.NET Framework 4.8, shipped with Windows)
+scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, package-release.ps1 + zip-release.ps1
+                      (downloadable zip) + build-setup.ps1 (Rempart-<version>-Setup.exe)
+.github/workflows/    release.yml (build by GitHub, signing by SignPath Foundation)
+tools/make-icon.ps1   icon generation (no binary in the repository)
 ```
 
-## Limites actuelles
+## Known limitations
 
-Voir la section « Limites connues » de [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). En résumé :
-* sans le pilote noyau (réservé à la VM tant qu'il n'est pas signé par Microsoft), le blocage au lancement intervient
-  quelques millisecondes après la création du processus ;
-* la base d'empreintes reste modeste sans clé abuse.ch (la détection repose surtout sur YARA, l'heuristique et le comportement) ;
-* les règles YARA proviennent de la recherche de menaces (THOR) : elles sont pondérées et ne déclenchent seules une quarantaine
-  que sur des fichiers non signés ;
-* Rempart fonctionne en complément de Windows Defender (le remplacer officiellement exige une certification Microsoft).
+See "Limites connues" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French). In short:
 
-## Signature du code
+* without the kernel driver (reserved for the VM until Microsoft signs it), blocking at launch happens a few milliseconds
+  after the process is created;
+* the hash database stays small without an abuse.ch key (detection relies mostly on YARA, heuristics and behavior);
+* the YARA rules come from threat hunting (THOR): they are weighted, and on their own they only quarantine unsigned files;
+* Rempart runs alongside Windows Defender (officially replacing it requires Microsoft certification);
+* detection on real-world malware samples has not been measured yet, and no independent lab has tested Rempart.
+
+## Code signing
+
+> **Status:** releases are not code-signed yet. Rempart intends to use the free code signing that SignPath Foundation
+> offers to open-source projects. Until it is in place, releases stay unsigned; once they are signed, the properties of
+> Rempart's programs will show "SignPath Foundation" as the publisher. The policy below describes how signing works.
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-> **Statut :** candidature à SignPath Foundation en préparation. Tant qu'elle n'est pas acceptée, les versions restent non
-> signées. Une fois signées, les propriétés des programmes de Rempart afficheront « SignPath Foundation » comme éditeur.
+### Code signing policy
 
-### Politique de signature
+* **What is signed:** only Rempart's own programs (`Rempart.exe`, `Rempart.Service.exe`, the `Rempart*.exe` agents and the
+  `Rempart.dll`, `Rempart.Service.dll`, `Rempart.Core.dll` libraries), all built from this repository by GitHub Actions
+  ([release.yml](.github/workflows/release.yml)) on GitHub-hosted runners. The exact list is in
+  [docs/signpath/artifact-configuration.xml](docs/signpath/artifact-configuration.xml). Microsoft libraries (.NET, WPF)
+  keep their own signature. The kernel driver is not signed this way: it stays reserved for test machines.
+* **Approval:** every signing request is approved manually in SignPath, release by release.
+* **Team:**
+  * committers: [Mitras310](https://github.com/Mitras310);
+  * reviewers: [Mitras310](https://github.com/Mitras310);
+  * approvers: [Mitras310](https://github.com/Mitras310).
 
-* **Ce qui est signé :** uniquement les programmes de Rempart (`Rempart.exe`, `Rempart.Service.exe`, les agents
-  `Rempart*.exe` et les bibliothèques `Rempart.dll`, `Rempart.Service.dll`, `Rempart.Core.dll`), tous compilés à partir
-  de ce dépôt par GitHub Actions ([release.yml](.github/workflows/release.yml)) sur les machines de GitHub. La liste exacte
-  est dans [docs/signpath/artifact-configuration.xml](docs/signpath/artifact-configuration.xml). Les bibliothèques de
-  Microsoft (.NET, WPF) gardent leur propre signature. Le pilote noyau n'est pas signé de cette façon : il reste réservé
-  aux machines de test.
-* **Approbation :** chaque demande de signature est approuvée à la main dans SignPath, version par version.
-* **Équipe :**
-  * auteurs et contributeurs avec droit d'écriture (*committers*) : [Mitras310](https://github.com/Mitras310) ;
-  * relecteurs (*reviewers*) : [Mitras310](https://github.com/Mitras310) ;
-  * approbateurs (*approvers*) : [Mitras310](https://github.com/Mitras310).
+  Outside contributions go through a pull request, reviewed before merging. All members use multi-factor authentication
+  on GitHub and SignPath.
+* **System changes:** the installer, `Installer.cmd` and `install.ps1` announce what they do (see
+  [Install](#install-full-protection)): copy to `C:\Program Files\Rempart`, `Rempart` service, Start menu shortcut,
+  Settings > Apps entry (installer) and, if you accept, permission in Controlled folder access. While running, Rempart sets
+  firewall filters (dynamic session, removed when it stops), a marked section in the `hosts` file if you block sites, and
+  invisible decoy files. Uninstalling (Settings > Apps), `Desinstaller.cmd` and `uninstall.ps1` remove all of this.
 
-  Une contribution extérieure passe par une *pull request*, relue avant d'être fusionnée. Tous les membres utilisent
-  l'authentification à plusieurs facteurs sur GitHub et sur SignPath.
-* **Modifications du système :** l'installateur, `Installer.cmd` et `install.ps1` annoncent ce qu'ils font (voir
-  [Installer](#installer-protection-complète)) : copie dans `C:\Program Files\Rempart`, service `Rempart`, raccourci du menu
-  Démarrer, entrée de Paramètres > Applications (installateur) et, si vous l'acceptez, autorisation dans l'Accès contrôlé
-  aux dossiers. En fonctionnement, Rempart pose des filtres de pare-feu (session dynamique, retirés
-  à l'arrêt), une section balisée dans le fichier `hosts` si vous bloquez des sites, et des fichiers leurres invisibles.
-  La désinstallation (Paramètres > Applications), `Desinstaller.cmd` et `uninstall.ps1` retirent tout cela.
+### Privacy
 
-### Confidentialité
+This program will not transfer any information to other networked systems unless specifically requested by the user or
+the person installing or operating it. In practice:
 
-Ce programme ne transfère aucune information vers d'autres systèmes en réseau, sauf à la demande expresse de
-l'utilisateur ou de la personne qui l'installe ou l'utilise. Concrètement :
+* no telemetry, no file upload, no account;
+* updating the signatures (**Settings → Update signatures** or `--update-signatures`) only downloads public lists
+  (GitHub, abuse.ch). With an optional abuse.ch key, that key is sent to abuse.ch;
+* the VirusTotal button opens the file's hash page in your browser, only when you click it.
 
-* aucune télémétrie, aucun envoi de fichier, aucun compte ;
-* la mise à jour des signatures (**Paramètres → Mettre à jour les signatures** ou `--update-signatures`) ne fait que
-  télécharger des listes publiques (GitHub, abuse.ch). Avec une clé abuse.ch facultative, cette clé est envoyée à abuse.ch ;
-* le bouton « Voir sur VirusTotal » ouvre la page de l'empreinte du fichier dans votre navigateur, seulement quand vous
-  cliquez dessus.
+## License
 
-### Code signing policy (English)
+Rempart is free software, released under the **GNU GPL version 3** ([LICENSE](LICENSE)). You may use, study, modify and
+redistribute it; any modified version you distribute must stay free, under the same license.
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-Only Rempart's own binaries (listed in [docs/signpath/artifact-configuration.xml](docs/signpath/artifact-configuration.xml))
-are signed. They are built from this repository by GitHub Actions on GitHub-hosted runners
-([release.yml](.github/workflows/release.yml)). Every signing request is approved manually. Committers, reviewers and approvers:
-[Mitras310](https://github.com/Mitras310). Privacy: this program will not transfer any information to other networked
-systems unless specifically requested by the user or the person installing or operating it.
-
-## Licence
-
-Rempart est un logiciel libre, publié sous la licence **GNU GPL version 3** (fichier [LICENSE](LICENSE)). Vous pouvez
-l'utiliser, l'étudier, le modifier et le redistribuer ; toute version modifiée et distribuée doit rester libre, sous la
-même licence.
-
-Les règles YARA **signature-base** ne font pas partie de ce dépôt : `scripts\build.ps1` les télécharge. Elles appartiennent
-à Florian Roth / Nextron Systems et sont utilisées selon la **Detection Rule License (DRL) 1.1** ; l'attribution est
-livrée avec Rempart (`Signatures\signature-base-LICENCE.txt`).
+The **signature-base** YARA rules are not part of this repository: `scripts\build.ps1` downloads them. They belong to
+Florian Roth / Nextron Systems and are used under the **Detection Rule License (DRL) 1.1**; the attribution ships with
+Rempart (`Signatures\signature-base-LICENCE.txt`).
