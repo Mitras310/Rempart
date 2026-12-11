@@ -52,6 +52,9 @@ public static class Loc
 
     public static event Action? LanguageChanged;
 
+    /// <summary>Signe pour cent : « 12 % » en français, « 12% » en anglais.</summary>
+    public static string Pct => IsEnglish ? "%" : " %";
+
     /// <summary>Captures (--snapshot) : textes français rencontrés sans traduction anglaise, pour mesurer la couverture.</summary>
     public static HashSet<string>? MissingLog { get; set; }
 
@@ -61,6 +64,14 @@ public static class Loc
         string? chosen = forced ?? InterfacePrefs.Get(PrefKey) ?? MachineDefault();
         Language = Normalize(chosen);
         _everEnglish |= IsEnglish;
+        ApplyCulture();
+    }
+
+    /// <summary>Les textes composés par le code ($"{x:0.#} %") suivent la langue : « 3,1 » en français, « 3.1 » en anglais.</summary>
+    private static void ApplyCulture()
+    {
+        CultureInfo.CurrentCulture = Culture;
+        CultureInfo.DefaultThreadCurrentCulture = Culture;
     }
 
     public static void SetLanguage(string language, bool save = true)
@@ -78,6 +89,7 @@ public static class Loc
 
         Language = value;
         _everEnglish |= IsEnglish;
+        ApplyCulture();
         foreach (Window w in Application.Current.Windows)
         {
             Apply(w);
@@ -105,7 +117,11 @@ public static class Loc
     // ------------------------------------------------------------------ Traduction
 
     /// <summary>Traduit un texte français (inchangé en français, ou si la traduction manque).</summary>
-    public static string T(string? french)
+    public static string T(string? french) => Translate(french, data: false);
+
+    /// <param name="data">Texte lié venu du code ou du service : il peut aussi s'agir d'une donnée (nom, chemin), notée
+    /// comme traduction manquante seulement si elle a l'allure d'une phrase française.</param>
+    private static string Translate(string? french, bool data)
     {
         if (string.IsNullOrEmpty(french) || !IsEnglish)
         {
@@ -124,8 +140,165 @@ public static class Loc
             return string.Format(Culture, pattern, french[(colon + 3)..]);
         }
 
-        Miss(french);
+        if (MatchPattern(french) is { } composed)
+        {
+            return composed;
+        }
+
+        if (!data || LooksFrench.IsMatch(french))
+        {
+            Miss(french);
+        }
+
         return french;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex LooksFrench = new(
+        @"[éèêàçùœ]|\b(le|la|les|des|du|une?|et|ou|pour|dans|sur|avec|sans|est|sont|pas|aucune?|votre|vos|cette?|qui|que|au|aux|par|plus|fichiers?|programmes?|menaces?)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    // ------------------------------------------------------------------ Phrases composées
+
+    /// <summary>
+    /// Phrase déjà composée par le code ou le service (« 12 éléments supprimés. », « Actif — 3 lecteur(s) surveillé(s) ») :
+    /// reconnue grâce aux modèles du dictionnaire (« {0} éléments supprimés. »), puis recomposée en anglais avec les mêmes
+    /// valeurs (elles-mêmes traduites si elles figurent au dictionnaire). Seuls les modèles assez longs servent (4 lettres
+    /// fixes au moins), la phrase doit leur correspondre en entier, et chaque modèle est rangé sous son plus long mot fixe :
+    /// la plupart des textes (noms, nombres, chemins) sont écartés sans calcul.
+    /// </summary>
+    private sealed record Composed(System.Text.RegularExpressions.Regex Regex, string English, int Groups, int Weight);
+
+    private static readonly char[] WordBreaks = { ' ', '\n' };
+    private static Dictionary<string, List<Composed>>? _byWord;
+    private static readonly Dictionary<string, string?> ComposedCache = new(StringComparer.Ordinal);
+    private static readonly object ComposedLock = new();
+
+    private static string? MatchPattern(string text)
+    {
+        if (text.Length < 4 || text.IndexOfAny(WordBreaks) < 0)
+        {
+            return null;
+        }
+
+        lock (ComposedLock)
+        {
+            if (ComposedCache.TryGetValue(text, out var known))
+            {
+                return known;
+            }
+
+            _byWord ??= BuildPatterns();
+            string? result = null;
+            var tried = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string word in text.Split(WordBreaks, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (tried.Add(word) && _byWord.TryGetValue(word, out var candidates) && (result = TryAll(candidates, text)) is not null)
+                {
+                    break;
+                }
+            }
+
+            if (ComposedCache.Count > 8192)
+            {
+                ComposedCache.Clear();
+            }
+
+            ComposedCache[text] = result;
+            return result;
+        }
+    }
+
+    private static string? TryAll(List<Composed> candidates, string text)
+    {
+        foreach (var c in candidates)
+        {
+            var m = c.Regex.Match(text);
+            if (!m.Success)
+            {
+                continue;
+            }
+
+            var values = new object?[c.Groups];
+            for (int i = 0; i < c.Groups; i++)
+            {
+                string value = m.Groups["p" + i].Value;
+                // Valeur elle-même française (« 6 leurres », nom d'un mode) : traduite à son tour, plus courte, donc sans boucle.
+                values[i] = Dictionary.TryGetValue(value, out var english) ? english
+                    : value.Length < text.Length && MatchPattern(value) is { } inner ? inner
+                    : value.Replace("« ", "“").Replace(" »", "”");
+            }
+
+            try
+            {
+                return string.Format(Culture, c.English, values);
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static Dictionary<string, List<Composed>> BuildPatterns()
+    {
+        var byWord = new Dictionary<string, List<Composed>>(StringComparer.Ordinal);
+        var hole = new System.Text.RegularExpressions.Regex(@"\{(\d+)(?::[^}]*)?\}");
+        foreach (var (french, english) in Dictionary)
+        {
+            var holes = hole.Matches(french);
+            if (holes.Count == 0 || hole.Replace(french, "").Count(char.IsLetter) < 4)
+            {
+                continue;
+            }
+
+            // Mot repère : le plus long mot fixe entier (séparé par des espaces, jamais collé à un trou).
+            string? anchor = null;
+            foreach (string word in french.Split(WordBreaks, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!word.Contains('{') && !word.Contains('}') && word.Count(char.IsLetter) >= 3 && (anchor is null || word.Length > anchor.Length))
+                {
+                    anchor = word;
+                }
+            }
+
+            if (anchor is null)
+            {
+                continue;
+            }
+
+            // Modèle → expression : texte fixe échappé, trous capturés (un trou répété doit reprendre la même valeur).
+            var sb = new System.Text.StringBuilder("^");
+            var seen = new HashSet<int>();
+            int max = -1, at = 0;
+            foreach (System.Text.RegularExpressions.Match h in holes)
+            {
+                sb.Append(System.Text.RegularExpressions.Regex.Escape(french[at..h.Index]));
+                int n = int.Parse(h.Groups[1].Value, CultureInfo.InvariantCulture);
+                sb.Append(seen.Add(n) ? $"(?<p{n}>.+?)" : $"\\k<p{n}>");
+                max = Math.Max(max, n);
+                at = h.Index + h.Length;
+            }
+
+            sb.Append(System.Text.RegularExpressions.Regex.Escape(french[at..])).Append('$');
+            var regex = new System.Text.RegularExpressions.Regex(sb.ToString(),
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Singleline);
+            if (!byWord.TryGetValue(anchor, out var list))
+            {
+                byWord[anchor] = list = new List<Composed>();
+            }
+
+            list.Add(new Composed(regex, english, max + 1, hole.Replace(french, "").Length));
+        }
+
+        // Le modèle le plus précis d'abord : « Retenue le {0} · {1} » avant « Retenue le {0} ».
+        foreach (var list in byWord.Values)
+        {
+            list.Sort((a, b) => b.Weight.CompareTo(a.Weight));
+        }
+
+        return byWord;
     }
 
     private static void Miss(string french)
@@ -246,7 +419,8 @@ public static class Loc
     {
         if (IsBound(tb, TextBlock.TextProperty))
         {
-            return; // texte venant du code : déjà traduit par la vue-modèle
+            Watch(tb, TextWatchProperty, TextBlock.TextProperty); // texte venant du code : traduit à chaque changement
+            return;
         }
 
         var inlines = tb.Inlines;
@@ -254,6 +428,66 @@ public static class Loc
         if (!single || !Translate(tb, TextBlock.TextProperty))
         {
             ApplyInlines(inlines);
+        }
+    }
+
+    // ------------------------------------------------------------------ Textes liés (calculés par le code)
+
+    /// <summary>
+    /// Un texte lié (liste, cellule, libellé calculé) est traduit à l'affichage, à chaque fois que sa valeur change :
+    /// une propriété jointe, liée au texte de l'élément lui-même, prévient de chaque changement (sans fuite mémoire,
+    /// l'élément ne référence que lui-même). La traduction passe par <c>SetCurrentValue</c>, qui garde la liaison :
+    /// la prochaine valeur venue du code est traduite à son tour. Seul un texte présent tel quel dans le dictionnaire
+    /// change ; les noms de fichiers, nombres et autres données restent intacts.
+    /// </summary>
+    private static readonly DependencyProperty TextWatchProperty = DependencyProperty.RegisterAttached(
+        "TextWatch", typeof(string), typeof(Loc), new PropertyMetadata(null, (d, _) => TranslateBound(d, TextBlock.TextProperty)));
+
+    private static readonly DependencyProperty RunWatchProperty = DependencyProperty.RegisterAttached(
+        "RunWatch", typeof(string), typeof(Loc), new PropertyMetadata(null, (d, _) => TranslateBound(d, Run.TextProperty)));
+
+    /// <summary>Traduction posée ici sur un texte lié (à défaire au retour au français, et à ne pas retraduire).</summary>
+    private static readonly DependencyProperty TranslatedProperty = DependencyProperty.RegisterAttached(
+        "Translated", typeof(string), typeof(Loc), new PropertyMetadata(null));
+
+    private static void Watch(DependencyObject d, DependencyProperty watch, DependencyProperty text)
+    {
+        if (BindingOperations.GetBindingExpressionBase(d, watch) is null)
+        {
+            // La pose de la liaison appelle aussitôt le rappel : le texte actuel est traduit tout de suite.
+            BindingOperations.SetBinding(d, watch, new Binding { Path = new PropertyPath(text), Source = d, Mode = BindingMode.OneWay });
+        }
+        else
+        {
+            TranslateBound(d, text);
+        }
+    }
+
+    private static void TranslateBound(DependencyObject d, DependencyProperty text)
+    {
+        string? applied = (string?)d.GetValue(TranslatedProperty);
+        if (!IsEnglish)
+        {
+            if (applied is not null)
+            {
+                // Retour au français : la valeur liée (française) reprend sa place.
+                d.SetValue(TranslatedProperty, null);
+                d.InvalidateProperty(text);
+            }
+
+            return;
+        }
+
+        if (d.GetValue(text) is not string current || current.Length == 0 || current == applied)
+        {
+            return;
+        }
+
+        string wanted = Translate(current, data: true);
+        if (wanted != current)
+        {
+            d.SetValue(TranslatedProperty, wanted);
+            d.SetCurrentValue(text, wanted);
         }
     }
 
@@ -267,6 +501,9 @@ public static class Loc
         {
             switch (inline)
             {
+                case Run run when IsBound(run, Run.TextProperty):
+                    Watch(run, RunWatchProperty, Run.TextProperty);
+                    break;
                 case Run run:
                     Translate(run, Run.TextProperty);
                     break;

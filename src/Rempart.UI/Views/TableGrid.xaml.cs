@@ -536,7 +536,7 @@ public partial class TableGrid : UserControl
             return;
         }
 
-        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Tableau CSV (Excel)|*.csv", FileName = $"rempart-{_model.Id}-{DateTime.Now:yyyy-MM-dd-HHmm}.csv" };
+        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = Loc.T("Tableau CSV (Excel)|*.csv"), FileName = $"rempart-{_model.Id}-{DateTime.Now:yyyy-MM-dd-HHmm}.csv" };
         if (dialog.ShowDialog() == true)
         {
             try

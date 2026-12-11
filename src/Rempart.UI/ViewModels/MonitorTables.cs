@@ -16,13 +16,13 @@ internal static class MonitorTables
     private static readonly TrustToTextConverter TrustText = new();
     private static readonly TrustToBrushConverter TrustBrush = new();
 
-    public static string Trust(TrustLevel t) => TrustText.Convert(t, typeof(string), "", Res.Fr) as string ?? "";
+    public static string Trust(TrustLevel t) => TrustText.Convert(t, typeof(string), "", Loc.Culture) as string ?? "";
 
-    public static Brush? TrustColor(TrustLevel t) => TrustBrush.Convert(t, typeof(Brush), "", Res.Fr) as Brush;
+    public static Brush? TrustColor(TrustLevel t) => TrustBrush.Convert(t, typeof(Brush), "", Loc.Culture) as Brush;
 
     public static string Time(DateTime utc) => DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime() is var l && l.Date == DateTime.Today ? l.ToString("HH:mm:ss") : l.ToString("dd/MM HH:mm:ss");
 
-    public static string Duration(double ms) => ms < 1000 ? $"{ms:0} ms" : ms < 60_000 ? $"{(ms / 1000).ToString("0.0", Res.Fr)} s" : ms < 3_600_000 ? $"{ms / 60_000:0} min" : $"{(ms / 3_600_000).ToString("0.0", Res.Fr)} h";
+    public static string Duration(double ms) => ms < 1000 ? $"{ms:0} ms" : ms < 60_000 ? $"{(ms / 1000).ToString("0.0", Loc.Culture)} s" : ms < 3_600_000 ? $"{ms / 60_000:0} min" : $"{(ms / 3_600_000).ToString("0.0", Loc.Culture)} h";
 
     private static TableColumn C<T>(string id, string header, double width, Func<T, string> text, Func<T, object?>? value = null, bool visible = true, bool right = false, bool mono = false,
         double unit = 0, Func<T, Brush?>? color = null, string tip = "", params string[] aliases) => new()

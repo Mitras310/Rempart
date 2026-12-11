@@ -219,7 +219,7 @@ public sealed class ScanViewModel : ObservableObject
     public bool FullOverdue => _lastFull is null || _lastFull < DateTime.UtcNow.AddDays(-7);
     public string LastQuickText => _lastQuick is null ? "jamais" : TimeAgoConverter.Format(_lastQuick);
     public string LastFullText => _lastFull is null ? "jamais" : TimeAgoConverter.Format(_lastFull);
-    public string SignaturesText => _signatures > 0 ? _signatures.ToString("N0", Res.Fr) : "—";
+    public string SignaturesText => _signatures > 0 ? _signatures.ToString("N0", Loc.Culture) : "—";
 
     // ------------------------------------------------------------------ Progression
 
@@ -369,19 +369,19 @@ public sealed class ScanViewModel : ObservableObject
                 return "";
             }
 
-            string head = $"{Progress.FilesScanned:N0} fichiers examinés en {Elapsed}";
+            string head = Loc.F("{0:N0} fichiers examinés en {1}", Progress.FilesScanned, Elapsed);
             if (Progress.State == ScanState.Cancelled)
             {
-                return head + " avant l'arrêt. Ce qui a été trouvé jusque-là est listé ci-dessous.";
+                return head + Loc.T(" avant l'arrêt. Ce qui a été trouvé jusque-là est listé ci-dessous.");
             }
 
             if (Results.Count == 0)
             {
-                return head + ". Votre système est sain.";
+                return head + Loc.T(". Votre système est sain.");
             }
 
             int pending = Results.Count(r => r.Pending);
-            return head + (pending == 0 ? ". Tout a été traité." : $". {pending} élément(s) attendent votre décision.");
+            return head + (pending == 0 ? Loc.T(". Tout a été traité.") : Loc.F(". {0} élément(s) attendent votre décision.", pending));
         }
     }
 
@@ -613,7 +613,7 @@ public sealed class ScanViewModel : ObservableObject
     };
 
     private static string Names(IReadOnlyList<ScanResultRow> rows) =>
-        string.Join(", ", rows.Take(4).Select(r => r.FileName)) + (rows.Count > 4 ? $" et {rows.Count - 4} autre(s)" : "");
+        string.Join(", ", rows.Take(4).Select(r => r.FileName)) + (rows.Count > 4 ? Loc.F(" et {0} autre(s)", rows.Count - 4) : "");
 
     private async Task QuarantineAsync(List<ScanResultRow> rows)
     {
@@ -628,8 +628,10 @@ public sealed class ScanViewModel : ObservableObject
               "de ne plus fonctionner. Dans ce cas, préférez « Faire confiance »."
             : "";
         if (!await _shell.ConfirmAsync(rows.Count == 1 ? $"Isoler {rows[0].FileName} ?" : $"Isoler {rows.Count} fichiers ?",
-                $"{(rows.Count == 1 ? "Il sera chiffré et retiré" : "Ils seront chiffrés et retirés")} de leur emplacement, restaurables à tout moment " +
-                $"depuis la quarantaine.{warning}\n\n{Names(rows)}", "Isoler"))
+                Loc.F(rows.Count == 1
+                    ? "Il sera chiffré et retiré de son emplacement, restaurable à tout moment depuis la quarantaine.{0}\n\n{1}"
+                    : "Ils seront chiffrés et retirés de leur emplacement, restaurables à tout moment depuis la quarantaine.{0}\n\n{1}",
+                    Loc.T(warning), Names(rows)), "Isoler"))
         {
             return;
         }
@@ -676,10 +678,10 @@ public sealed class ScanViewModel : ObservableObject
         }
 
         string danger = rows.Any(r => r.Malicious)
-            ? "\n\nAttention : Rempart est sûr de lui pour " + Names(rows.Where(r => r.Malicious).ToList()) + ". Ne faites confiance que si vous savez d'où vient le fichier."
+            ? Loc.F("\n\nAttention : Rempart est sûr de lui pour {0}. Ne faites confiance que si vous savez d'où vient le fichier.", Names(rows.Where(r => r.Malicious).ToList()))
             : "";
         if (!await _shell.ConfirmAsync(rows.Count == 1 ? $"Faire confiance à {rows[0].FileName} ?" : $"Faire confiance à {rows.Count} fichiers ?",
-                "Ils ne seront plus signalés. L'exclusion porte sur leur empreinte : si le fichier change, elle ne vaut plus." + danger + $"\n\n{Names(rows)}",
+                Loc.T("Ils ne seront plus signalés. L'exclusion porte sur leur empreinte : si le fichier change, elle ne vaut plus.") + danger + $"\n\n{Names(rows)}",
                 "Faire confiance"))
         {
             return;

@@ -208,7 +208,7 @@ public sealed class FirewallViewModel : ObservableObject
     // Défense active : gardien, riposte aux scanners, journal.
     public string GuardText => string.IsNullOrEmpty(_state.GuardText) ? (_config.GuardSecurity ? "En attente du service" : "Protection anti-sabotage désactivée") : _state.GuardText;
     public string SabotagesText => _state.SabotagesRemoved == 0 ? "Aucune règle de sabotage trouvée" : $"{_state.SabotagesRemoved:N0} règle(s) de sabotage retirée(s)";
-    public string ScannersText => _state.ScannersBlocked.ToString("N0", Res.Fr);
+    public string ScannersText => _state.ScannersBlocked.ToString("N0", Loc.Culture);
     public string ScannersCaption => !_config.AutoBlockScanners ? "Désactivé : les balayages sont seulement refusés."
         : _state.ScannersBlocked == 0 ? "Aucun balayage de ports repéré." : "Adresses qui balayaient vos ports, bloquées une heure.";
     public string JournalStateText => !string.IsNullOrEmpty(_state.JournalText) ? _state.JournalText
@@ -218,7 +218,7 @@ public sealed class FirewallViewModel : ObservableObject
     /// <summary>Durée choisie pour le prochain changement de mode (0 = durable).</summary>
     public int ModeMinutes { get => _modeMinutes; set => Set(ref _modeMinutes, value); }
 
-    public string ModeText => !_config.Enabled ? "Désactivé" : NetText.Mode(_config.Mode) + (_config.ModeUntilUtc is { } u ? $" — {NetText.Until(u)}, puis {NetText.Mode(_config.ModeAfter)}" : "");
+    public string ModeText => !_config.Enabled ? "Désactivé" : Loc.T(NetText.Mode(_config.Mode)) + (_config.ModeUntilUtc is { } u ? Loc.F(" — {0}, puis {1}", Loc.T(NetText.Until(u)), Loc.T(NetText.Mode(_config.ModeAfter))) : "");
     public string StatusText => _state.Error ?? _state.StatusText;
     public bool HasProblem => _loaded && (!_state.Available || _state.Error is not null);
     public bool HasPrompts => Prompts.Count > 0;
@@ -226,8 +226,8 @@ public sealed class FirewallViewModel : ObservableObject
     public string DownText => LiveChart.Format(_state.ReceivedPerSecond, "o/s");
     public string UpText => LiveChart.Format(_state.SentPerSecond, "o/s");
     public string TodayText => $"{BytesConverter.Format(_state.TodayReceived)} reçus · {BytesConverter.Format(_state.TodaySent)} envoyés";
-    public string ConnectionsText => _state.Connections.ToString("N0", Res.Fr);
-    public string BlockedText => _state.BlockedToday.ToString("N0", Res.Fr);
+    public string ConnectionsText => _state.Connections.ToString("N0", Loc.Culture);
+    public string BlockedText => _state.BlockedToday.ToString("N0", Loc.Culture);
     public string FilterText => $"{_state.FilterCount:N0} filtres en place dans Windows";
     public double[] DownHistory => _state.History.Select(h => h.Received).ToArray();
     public double[] UpHistory => _state.History.Select(h => h.Sent).ToArray();
@@ -660,7 +660,7 @@ public sealed class FirewallViewModel : ObservableObject
             }, quiet: true);
         }
 
-        _shell.ShowToast("Pare-feu", $"{name} : {NetText.Policy(policy).ToLowerInvariant()}{(minutes > 0 ? $" pendant {minutes} min" : "")}.", Severity.Low);
+        _shell.ShowToast("Pare-feu", Loc.F("{0} : {1}{2}.", name, Loc.T(NetText.Policy(policy)).ToLowerInvariant(), minutes > 0 ? Loc.F(" pendant {0} min", minutes) : ""), Severity.Low);
     }
 
     private async Task SetAppAsync(AppNetRule rule, bool quiet = false)
@@ -709,7 +709,7 @@ public sealed class FirewallViewModel : ObservableObject
 
     private static string? Browse()
     {
-        var dialog = new OpenFileDialog { Filter = "Programmes|*.exe|Tous les fichiers|*.*", CheckFileExists = true };
+        var dialog = new OpenFileDialog { Filter = Loc.T("Programmes|*.exe|Tous les fichiers|*.*"), CheckFileExists = true };
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
@@ -1016,7 +1016,7 @@ public sealed class FirewallViewModel : ObservableObject
         }
     }
 
-    public string SiteCount => _config.BlockedSites.Count == 0 ? "Aucun site bloqué" : $"{_config.BlockedSites.Count:N0} site{(_config.BlockedSites.Count > 1 ? "s" : "")} bloqué{(_config.BlockedSites.Count > 1 ? "s" : "")}{(Sites.Count < _config.BlockedSites.Count ? $" ({Sites.Count} affichés)" : "")}";
+    public string SiteCount => _config.BlockedSites.Count == 0 ? "Aucun site bloqué" : Loc.Plural(_config.BlockedSites.Count, "{0:N0} site bloqué", "{0:N0} sites bloqués") + (Sites.Count < _config.BlockedSites.Count ? Loc.F(" ({0} affichés)", Sites.Count) : "");
 
     private void FilterSites()
     {
@@ -1043,7 +1043,7 @@ public sealed class FirewallViewModel : ObservableObject
 
     private async Task ImportSitesAsync()
     {
-        var dialog = new OpenFileDialog { Filter = "Listes de sites (texte, hosts)|*.txt;*.hosts;hosts;*.csv|Tous les fichiers|*.*" };
+        var dialog = new OpenFileDialog { Filter = Loc.T("Listes de sites (texte, hosts)|*.txt;*.hosts;hosts;*.csv|Tous les fichiers|*.*") };
         if (dialog.ShowDialog() != true)
         {
             return;
@@ -1122,7 +1122,7 @@ public sealed class FirewallViewModel : ObservableObject
 
     private Task ImportListAsync()
     {
-        var dialog = new OpenFileDialog { Filter = "Listes d'adresses (texte)|*.txt;*.netset;*.ipset;*.csv|Tous les fichiers|*.*" };
+        var dialog = new OpenFileDialog { Filter = Loc.T("Listes d'adresses (texte)|*.txt;*.netset;*.ipset;*.csv|Tous les fichiers|*.*") };
         if (dialog.ShowDialog() == true)
         {
             EditList(new NetIpList { Entries = File.ReadLines(dialog.FileName).Select(l => l.Split('#', ';')[0].Trim()).Where(l => l.Length > 0).Take(50_000).ToList() }, true);
@@ -1139,7 +1139,7 @@ public sealed class FirewallViewModel : ObservableObject
             return;
         }
 
-        var dialog = new SaveFileDialog { Filter = "Texte|*.txt", FileName = line.Name + ".txt" };
+        var dialog = new SaveFileDialog { Filter = Loc.T("Texte|*.txt"), FileName = line.Name + ".txt" };
         if (dialog.ShowDialog() == true)
         {
             File.WriteAllLines(dialog.FileName, line.List.Entries);
@@ -1188,7 +1188,7 @@ public sealed class FirewallViewModel : ObservableObject
 
     private void Export()
     {
-        var dialog = new SaveFileDialog { Filter = "Réglages du pare-feu|*.json", FileName = $"rempart-pare-feu-{DateTime.Now:yyyy-MM-dd}.json" };
+        var dialog = new SaveFileDialog { Filter = Loc.T("Réglages du pare-feu|*.json"), FileName = $"rempart-pare-feu-{DateTime.Now:yyyy-MM-dd}.json" };
         if (dialog.ShowDialog() == true)
         {
             var copy = _config.Clone();
@@ -1200,7 +1200,7 @@ public sealed class FirewallViewModel : ObservableObject
 
     private async Task ImportAsync()
     {
-        var dialog = new OpenFileDialog { Filter = "Réglages du pare-feu|*.json" };
+        var dialog = new OpenFileDialog { Filter = Loc.T("Réglages du pare-feu|*.json") };
         if (dialog.ShowDialog() != true)
         {
             return;

@@ -99,7 +99,7 @@ public sealed class AgentCard : ObservableObject
 public sealed record ChronicleLine(DateTime TimestampUtc, string Agent, string Text, Severity Severity)
 {
     public string Time => DateTime.SpecifyKind(TimestampUtc, DateTimeKind.Utc).ToLocalTime().ToString(
-        DateTime.UtcNow - TimestampUtc < TimeSpan.FromHours(20) ? "HH:mm" : "dd/MM HH:mm", Res.Fr);
+        DateTime.UtcNow - TimestampUtc < TimeSpan.FromHours(20) ? "HH:mm" : "dd/MM HH:mm", Loc.Culture);
 
     public string Glyph => AgentCatalog.Find(Agent.Replace("é", "e").Replace("è", "e"))?.Glyph ?? Agent switch
     {

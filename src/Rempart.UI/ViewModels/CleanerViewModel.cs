@@ -270,13 +270,13 @@ public sealed class AppRow : ObservableObject
     public bool CanAct => !App.Protected;
     public bool CanQuiet => !App.Protected && !App.Orphan && (App.CanQuiet || App.IsMsi || IsStore);
     public string SizeText => App.SizeBytes > 0 ? BytesConverter.Format(App.SizeBytes) : "";
-    public string DateText => App.InstallDate is { } d ? d.ToString("d MMM yyyy", Res.Fr) : "";
+    public string DateText => App.InstallDate is { } d ? d.ToString("d MMM yyyy", Loc.Culture) : "";
     public string VersionText => App.Version.Length > 0 ? App.Version : "—";
     public string PublisherText => App.Publisher.Length > 0 ? App.Publisher : "Éditeur inconnu";
     /// <summary>« Bibliothèque · Microsoft Corporation · 14.40 » : la famille n'est rappelée que hors des programmes ordinaires.</summary>
     public string SubLine => string.Join(" · ", new[] { App.Kind == "programme" ? "" : KindText, PublisherText, App.Version }.Where(p => p.Length > 0));
     public string SizeLongText => App.SizeBytes > 0 ? BytesConverter.Format(App.SizeBytes) : "Inconnue";
-    public string DateLongText => App.InstallDate is { } d ? d.ToString("d MMMM yyyy", Res.Fr) : "Inconnue";
+    public string DateLongText => App.InstallDate is { } d ? d.ToString("d MMMM yyyy", Loc.Culture) : "Inconnue";
     public string SourceText => IsStore ? "Microsoft Store" : App.Scope.Length > 0 ? App.Scope : "—";
     public string? Location => App.InstallLocation;
     public bool HasLocation => App.InstallLocation is { } p && Directory.Exists(p);
@@ -946,7 +946,7 @@ public sealed record VaultRow(VaultEntry Entry)
     public bool Restored => Entry.Restored;
     public bool CanRestore => !Entry.Restored;
     public string Meta => $"{Entry.Items} élément{(Entry.Items > 1 ? "s" : "")} · {BytesConverter.Format(Entry.SizeBytes)} · {TimeAgoConverter.Format(Entry.CreatedUtc)}";
-    public string Tip => string.Join("\n", Entry.Preview.Take(6)) + (Entry.Items > 6 ? $"\n… et {Entry.Items - 6} autre(s)" : "");
+    public string Tip => string.Join("\n", Entry.Preview.Take(6)) + (Entry.Items > 6 ? Loc.F("\n… et {0} autre(s)", Entry.Items - 6) : "");
 
     public string ExpiresText
     {
@@ -1318,7 +1318,7 @@ public sealed class CleanerViewModel : ObservableObject
     public string AppsSummary => Apps.Count == 0 ? ""
         : $"{Apps.Count:N0} application{(Apps.Count > 1 ? "s" : "")} · {BytesConverter.Format(Apps.Sum(a => a.SizeBytes))}";
 
-    private static string N(int n) => n.ToString("N0", Res.Fr);
+    private static string N(int n) => n.ToString("N0", Loc.Culture);
     private int ListedCount => Apps.Count(a => !a.IsHidden);
     public string AppsTabText => Apps.Count == 0 ? "Applications" : $"Applications ({N(ListedCount)})";
     public string StatApps => N(ListedCount);
@@ -1774,15 +1774,15 @@ public sealed class CleanerViewModel : ObservableObject
             var parts = new List<string>();
             if (quiet > 0)
             {
-                parts.Add(quiet == 1 ? "1 se désinstalle en silence, sans fenêtre" : $"{quiet} se désinstallent en silence, sans fenêtre");
+                parts.Add(quiet == 1 ? Loc.T("1 se désinstalle en silence, sans fenêtre") : Loc.F("{0} se désinstallent en silence, sans fenêtre", quiet));
             }
 
             if (interactive > 0)
             {
-                parts.Add(interactive == 1 ? "1 ouvrira son assistant, à la fin" : $"{interactive} ouvriront leur assistant, l'une après l'autre, à la fin");
+                parts.Add(interactive == 1 ? Loc.T("1 ouvrira son assistant, à la fin") : Loc.F("{0} ouvriront leur assistant, l'une après l'autre, à la fin", interactive));
             }
 
-            return string.Join(" ; ", parts) + ". Rempart cherchera ensuite ce qu'elles laissent, en un seul bilan.";
+            return string.Join(Loc.IsEnglish ? "; " : " ; ", parts) + Loc.T(". Rempart cherchera ensuite ce qu'elles laissent, en un seul bilan.");
         }
     }
 

@@ -40,7 +40,7 @@ public static class NetText
             return "";
         }
 
-        string[] names = { "lun", "mar", "mer", "jeu", "ven", "sam", "dim" };
+        string[] names = Loc.IsEnglish ? new[] { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" } : new[] { "lun", "mar", "mer", "jeu", "ven", "sam", "dim" };
         string days = (s.Days & 0x7F) switch
         {
             0x7F => "tous les jours",
@@ -73,7 +73,8 @@ public sealed class ScheduleEditor : ObservableObject
     private bool _enabled;
     private string _from = "08:00", _to = "20:00";
 
-    public List<DayToggle> Days { get; } = new[] { "L", "M", "M", "J", "V", "S", "D" }.Select(n => new DayToggle { Name = n }).ToList();
+    public List<DayToggle> Days { get; } = (Loc.IsEnglish ? new[] { "M", "T", "W", "T", "F", "S", "S" } : new[] { "L", "M", "M", "J", "V", "S", "D" })
+        .Select(n => new DayToggle { Name = n }).ToList();
     public bool Enabled { get => _enabled; set => Set(ref _enabled, value); }
     public string From { get => _from; set => Set(ref _from, value); }
     public string To { get => _to; set => Set(ref _to, value); }
@@ -268,11 +269,11 @@ public sealed class RuleLine : ObservableObject
                 parts.Add(NetText.Until(Rule.ExpiresUtc));
             }
 
-            return string.Join(" · ", parts);
+            return string.Join(" · ", parts.Select(Loc.T));
         }
     }
 
-    public string HitsText => Hits > 0 ? $"{Hits:N0} fois" : "";
+    public string HitsText => Hits > 0 ? Loc.F("{0:N0} fois", Hits) : "";
 }
 
 /// <summary>Protection prête à l'emploi.</summary>
@@ -367,7 +368,7 @@ public sealed class AppEditor : ObservableObject
         Path = line.Path;
         Name = line.Name;
         Icon = Services.IconCache.Get(line.Path);
-        Detail = string.Join(" · ", new[] { MonitorTables.Trust(line.Traffic.Trust), line.Traffic.Signer ?? "", line.Rule?.ExpiresUtc is { } u ? NetText.Until(u) : "", line.Rule?.Source == "question" ? "réponse à une question" : "" }.Where(s => s.Length > 1));
+        Detail = string.Join(" · ", new[] { MonitorTables.Trust(line.Traffic.Trust), line.Traffic.Signer ?? "", line.Rule?.ExpiresUtc is { } u ? NetText.Until(u) : "", line.Rule?.Source == "question" ? "réponse à une question" : "" }.Where(s => s.Length > 1).Select(Loc.T));
         Policy = line.Policy;
         Minutes = 0;
         Quota = line.Rule?.DailyQuotaMB is > 0 and var q ? q.ToString() : "";
@@ -410,7 +411,7 @@ public sealed class PromptLine
     public string Question => Prompt.Direction == NetDirection.In
         ? $"veut recevoir une connexion de {Prompt.Remote}"
         : $"veut se connecter à {Prompt.Remote}{(Prompt.Port > 0 ? ":" + Prompt.Port : "")}";
-    public string Detail => string.Join(" · ", new[] { MonitorTables.Trust(Prompt.Trust), Prompt.Signer ?? "", Prompt.Protocol, Prompt.Path }.Where(t => t.Length > 1));
+    public string Detail => string.Join(" · ", new[] { MonitorTables.Trust(Prompt.Trust), Prompt.Signer ?? "", Prompt.Protocol, Prompt.Path }.Where(t => t.Length > 1).Select(Loc.T));
 }
 
 /// <summary>Liste d'adresses affichée.</summary>
@@ -435,7 +436,7 @@ public sealed class IpListLine : ObservableObject
 
     public void Init(bool enabled) => _enabled = enabled;
     public string Name => List.Name;
-    public string Summary => $"{List.Entries.Count:N0} adresse{(List.Entries.Count > 1 ? "s" : "")} ou plage{(List.Entries.Count > 1 ? "s" : "")} · {NetText.Direction(List.Direction).ToLowerInvariant()}";
+    public string Summary => Loc.Plural(List.Entries.Count, "{0:N0} adresse ou plage", "{0:N0} adresses ou plages") + " · " + Loc.T(NetText.Direction(List.Direction)).ToLowerInvariant();
 }
 
 public sealed record UsageLine(string Path, string Name, long Sent, long Received, int Days)

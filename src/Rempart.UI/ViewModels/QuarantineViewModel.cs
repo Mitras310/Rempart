@@ -46,7 +46,7 @@ public sealed class QuarantineRow : ObservableObject
     public DateTime QuarantinedUtc => Item.QuarantinedUtc;
     public string DateText => Item.QuarantinedUtc.ToLocalTime().ToString(Loc.IsEnglish ? "MM/dd/yyyy 'at' h:mm tt" : "dd/MM/yyyy 'à' HH:mm", Loc.Culture);
     public string AgoText => Ago(Item.QuarantinedUtc);
-    public string TimeText => Item.QuarantinedUtc.ToLocalTime().ToString("HH:mm", Res.Fr);
+    public string TimeText => Item.QuarantinedUtc.ToLocalTime().ToString("HH:mm", Loc.Culture);
     public DateTime Day => Item.QuarantinedUtc.ToLocalTime().Date;
     public string DayGroup => DayLabel.Of(Item.QuarantinedUtc);
     public bool PendingDeletion => Item.PendingDeletion;

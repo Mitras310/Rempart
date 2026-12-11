@@ -484,7 +484,7 @@ public sealed class ProcessTable : TableModel
 
     // ------------------------------------------------------------------ Colonnes
 
-    private static string Percent(double v) => v < 0.05 ? "0 %" : v.ToString(v < 10 ? "0.0" : "0", Res.Fr) + " %";
+    private static string Percent(double v) => v < 0.05 ? "0" + Loc.Pct : v.ToString(v < 10 ? "0.0" : "0", Loc.Culture) + Loc.Pct;
 
     private static string Rate(double v) => v < 1 ? "0" : BytesConverter.Format((long)v) + "/s";
 
@@ -529,8 +529,8 @@ public sealed class ProcessTable : TableModel
                 tip: "Lectures et écritures (fichiers, réseau et périphériques)", aliases: new[] { "disque", "disk" }),
             C("res", "Réseau", 88, p => Rate(p.NetRate), p => p.NetRate, true, true, unit: 1024, heat: p => Math.Sqrt(p.NetRate / (12 * Mb)), color: p => Muted(p.NetRate < 1), aliases: new[] { "res", "reseau", "net" }),
             C("gpu", "Carte graphique", 122, p => Percent(p.Usage.Gpu), p => p.Usage.Gpu, true, true, heat: p => Math.Sqrt(p.Usage.Gpu / 100), color: p => Muted(p.Usage.Gpu < 0.05), aliases: new[] { "gpu" }),
-            C("signature", "Signature", 110, p => p.Title is null && p.Details.Complete ? TrustText.Convert(p.Details.Trust, typeof(string), "", Res.Fr) as string ?? "" : "", visible: true,
-                color: p => TrustBrush.Convert(p.Details.Trust, typeof(Brush), "", Res.Fr) as Brush, aliases: new[] { "signature" }),
+            C("signature", "Signature", 110, p => p.Title is null && p.Details.Complete ? TrustText.Convert(p.Details.Trust, typeof(string), "", Loc.Culture) as string ?? "" : "", visible: true,
+                color: p => TrustBrush.Convert(p.Details.Trust, typeof(Brush), "", Loc.Culture) as Brush, aliases: new[] { "signature" }),
             C("editeur", "Éditeur", 170, p => p.Details.Signer ?? p.Details.Company, visible: true, aliases: new[] { "editeur", "societe" }),
             C("exe", "Fichier", 130, p => p.Details.Name, aliases: new[] { "fichier", "exe" }),
             C("chemin", "Emplacement", 320, p => p.Details.Path, mono: true, aliases: new[] { "chemin", "dossier", "emplacement" }),
@@ -548,7 +548,7 @@ public sealed class ProcessTable : TableModel
                 aliases: new[] { "lance", "debut" }),
             C("cputime", "Temps processeur", 110, p => Cpu(p.Usage.CpuTimeMs), p => (double)p.Usage.CpuTimeMs, right: true, aliases: new[] { "tempscpu" }),
             C("threads", "Fils", 62, p => p.Usage.Threads.ToString(), p => (double)p.Usage.Threads, right: true, aliases: new[] { "fils", "threads" }),
-            C("handles", "Objets ouverts", 100, p => p.Usage.Handles.ToString("N0", Res.Fr), p => (double)p.Usage.Handles, right: true, aliases: new[] { "objets", "handles" }),
+            C("handles", "Objets ouverts", 100, p => p.Usage.Handles.ToString("N0", Loc.Culture), p => (double)p.Usage.Handles, right: true, aliases: new[] { "objets", "handles" }),
             C("prio", "Priorité", 90, p => p.Title is null ? PriorityText(p.Usage.Priority) : "", p => (double)p.Usage.Priority, aliases: new[] { "priorite" }),
             C("arch", "Plateforme", 84, p => p.Details.Architecture, aliases: new[] { "plateforme", "arch" }),
             C("session", "Session", 70, p => p.Title is null ? p.Usage.Session.ToString() : "", p => (double)p.Usage.Session, right: true),

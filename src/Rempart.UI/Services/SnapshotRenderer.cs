@@ -492,9 +492,13 @@ public static class SnapshotRenderer
 
         root.UpdateLayout();
         var dpi = VisualTreeHelper.GetDpi(window);
-        int width = (int)Math.Ceiling(root.ActualWidth * dpi.DpiScaleX);
-        int height = (int)Math.Ceiling(root.ActualHeight * dpi.DpiScaleY);
-        var bitmap = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        // REMPART_SNAPSHOT_SCALE=2 : captures en double résolution (site, écrans haute densité), rendu vectoriel net.
+        double factor = double.TryParse(Environment.GetEnvironmentVariable("REMPART_SNAPSHOT_SCALE"), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out double f) && f is >= 1 and <= 4 ? f : 1;
+        double scaleX = dpi.DpiScaleX * factor, scaleY = dpi.DpiScaleY * factor;
+        int width = (int)Math.Ceiling(root.ActualWidth * scaleX);
+        int height = (int)Math.Ceiling(root.ActualHeight * scaleY);
+        var bitmap = new RenderTargetBitmap(width, height, 96 * scaleX, 96 * scaleY, PixelFormats.Pbgra32);
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {

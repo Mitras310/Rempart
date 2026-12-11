@@ -60,7 +60,7 @@ public sealed class SouvenirRow : ObservableObject
     public bool HasHits => S.Hits > 0;
     public DateTime FirstSeenUtc => S.FirstSeenUtc;
     public string HitsText => S.Hits switch { 0 => "Pas encore revue", 1 => "Reconnue 1 fois", _ => $"Reconnue {S.Hits} fois" };
-    public string LearnedText => "Retenue le " + DateTime.SpecifyKind(S.FirstSeenUtc, DateTimeKind.Utc).ToLocalTime().ToString("d MMM yyyy", Res.Fr);
+    public string LearnedText => "Retenue le " + DateTime.SpecifyKind(S.FirstSeenUtc, DateTimeKind.Utc).ToLocalTime().ToString("d MMM yyyy", Loc.Culture);
     public string OriginText => ImmuneViewModel.SourceLabel(S.Source);
     public string KindsText => string.IsNullOrWhiteSpace(S.Kinds) ? "—" : S.Kinds;
     public string Line => $"{LearnedText} · {OriginText}";
@@ -78,7 +78,7 @@ public sealed class SouvenirRow : ObservableObject
     public int Encounters => S.Encounters;
     public int Score => S.Score;
     public DateTime LastSeenUtc => S.LastSeenUtc;
-    public string Subtitle => $"{Family} · vue {TimeAgoConverter.Format(S.LastSeenUtc)}";
+    public string Subtitle => Loc.F("{0} · vue {1}", Loc.T(Family), TimeAgoConverter.Format(S.LastSeenUtc));
 }
 
 /// <summary>Une signature (détails techniques), avec son interrupteur.</summary>
@@ -404,8 +404,9 @@ public sealed class ImmuneViewModel : ObservableObject
         ? "Rempart ne retient plus les menaces qu'il bloque."
         : _status.Souvenirs == 0
             ? "Chaque menace bloquée sera retenue : ses copies et ses variantes seront reconnues ensuite."
-            : $"{_status.Souvenirs:N0} menace{(_status.Souvenirs > 1 ? "s" : "")} en mémoire · reconnue{(_status.Recognitions > 1 ? "s" : "")} {_status.Recognitions:N0} fois" +
-              (_status.Variants > 0 ? $" · {_status.Variants:N0} variante{(_status.Variants > 1 ? "s" : "")} démasquée{(_status.Variants > 1 ? "s" : "")}" : "");
+            : Loc.Plural(_status.Souvenirs, "{0:N0} menace en mémoire", "{0:N0} menaces en mémoire") + " · " +
+              Loc.Plural(_status.Recognitions, "reconnue {0:N0} fois", "reconnues {0:N0} fois") +
+              (_status.Variants > 0 ? " · " + Loc.Plural(_status.Variants, "{0:N0} variante démasquée", "{0:N0} variantes démasquées") : "");
 
     public bool Vigilant => _s.Enabled && _status.Inflammation > 0;
     public string VigilanceText => _status.InflammationText;
@@ -759,11 +760,11 @@ public sealed class ImmuneViewModel : ObservableObject
         : Detail.Summary.Ganglion == "vaccins" || Detail.Summary.Source == "Vous" ? "Vous l'avez apprise à Rempart : tout ce qui lui correspond est bloqué."
         : ThreatExplainer.Explain(Detail.Summary.Name).Explanation;
 
-    public string DetailFirstSeen => Detail is null ? "" : DateTime.SpecifyKind(Detail.Summary.FirstSeenUtc, DateTimeKind.Utc).ToLocalTime().ToString("d MMMM yyyy", Res.Fr);
+    public string DetailFirstSeen => Detail is null ? "" : DateTime.SpecifyKind(Detail.Summary.FirstSeenUtc, DateTimeKind.Utc).ToLocalTime().ToString("d MMMM yyyy", Loc.Culture);
     public string DetailLastSeen => Detail is null ? "" : TimeAgoConverter.Format(Detail.Summary.LastSeenUtc);
 
     public string DetailHits => Detail is null ? ""
-        : Detail.Summary.Hits == 0 ? "Pas encore revue" : $"{Detail.Summary.Hits} fois";
+        : Detail.Summary.Hits == 0 ? "Pas encore revue" : Loc.F("{0} fois", Detail.Summary.Hits);
 
     public string DetailSource => Detail is null ? "" : SourceText(Detail.Summary.Source);
 
@@ -1055,7 +1056,7 @@ public sealed class ImmuneViewModel : ObservableObject
     public ObservableCollection<WeekBar> WeekBars { get; } = new();
     public bool HasTopRecognized => TopRecognized.Count > 0;
 
-    private string N(int value) => value.ToString("N0", Res.Fr);
+    private string N(int value) => value.ToString("N0", Loc.Culture);
     public string StatSouvenirs => N(Math.Max(_status.Souvenirs, Souvenirs.Count));
     public string StatRecognitions => N(_status.Recognitions);
     public string StatToday => N(_status.RecognitionsToday);
@@ -1105,9 +1106,10 @@ public sealed class ImmuneViewModel : ObservableObject
         WeekBars.Clear();
         foreach (var w in weeks)
         {
-            WeekBars.Add(new WeekBar(w.Current ? "Cette semaine" : w.Start.ToString("d MMM", Res.Fr), w.Count, 6 + 104.0 * w.Count / top,
-                $"Du {w.Start.ToString("d MMMM", Res.Fr)} au {w.End.ToString("d MMMM", Res.Fr)} : " +
-                (w.Count == 0 ? "aucune menace retenue" : w.Count == 1 ? "1 menace retenue" : $"{w.Count} menaces retenues")));
+            string day = Loc.IsEnglish ? "MMMM d" : "d MMMM";
+            WeekBars.Add(new WeekBar(w.Current ? Loc.T("Cette semaine") : w.Start.ToString(Loc.IsEnglish ? "MMM d" : "d MMM", Loc.Culture), w.Count, 6 + 104.0 * w.Count / top,
+                Loc.F("Du {0} au {1} : {2}", w.Start.ToString(day, Loc.Culture), w.End.ToString(day, Loc.Culture),
+                    w.Count == 0 ? Loc.T("aucune menace retenue") : w.Count == 1 ? Loc.T("1 menace retenue") : Loc.F("{0} menaces retenues", w.Count))));
         }
 
         OnPropertyChanged(nameof(HasTopRecognized));
@@ -1270,7 +1272,7 @@ public sealed class ImmuneViewModel : ObservableObject
     }
 
     /// <summary>Nombre d'exceptions (page « Exclusions et règles »).</summary>
-    public string ToleranceCount => (Tolerances.Count > 0 ? Tolerances.Count : _status.Tolerances).ToString("N0", Res.Fr);
+    public string ToleranceCount => (Tolerances.Count > 0 ? Tolerances.Count : _status.Tolerances).ToString("N0", Loc.Culture);
 
     public string ExceptionsCountText => Tolerances.Count > 0 ? $"Tolérances ({Tolerances.Count})" : "Tolérances";
 
@@ -1576,7 +1578,7 @@ public sealed class ImmuneViewModel : ObservableObject
 public sealed record HistoryEvent(string SouvenirId, DateTime WhenUtc, string Title, string Text, string Glyph, string Tone)
 {
     public DateTime Local => DateTime.SpecifyKind(WhenUtc, DateTimeKind.Utc).ToLocalTime();
-    public string TimeText => Local.ToString("HH:mm", Res.Fr);
+    public string TimeText => Local.ToString("HH:mm", Loc.Culture);
 
     public string DayGroup
     {
@@ -1593,7 +1595,7 @@ public sealed record HistoryEvent(string SouvenirId, DateTime WhenUtc, string Ti
                 return "Hier";
             }
 
-            string text = day.ToString(day.Year == DateTime.Today.Year ? "dddd d MMMM" : "d MMMM yyyy", Res.Fr);
+            string text = day.ToString(day.Year == DateTime.Today.Year ? "dddd d MMMM" : "d MMMM yyyy", Loc.Culture);
             return char.ToUpper(text[0]) + text[1..];
         }
     }

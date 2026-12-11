@@ -29,8 +29,8 @@
 > [!IMPORTANT]
 > **Rempart is a preview, still being tested.** Releases are not code-signed yet, so Windows SmartScreen shows a warning
 > when you run the installer (see [Code signing](#code-signing)). Rempart runs **alongside** Microsoft Defender, not
-> instead of it, and it has not been tested by an independent lab. The interface is available in English and French;
-> a few advanced pages (firewall, live activity, sentinels…) are still being translated.
+> instead of it, and it has not been tested by an independent lab. Every page of the interface is available in English
+> and French.
 
 ## Why Rempart
 

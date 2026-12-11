@@ -248,7 +248,7 @@ public class TableModel : ObservableObject
             if (Set(ref _query, value ?? ""))
             {
                 _filter = FilterQuery.Parse(_query, f => _fields.ContainsKey(f) || HasExtraField(f));
-                FilterHint = _filter.UnknownFields.Count > 0 ? $"Champ inconnu : {string.Join(", ", _filter.UnknownFields)}" : "";
+                FilterHint = _filter.UnknownFields.Count > 0 ? Loc.F("Champ inconnu : {0}", string.Join(", ", _filter.UnknownFields)) : "";
                 MarkActiveView();
                 Refresh();
                 CommandManager.InvalidateRequerySuggested();
@@ -310,7 +310,7 @@ public class TableModel : ObservableObject
         var places = Arrange(_items.Where(Matches).ToList());
         Sync(places);
         int lines = places.Count(p => !p.Header);
-        CountText = _filter.IsEmpty || _items.Count == lines ? $"{_items.Count:N0} élément{(_items.Count > 1 ? "s" : "")}" : $"{lines:N0} sur {_items.Count:N0}";
+        CountText = _filter.IsEmpty || _items.Count == lines ? Loc.Plural(_items.Count, "{0:N0} élément", "{0:N0} éléments") : Loc.F("{0:N0} sur {1:N0}", lines, _items.Count);
     }
 
     public bool Matches(object item) => _filter.IsEmpty || _filter.Matches(field =>

@@ -515,7 +515,7 @@ public sealed class RulesViewModel : ObservableObject
     {
         if (NewType == ExclusionType.Folder)
         {
-            var dialog = new OpenFolderDialog { Title = "Dossier à exclure" };
+            var dialog = new OpenFolderDialog { Title = Loc.T("Dossier à exclure") };
             if (dialog.ShowDialog() == true)
             {
                 NewValue = dialog.FolderName;
@@ -525,8 +525,8 @@ public sealed class RulesViewModel : ObservableObject
         {
             var dialog = new OpenFileDialog
             {
-                Title = NewType == ExclusionType.Process ? "Programme à exclure" : "Fichier à exclure",
-                Filter = NewType == ExclusionType.Process ? "Programmes (*.exe)|*.exe|Tous les fichiers|*.*" : "Tous les fichiers|*.*"
+                Title = Loc.T(NewType == ExclusionType.Process ? "Programme à exclure" : "Fichier à exclure"),
+                Filter = NewType == ExclusionType.Process ? Loc.T("Programmes (*.exe)|*.exe|Tous les fichiers|*.*") : Loc.T("Tous les fichiers") + "|*.*"
             };
             if (dialog.ShowDialog() == true)
             {
@@ -586,7 +586,7 @@ public sealed class RulesViewModel : ObservableObject
     {
         var dialog = new SaveFileDialog
         {
-            Title = "Exporter les exclusions", Filter = "Exclusions Rempart (*.json)|*.json", FileName = $"exclusions-rempart-{DateTime.Now:yyyy-MM-dd}.json"
+            Title = Loc.T("Exporter les exclusions"), Filter = Loc.T("Exclusions Rempart (*.json)|*.json"), FileName = $"exclusions-rempart-{DateTime.Now:yyyy-MM-dd}.json"
         };
         if (dialog.ShowDialog() != true)
         {
@@ -600,7 +600,7 @@ public sealed class RulesViewModel : ObservableObject
 
     private async Task ImportAsync()
     {
-        var dialog = new OpenFileDialog { Title = "Importer des exclusions", Filter = "Exclusions Rempart (*.json)|*.json", CheckFileExists = true };
+        var dialog = new OpenFileDialog { Title = Loc.T("Importer des exclusions"), Filter = Loc.T("Exclusions Rempart (*.json)|*.json"), CheckFileExists = true };
         if (dialog.ShowDialog() != true)
         {
             return;
@@ -628,9 +628,9 @@ public sealed class RulesViewModel : ObservableObject
         }
 
         var risky = fresh.Where(d => ExclusionRisk.Assess(d.Type, d.Value).Level >= 3).ToList();
-        string list = string.Join("\n", fresh.Take(8).Select(d => $"• {ExclusionRisk.TypeName(d.Type)} : {d.Value}")) + (fresh.Count > 8 ? $"\n… et {fresh.Count - 8} autre(s)" : "");
+        string list = string.Join("\n", fresh.Take(8).Select(d => $"• {Loc.T(ExclusionRisk.TypeName(d.Type))}{(Loc.IsEnglish ? ": " : " : ")}{d.Value}")) + (fresh.Count > 8 ? Loc.F("\n… et {0} autre(s)", fresh.Count - 8) : "");
         if (!await _shell.ConfirmAsync($"Importer {fresh.Count} exclusion(s) ?",
-                (risky.Count > 0 ? $"Attention : {risky.Count} sont à risque élevé.\n\n" : "") + list, "Importer"))
+                (risky.Count > 0 ? Loc.F("Attention : {0} sont à risque élevé.\n\n", risky.Count) : "") + list, "Importer"))
         {
             return;
         }

@@ -478,7 +478,7 @@ public sealed class ActivityViewModel : ObservableObject
             new()
             {
                 Text = "Cœurs autorisés", Glyph = "",
-                Children = new List<TableAction> { Cores($"Tous ({cores})", all), Cores("La moitié", cores >= 64 ? 0xFFFFFFFFL : (1L << Math.Max(1, cores / 2)) - 1), Cores("Un quart", cores >= 64 ? 0xFFFFL : (1L << Math.Max(1, cores / 4)) - 1), Cores("Un seul", 1) }
+                Children = new List<TableAction> { Cores(Loc.F("Tous ({0})", cores), all), Cores("La moitié", cores >= 64 ? 0xFFFFFFFFL : (1L << Math.Max(1, cores / 2)) - 1), Cores("Un quart", cores >= 64 ? 0xFFFFL : (1L << Math.Max(1, cores / 4)) - 1), Cores("Un seul", 1) }
             },
             new() { Text = "Réseau", Glyph = "", Children = paths.Count == 0 ? null : _shell.Firewall.PolicyActions(paths), Tip = paths.Count == 0 ? "Fichier du programme inconnu." : "" },
             TableAction.Line,
@@ -523,7 +523,7 @@ public sealed class ActivityViewModel : ObservableObject
         bool windows = rows.Any(r => r.Details.Windows);
         if (action is "end" or "endTree" && (rows.Count > 1 || windows || action == "endTree") &&
             !await _shell.ConfirmAsync($"Arrêter {name} ?",
-                (windows ? "Il fait partie de Windows : l'ordinateur peut devenir instable. " : "") + "Tout travail non enregistré dans ce programme sera perdu.", "Arrêter"))
+                (windows ? Loc.T("Il fait partie de Windows : l'ordinateur peut devenir instable.") + " " : "") + Loc.T("Tout travail non enregistré dans ce programme sera perdu."), "Arrêter"))
         {
             return;
         }

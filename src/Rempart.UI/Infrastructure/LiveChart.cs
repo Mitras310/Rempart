@@ -50,10 +50,10 @@ public sealed class LiveChart : FrameworkElement
 
     public static string Format(double value, string unit) => unit switch
     {
-        "%" => value.ToString(value < 10 ? "0.0" : "0", Res.Fr) + " %",
+        "%" => value.ToString(value < 10 ? "0.0" : "0", Loc.Culture) + Loc.Pct,
         "o/s" => BytesConverter.Format((long)value) + "/s",
         "o" => BytesConverter.Format((long)value),
-        _ => value.ToString("0.#", Res.Fr) + " " + unit
+        _ => value.ToString("0.#", Loc.Culture) + " " + unit
     };
 
     protected override void OnMouseMove(MouseEventArgs e)

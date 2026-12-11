@@ -199,9 +199,9 @@ public sealed class PerformanceViewModel : ObservableObject
 
     private static string Rate(double v) => BytesConverter.Format((long)v) + "/s";
 
-    private static string Percent(double v) => v.ToString(v < 10 ? "0.0" : "0", Res.Fr) + " %";
+    private static string Percent(double v) => v.ToString(v < 10 ? "0.0" : "0", Loc.Culture) + Loc.Pct;
 
-    private static string Gb(long v) => (v / 1024d / 1024 / 1024).ToString("0.0", Res.Fr) + " Go";
+    private static string Gb(long v) => (v / 1024d / 1024 / 1024).ToString("0.0", Loc.Culture) + (Loc.IsEnglish ? " GB" : " Go");
 
     public void Update(PerfSnapshot p, DateTime utc)
     {
@@ -210,19 +210,19 @@ public sealed class PerformanceViewModel : ObservableObject
         cpu.A.Add(utc, p.Cpu);
         cpu.B.Add(utc, p.CpuKernel);
         cpu.Value = Percent(p.Cpu);
-        cpu.Detail = p.CpuMhz > 0 ? $"{(p.CpuMhz / 1000d).ToString("0.00", Res.Fr)} GHz" : "";
+        cpu.Detail = p.CpuMhz > 0 ? $"{(p.CpuMhz / 1000d).ToString("0.00", Loc.Culture)} GHz" : "";
         cpu.Subtitle = p.CpuName;
         cpu.Facts = new[]
         {
-            new Fact("Utilisation", Percent(p.Cpu)), new Fact("Vitesse", cpu.Detail), new Fact("Processus", p.Processes.ToString("N0", Res.Fr)), new Fact("Fils d'exécution", p.Threads.ToString("N0", Res.Fr)),
-            new Fact("Objets ouverts", p.Handles.ToString("N0", Res.Fr)), new Fact("Cœurs physiques", p.PhysicalCores.ToString()), new Fact("Cœurs logiques", p.LogicalCores.ToString()),
-            new Fact("Vitesse de base", p.CpuMaxMhz > 0 ? $"{(p.CpuMaxMhz / 1000d).ToString("0.00", Res.Fr)} GHz" : "—"), new Fact("Allumé depuis", Uptime(p.UptimeSeconds))
+            new Fact("Utilisation", Percent(p.Cpu)), new Fact("Vitesse", cpu.Detail), new Fact("Processus", p.Processes.ToString("N0", Loc.Culture)), new Fact("Fils d'exécution", p.Threads.ToString("N0", Loc.Culture)),
+            new Fact("Objets ouverts", p.Handles.ToString("N0", Loc.Culture)), new Fact("Cœurs physiques", p.PhysicalCores.ToString()), new Fact("Cœurs logiques", p.LogicalCores.ToString()),
+            new Fact("Vitesse de base", p.CpuMaxMhz > 0 ? $"{(p.CpuMaxMhz / 1000d).ToString("0.00", Loc.Culture)} GHz" : "—"), new Fact("Allumé depuis", Uptime(p.UptimeSeconds))
         };
         for (int i = 0; i < p.Cores.Count; i++)
         {
             if (cpu.Cores.Count <= i)
             {
-                cpu.Cores.Add(new CoreChart { Name = $"Cœur {i}" });
+                cpu.Cores.Add(new CoreChart { Name = Loc.F("Cœur {0}", i) });
             }
 
             cpu.Cores[i].Series.Add(utc, p.Cores[i]);
@@ -256,7 +256,7 @@ public sealed class PerformanceViewModel : ObservableObject
             tile.Value = Percent(d.Active);
             tile.Detail = Rate(d.ReadRate + d.WriteRate);
             tile.Subtitle = string.Join(" · ", d.Volumes.Select(v => v.Label.Length > 0 ? $"{v.Name} {v.Label}" : v.Name));
-            tile.Facts = new[] { new Fact("Temps d'activité", Percent(d.Active)), new Fact("Temps de réponse", $"{d.LatencyMs.ToString("0.0", Res.Fr)} ms"), new Fact("Lecture", Rate(d.ReadRate)), new Fact("Écriture", Rate(d.WriteRate)) };
+            tile.Facts = new[] { new Fact("Temps d'activité", Percent(d.Active)), new Fact("Temps de réponse", $"{d.LatencyMs.ToString("0.0", Loc.Culture)} ms"), new Fact("Lecture", Rate(d.ReadRate)), new Fact("Écriture", Rate(d.WriteRate)) };
             Bars(tile.Volumes, d.Volumes.Where(v => v.Total > 0).Select(v => (v.Label.Length > 0 ? $"{v.Name} {v.Label}" : v.Name, (v.Total - v.Free) * 100d / v.Total, $"{Gb(v.Free)} libres sur {Gb(v.Total)}")));
         }
 
