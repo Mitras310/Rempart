@@ -209,7 +209,7 @@ Téléchargements, puis neutralisé en moins d'une seconde.
 `scripts\prepare-lab.ps1` produit dans `D:\RempartLab\to-vm` un paquet pour la VM : Rempart **autonome** (.NET embarqué),
 le banc d'essai **Rempart.LabSim** et les scripts `setup-lab.ps1` / `lancer-tests.cmd` / `verifier-parefeu.cmd`.
 
-LabSim joue 12 scénarios **inoffensifs** qui imitent des comportements malveillants et mesure la réaction de Rempart :
+LabSim joue 13 scénarios **inoffensifs** qui imitent des comportements malveillants et mesure la réaction de Rempart :
 fichier test, script piégé (jamais exécuté), archive piégée, double extension, faux `svchost.exe`, PowerShell caché encodé,
 code assemblé en mémoire (AMSI), thread distant (`Sleep(0)` seulement), rançongiciel sur 200 documents bidons (avec mesure
 des fichiers touchés avant l'arrêt), fichier leurre, lecture de faux coffres de mots de passe, accès à LSASS + faux vidage.

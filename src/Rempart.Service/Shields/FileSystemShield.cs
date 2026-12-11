@@ -17,6 +17,9 @@ public sealed class FileSystemShield : ShieldBase
         public DateTime LastEventUtc;
         public DateTime FirstSeenUtc;
         public int Retries;
+
+        /// <summary>Remis à l'analyse par un réexamen (fichier déjà présent) : passe après les fichiers qui viennent d'arriver.</summary>
+        public bool Background;
     }
 
     private static readonly HashSet<string> InProgressExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -26,9 +29,16 @@ public sealed class FileSystemShield : ShieldBase
 
     private readonly ConcurrentDictionary<string, Pending> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, FileSystemWatcher> _watchers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, FileSystemWatcher> _zoneWatchers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _overflowLogged = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, DateTime> _rescanning = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _rescanRequested = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _rescanRunning = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _slots = new(Math.Max(2, Environment.ProcessorCount / 2));
+    private readonly SemaphoreSlim _backgroundSlot = new(1);
+    private int _waitingScans;
+    private DateTime _lastPumpUtc;
+    private double _maxPumpGapSeconds;
+    private DateTime _lastLateLogUtc;
     private string[] _noisePrefixes = Array.Empty<string>();
     private string[] _noiseFragments = Array.Empty<string>();
     private string[] _alwaysNoise = Array.Empty<string>();
@@ -92,6 +102,7 @@ public sealed class FileSystemShield : ShieldBase
             TryWatchDrive(drive, isStartup: true);
         }
 
+        WatchZones();
         _pump = new Timer(_ => Pump(), null, 300, 300);
         _drivePoll = new Timer(_ => PollDrives(), null, 5000, 5000);
         SetStatus(ShieldStatus.Active, $"Actif — {_watchers.Count} lecteur(s) surveillé(s)");
@@ -101,13 +112,14 @@ public sealed class FileSystemShield : ShieldBase
     {
         _pump?.Dispose();
         _drivePoll?.Dispose();
-        foreach (var watcher in _watchers.Values)
+        foreach (var watcher in _watchers.Values.Concat(_zoneWatchers.Values))
         {
             watcher.EnableRaisingEvents = false;
             watcher.Dispose();
         }
 
         _watchers.Clear();
+        _zoneWatchers.Clear();
         _pending.Clear();
     }
 
@@ -252,6 +264,8 @@ public sealed class FileSystemShield : ShieldBase
             {
                 TryWatchDrive(drive, isStartup: false);
             }
+
+            WatchZones();
         }
         catch
         {
@@ -259,44 +273,153 @@ public sealed class FileSystemShield : ShieldBase
         }
     }
 
+    /// <summary>
+    /// Zones à risque (Téléchargements, Bureau, Temp, Démarrage) : chacune a son propre surveillant, en plus de celui du
+    /// disque. Quand une installation ou une rafale d'écritures ailleurs sur C:\ fait déborder la surveillance du disque, un
+    /// fichier déposé dans Téléchargements reste vu à l'instant. Vu au labo le 11/12 : un script déposé juste après un
+    /// débordement n'avait jamais été analysé. Les dossiers absents (pas encore créés) sont repris toutes les 5 secondes.
+    /// </summary>
+    private void WatchZones()
+    {
+        foreach (string zone in _highRiskRoots)
+        {
+            if (_zoneWatchers.ContainsKey(zone) || !Directory.Exists(zone))
+            {
+                continue;
+            }
+
+            try
+            {
+                var watcher = new FileSystemWatcher(zone)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
+                    InternalBufferSize = 64 * 1024
+                };
+                // Pas de NoteWrite ici : le surveillant du disque le fait déjà, et l'anti-rançongiciel compterait chaque
+                // écriture deux fois. Une analyse demandée deux fois, elle, ne coûte rien (file d'attente sans doublon).
+                watcher.Created += (_, e) => OnFileEvent(e.FullPath);
+                watcher.Changed += (_, e) => OnFileEvent(e.FullPath);
+                watcher.Renamed += (_, e) =>
+                {
+                    Engine.ProcessShield.RenameDownload(e.OldFullPath, e.FullPath);
+                    OnFileEvent(e.FullPath);
+                };
+                watcher.Error += (_, e) => OnZoneError(zone, e.GetException());
+                watcher.EnableRaisingEvents = true;
+                if (!_zoneWatchers.TryAdd(zone, watcher))
+                {
+                    watcher.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.LogDebug(ex, "Surveillance impossible de la zone {Zone}", zone);
+            }
+        }
+    }
+
+    private void OnZoneError(string zone, Exception ex)
+    {
+        Log.LogDebug(ex, "Débordement / erreur de surveillance sur la zone {Zone}", zone);
+        if (ex is not InternalBufferOverflowException && _zoneWatchers.TryRemove(zone, out var watcher))
+        {
+            // Dossier supprimé ou devenu inaccessible : ce surveillant s'est arrêté, il sera recréé au prochain passage.
+            watcher.Dispose();
+        }
+
+        if (Path.GetPathRoot(zone) is { Length: > 0 } root)
+        {
+            RequestRescan(root);
+        }
+    }
+
     private void OnWatcherError(string root, Exception ex)
     {
         // Un débordement n'est pas une panne (les fichiers récents sont réexaminés) : signalé une fois par quart d'heure,
         // au lieu d'une ligne d'avertissement toutes les quelques secondes pendant une rafale d'écritures.
+        bool overflow = ex is InternalBufferOverflowException;
         var now = DateTime.UtcNow;
         if (!_overflowLogged.TryGetValue(root, out var last) || now - last >= TimeSpan.FromMinutes(15))
         {
             _overflowLogged[root] = now;
-            Log.LogWarning(ex, "Débordement / erreur de surveillance sur {Root} : redémarrage du surveillant et réexamen des fichiers récents", root);
+            Log.LogWarning(ex, overflow
+                ? "Débordement de surveillance sur {Root} : réexamen des fichiers récents (les zones à risque gardent leur propre surveillance)"
+                : "Erreur de surveillance sur {Root} : redémarrage du surveillant et réexamen des fichiers récents", root);
         }
         else
         {
-            Log.LogDebug(ex, "Débordement de surveillance sur {Root} : redémarrage du surveillant", root);
+            Log.LogDebug(ex, "Débordement / erreur de surveillance sur {Root}", root);
         }
 
-        if (_watchers.TryRemove(root, out var watcher))
+        // Après un débordement, Windows continue de surveiller : recréer le surveillant ne ferait qu'ouvrir un trou de plus
+        // (c'est ce qui laissait passer des fichiers pendant une longue rafale). Seule une vraie erreur l'arrête.
+        if (!overflow && _watchers.TryRemove(root, out var watcher))
         {
             watcher.Dispose();
+            var drive = DriveInfo.GetDrives().FirstOrDefault(d => d.RootDirectory.FullName.Equals(root, StringComparison.OrdinalIgnoreCase));
+            if (drive is not null)
+            {
+                TryWatchDrive(drive, isStartup: true);
+            }
         }
 
-        var drive = DriveInfo.GetDrives().FirstOrDefault(d => d.RootDirectory.FullName.Equals(root, StringComparison.OrdinalIgnoreCase));
-        if (drive is not null)
-        {
-            TryWatchDrive(drive, isStartup: true);
-        }
+        RequestRescan(root);
+    }
 
-        // Des événements ont pu être perdus pendant le débordement : réexamen des fichiers récents des zones à risque
-        // (un seul à la fois par lecteur : la fenêtre de 3 minutes couvre les débordements rapprochés).
-        if (!_rescanning.TryGetValue(root, out var started) || now - started >= TimeSpan.FromSeconds(30))
+    /// <summary>
+    /// Des événements ont été perdus : réexamen des fichiers récents des zones à risque de ce lecteur. Les demandes se
+    /// regroupent (un seul réexamen à la fois par lecteur), et une demande arrivée pendant un réexamen en relance un autre
+    /// juste après : une rafale plus longue qu'un réexamen ne laisse plus de trou.
+    /// </summary>
+    private void RequestRescan(string root)
+    {
+        _rescanRequested[root] = DateTime.UtcNow;
+        if (_rescanRunning.TryAdd(root, 0))
         {
-            _rescanning[root] = now;
-            Task.Run(() => RescanRecent(root, TimeSpan.FromMinutes(3)));
+            _ = Task.Run(() => RescanLoop(root));
         }
     }
 
-    private void RescanRecent(string root, TimeSpan window)
+    private async Task RescanLoop(string root)
     {
-        var since = DateTime.UtcNow - window;
+        var since = DateTime.UtcNow - TimeSpan.FromMinutes(3);
+        int queued = 0, passes = 0;
+        try
+        {
+            while (_rescanRequested.TryRemove(root, out _))
+            {
+                var started = DateTime.UtcNow;
+                queued += RescanRecent(root, since);
+                passes++;
+                // Le passage suivant reprend un peu avant le début de celui-ci (dates des fichiers arrondies par le système).
+                since = started - TimeSpan.FromSeconds(10);
+                await Task.Delay(1000).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.LogDebug(ex, "Réexamen interrompu : {Root}", root);
+        }
+        finally
+        {
+            if (queued > 0)
+            {
+                Log.LogInformation("Réexamen après débordement sur {Root} : {Count} fichier(s) récent(s) des zones à risque remis à l'analyse ({Passes} passage(s))",
+                    root, queued, passes);
+            }
+
+            _rescanRunning.TryRemove(root, out _);
+            // Demande arrivée entre la dernière vérification et la sortie de la boucle : relancer.
+            if (_rescanRequested.ContainsKey(root) && _rescanRunning.TryAdd(root, 0))
+            {
+                _ = Task.Run(() => RescanLoop(root));
+            }
+        }
+    }
+
+    private int RescanRecent(string root, DateTime since)
+    {
         var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true };
         int queued = 0;
         foreach (string dir in _highRiskRoots.Where(r => r.StartsWith(root, StringComparison.OrdinalIgnoreCase)))
@@ -310,12 +433,13 @@ public sealed class FileSystemShield : ShieldBase
 
                 foreach (var file in new DirectoryInfo(dir).EnumerateFiles("*", options))
                 {
-                    if (file.LastWriteTimeUtc >= since && !IsNoise(file.FullName) && IsCandidate(file.FullName))
+                    // Date de création aussi : une copie garde la date de modification de l'original, souvent ancienne.
+                    if ((file.LastWriteTimeUtc >= since || file.CreationTimeUtc >= since) && !IsNoise(file.FullName) && IsCandidate(file.FullName))
                     {
-                        Enqueue(file.FullName);
+                        Enqueue(file.FullName, background: true);
                         if (++queued > 2000)
                         {
-                            return;
+                            return queued;
                         }
                     }
                 }
@@ -325,6 +449,8 @@ public sealed class FileSystemShield : ShieldBase
                 Log.LogDebug(ex, "Réexamen impossible : {Dir}", dir);
             }
         }
+
+        return queued;
     }
 
     private void OnFileEvent(string path)
@@ -345,14 +471,22 @@ public sealed class FileSystemShield : ShieldBase
     }
 
     /// <summary>Ajoute un fichier à analyser (utilisé aussi par les autres boucliers).</summary>
-    public void Enqueue(string path)
+    public void Enqueue(string path) => Enqueue(path, background: false);
+
+    private void Enqueue(string path, bool background)
     {
         var now = DateTime.UtcNow;
         _pending.AddOrUpdate(path,
-            _ => new Pending { LastEventUtc = now, FirstSeenUtc = now },
+            _ => new Pending { LastEventUtc = now, FirstSeenUtc = now, Background = background },
             (_, p) =>
             {
-                p.LastEventUtc = now;
+                // Un réexamen ne dit pas que le fichier a changé : il ne retarde pas une analyse déjà prévue.
+                if (!background)
+                {
+                    p.LastEventUtc = now;
+                    p.Background = false;
+                }
+
                 return p;
             });
     }
@@ -430,6 +564,13 @@ public sealed class FileSystemShield : ShieldBase
         try
         {
             var now = DateTime.UtcNow;
+            // Minuterie réglée sur 300 ms : un écart bien plus long veut dire que le service manque de fils d'exécution.
+            if (_lastPumpUtc != default && (now - _lastPumpUtc).TotalSeconds > _maxPumpGapSeconds)
+            {
+                _maxPumpGapSeconds = (now - _lastPumpUtc).TotalSeconds;
+            }
+
+            _lastPumpUtc = now;
             foreach (var (path, pending) in _pending)
             {
                 // Attendre une période de calme (fichier terminé), sauf s'il est modifié en continu depuis longtemps.
@@ -456,12 +597,22 @@ public sealed class FileSystemShield : ShieldBase
 
     private async Task ScanAsync(string path, Pending item)
     {
-        await _slots.WaitAsync().ConfigureAwait(false);
+        // Une seule analyse de réexamen à la fois, sur sa propre file : des centaines de fichiers d'une installation
+        // réexaminés après un débordement ne font jamais attendre le fichier qu'on vient de télécharger.
+        var slots = item.Background ? _backgroundSlot : _slots;
+        Interlocked.Increment(ref _waitingScans);
+        await slots.WaitAsync().ConfigureAwait(false);
+        Interlocked.Decrement(ref _waitingScans);
         try
         {
             if (!File.Exists(path))
             {
                 return;
+            }
+
+            if (!item.Background && item.Retries == 0)
+            {
+                ReportIfLate(path, item);
             }
 
             var fi = new FileInfo(path);
@@ -524,8 +675,31 @@ public sealed class FileSystemShield : ShieldBase
         }
         finally
         {
-            _slots.Release();
+            slots.Release();
         }
+    }
+
+    /// <summary>
+    /// Un fichier terminé devrait être analysé en moins d'une seconde. S'il a attendu plus de 3 secondes, le journal dit
+    /// pourquoi (file d'analyses pleine, ou service à court de fils d'exécution) — au plus une ligne par minute.
+    /// </summary>
+    private void ReportIfLate(string path, Pending item)
+    {
+        var now = DateTime.UtcNow;
+        double late = (now - item.LastEventUtc).TotalSeconds;
+        if (late < 3 || now - _lastLateLogUtc < TimeSpan.FromMinutes(1))
+        {
+            return;
+        }
+
+        _lastLateLogUtc = now;
+        double gap = _maxPumpGapSeconds;
+        _maxPumpGapSeconds = 0;
+        Log.LogInformation(
+            "Analyse temps réel en retard de {Late:0.0} s : {File} — {Waiting} analyse(s) en attente, {Pending} fichier(s) en file, " +
+            "minuterie en retard de {Gap:0.0} s au plus, {Threads} fil(s) et {Queued} tâche(s) en attente dans le service",
+            late, Path.GetFileName(path), Volatile.Read(ref _waitingScans), _pending.Count, gap, ThreadPool.ThreadCount,
+            ThreadPool.PendingWorkItemCount);
     }
 
     /// <summary>Réglage « Isoler » : programme ou script non signé déposé par un script → quarantaine (restaurable d'un clic).</summary>

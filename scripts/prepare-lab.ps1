@@ -525,7 +525,7 @@ REMPART - LABO DE TEST (a utiliser UNIQUEMENT dans la machine virtuelle)
 
 1. Clic droit sur setup-lab.ps1 > "Executer avec PowerShell" : copie le labo dans C:\RempartLab et installe Rempart.
 2. Prenez un instantane VirtualBox "02 - Labo pret".
-3. Double-cliquez sur lancer-tests.cmd : 12 scenarios inoffensifs (fichier test, script piege, archive,
+3. Double-cliquez sur lancer-tests.cmd : 13 scenarios inoffensifs (fichier test, script piege, archive,
    double extension, faux svchost, PowerShell cache, AMSI, injection, rancongiciel, leurre, voleur de
    mots de passe, LSASS). Le rapport est ecrit dans S:\ (dossier de resultats) ou C:\RempartLab\LabSim\results.
 4. Revenez a l'instantane "02 - Labo pret" apres chaque serie de tests.
@@ -535,7 +535,7 @@ TOUT TESTER EN UNE SEULE FOIS (recommande, remplace les lanceurs separes) :
    - Double-clic sur tout-tester.cmd (dossier partage ou C:\RempartLab). Une seule question, avec la duree estimee :
      1 = Essentiel (les 8 techniques les plus utilisees par les vrais virus), 2 = Complet (26 techniques).
      Sans reponse pendant 30 s : Complet.
-   - Vous pouvez partir : c'est 100 % autonome. Pare-feu, banc d'essai (12 scenarios) puis Atomic Red Team
+   - Vous pouvez partir : c'est 100 % autonome. Pare-feu, banc d'essai (13 scenarios) puis Atomic Red Team
      s'enchainent seuls, sans jamais rien demander :
        . Rempart met cmd ou PowerShell en pause : 10 s plus tard, test suivant (le processus fige est ferme) ;
        . test qui ne finit pas : ferme a la fin de son delai ; ce qu'un test laisse ouvert est ferme apres lui ;

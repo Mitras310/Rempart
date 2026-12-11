@@ -3,7 +3,7 @@
 
   Enchaîne sans rien demander (une seule question au début, avec réponse automatique après 30 s) :
     1. le pare-feu      : vrais filtres posés quelques secondes, vérifiés puis retirés (20 s) ;
-    2. le banc d'essai  : les 12 scénarios inoffensifs de Rempart.LabSim (2 min) ;
+    2. le banc d'essai  : les 13 scénarios inoffensifs de Rempart.LabSim (2 min) ;
     3. Atomic Red Team  : toutes les techniques du profil choisi, l'une après l'autre.
   Puis écrit UN rapport global : RAPPORT-GLOBAL.txt (+ le détail de chaque partie dans son dossier).
 
@@ -745,7 +745,7 @@ try {
 
     # ------------------------------------------------------------------ 2. Banc d'essai
     if (-not $SansLabSim -and -not $S.LabSim) {
-        Write-Banner 'ÉTAPE 2/3 : BANC D''ESSAI REMPART (12 scénarios, 2 minutes)'
+        Write-Banner 'ÉTAPE 2/3 : BANC D''ESSAI REMPART (13 scénarios, 2 minutes)'
         $labDir = Join-Path $S.Local 'banc-essai'
         if (Test-Path $LabSimExe) {
             $env:REMPART_LAB_OUT = $labDir
