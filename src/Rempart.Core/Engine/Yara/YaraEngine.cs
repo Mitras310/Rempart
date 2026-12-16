@@ -27,6 +27,13 @@ public sealed class YaraEngine
         public int AtomLength;
         public int AtomOffset;
         public HexVariant? Hex;
+
+        /// <summary>Segment hexadécimal qui porte l'atome (les segments précédents sont vérifiés à rebours).</summary>
+        public int Segment;
+
+        /// <summary>Chaîne en expression régulière : évaluée autour de l'atome trouvé, dans une fenêtre de RegexSpan caractères.</summary>
+        public System.Text.RegularExpressions.Regex? Regex;
+        public int RegexSpan;
     }
 
     private readonly List<YaraRule> _rules;
@@ -38,6 +45,7 @@ public sealed class YaraEngine
     private readonly AhoCorasick _automaton;
     private readonly Atom[] _atoms;
     private readonly int[] _ruleWithoutStrings;
+    private readonly Dictionary<int, YaraString[]> _shortStrings = new();
 
     public int RuleCount => _rules.Count(r => !r.IsPrivate);
     public int SkippedCount { get; }
@@ -76,7 +84,7 @@ public sealed class YaraEngine
             foreach (var a in atoms)
             {
                 byte[] atomBytes = a.IsHex
-                    ? a.Hex!.Segments[0].Values.AsSpan(a.AtomOffset, a.AtomLength).ToArray()
+                    ? a.Hex!.Segments[a.Segment].Values.AsSpan(a.AtomOffset, a.AtomLength).ToArray()
                     : a.Full.AsSpan(0, a.AtomLength).ToArray();
                 if (a.NoCase)
                 {
@@ -163,7 +171,9 @@ public sealed class YaraEngine
             }
         }
 
-        _ruleWithoutStrings = _rules.Where(r => r.Strings.Count == 0 && !r.IsPrivate).Select(r => r.Index).ToArray();
+        // Règles sans chaîne cherchée par l'automate (aucune chaîne, ou seulement des chaînes très courtes) : toujours examinées.
+        _ruleWithoutStrings = _rules.Where(r => r.Strings.All(s => s.Short) && !r.IsPrivate).Select(r => r.Index).ToArray();
+        _shortStrings = _rules.Where(r => r.Strings.Any(s => s.Short)).ToDictionary(r => r.Index, r => r.Strings.Where(s => s.Short).ToArray());
         // Un seul automate, un seul passage sur des données mises en minuscules : les atomes sensibles à la casse sont
         // ensuite vérifiés octet par octet (Verify), ce qui divise par deux le coût de la recherche.
         var combined = new List<byte[]>(exactPatterns.Count + casePatterns.Count);
@@ -181,6 +191,34 @@ public sealed class YaraEngine
 
     private static bool BuildAtoms(YaraString s, List<Atom> atoms)
     {
+        if (s.Short)
+        {
+            return true; // cherché directement (FillShortStrings), sans atome
+        }
+
+        if (s.Regex is not null)
+        {
+            foreach (byte[] literal in s.RegexAtoms)
+            {
+                foreach (bool wide in new[] { false, true })
+                {
+                    if (wide ? !s.Wide : !s.Ascii)
+                    {
+                        continue;
+                    }
+
+                    byte[] form = wide ? Widen(literal) : literal;
+                    atoms.Add(new Atom
+                    {
+                        StringIndex = s.GlobalIndex, Full = form, NoCase = s.NoCase, Fullword = s.Fullword, Wide = wide, AtomLength = form.Length,
+                        Regex = s.Regex, RegexSpan = s.RegexMaxLength
+                    });
+                }
+            }
+
+            return s.RegexAtoms.Count > 0;
+        }
+
         if (!s.IsHex)
         {
             if (s.Ascii)
@@ -212,36 +250,43 @@ public sealed class YaraEngine
 
         foreach (var variant in s.HexVariants)
         {
-            // Meilleure fenêtre (≤ 12 octets entièrement définis) du premier segment : on évite les octets banals
+            // Meilleure fenêtre (≤ 12 octets entièrement définis) parmi tous les segments : on évite les octets banals
             // (00, FF, 90, CC, espaces) qui provoqueraient des milliers de vérifications inutiles dans chaque exécutable.
-            var seg = variant.Segments[0];
-            int bestStart = -1, bestLen = 0, bestQuality = int.MinValue, runStart = -1;
-            for (int i = 0; i <= seg.Length; i++)
+            // Un atome pris dans un segment après un saut est vérifié dans les deux sens (Verify).
+            int bestSegment = -1, bestStart = -1, bestLen = 0, bestQuality = int.MinValue;
+            for (int k = 0; k < variant.Segments.Count; k++)
             {
-                bool full = i < seg.Length && seg.Masks[i] == 0xFF;
-                if (full && runStart < 0)
+                var seg = variant.Segments[k];
+                int runStart = -1;
+                for (int i = 0; i <= seg.Length; i++)
                 {
-                    runStart = i;
-                }
-                else if (!full && runStart >= 0)
-                {
-                    int runLen = i - runStart;
-                    if (runLen >= MinAtom)
+                    bool full = i < seg.Length && seg.Masks[i] == 0xFF;
+                    if (full && runStart < 0)
                     {
-                        int window = Math.Min(MaxAtom, runLen);
-                        for (int w = runStart; w + window <= i; w++)
+                        runStart = i;
+                    }
+                    else if (!full && runStart >= 0)
+                    {
+                        int runLen = i - runStart;
+                        if (runLen >= MinAtom)
                         {
-                            int quality = AtomQuality(seg.Values.AsSpan(w, window));
-                            if (quality > bestQuality)
+                            int window = Math.Min(MaxAtom, runLen);
+                            for (int w = runStart; w + window <= i; w++)
                             {
-                                bestQuality = quality;
-                                bestStart = w;
-                                bestLen = window;
+                                // Léger avantage au premier segment (vérification la plus simple), à qualité proche.
+                                int quality = AtomQuality(seg.Values.AsSpan(w, window)) - (k == 0 ? 0 : 2);
+                                if (quality > bestQuality)
+                                {
+                                    bestQuality = quality;
+                                    bestSegment = k;
+                                    bestStart = w;
+                                    bestLen = window;
+                                }
                             }
                         }
-                    }
 
-                    runStart = -1;
+                        runStart = -1;
+                    }
                 }
             }
 
@@ -252,7 +297,7 @@ public sealed class YaraEngine
 
             atoms.Add(new Atom
             {
-                StringIndex = s.GlobalIndex, IsHex = true, Hex = variant, AtomOffset = bestStart, AtomLength = bestLen
+                StringIndex = s.GlobalIndex, IsHex = true, Hex = variant, Segment = bestSegment, AtomOffset = bestStart, AtomLength = bestLen
             });
         }
 
@@ -280,7 +325,7 @@ public sealed class YaraEngine
 
     // ------------------------------------------------------------------ Analyse
 
-    public List<ThreatFinding> Scan(byte[] data, int length, long fileSize, Func<long, int, byte[]?>? readAt, FileKind kind)
+    public List<ThreatFinding> Scan(byte[] data, int length, long fileSize, Func<long, int, byte[]?>? readAt, FileKind kind, string? path = null)
     {
         if (_rules.Count == 0 || length <= 0)
         {
@@ -296,7 +341,7 @@ public sealed class YaraEngine
 
         try
         {
-            return ScanCore(data, length, fileSize, readAt, kind, scratch);
+            return ScanCore(data, length, fileSize, readAt, kind, scratch, path);
         }
         finally
         {
@@ -317,7 +362,7 @@ public sealed class YaraEngine
 
     private readonly System.Collections.Concurrent.ConcurrentBag<Scratch> _scratch = new();
 
-    private List<ThreatFinding> ScanCore(byte[] data, int length, long fileSize, Func<long, int, byte[]?>? readAt, FileKind kind, Scratch scratch)
+    private List<ThreatFinding> ScanCore(byte[] data, int length, long fileSize, Func<long, int, byte[]?>? readAt, FileKind kind, Scratch scratch, string? path)
     {
         var findings = new List<ThreatFinding>();
         var ctx = new YaraScanContext
@@ -332,6 +377,13 @@ public sealed class YaraEngine
             Rules = _rules,
             RuleIndex = _ruleIndex
         };
+        if (!string.IsNullOrEmpty(path))
+        {
+            ctx.FileName = Path.GetFileName(path);
+            ctx.FilePath = Path.GetDirectoryName(path) ?? "";
+            ctx.Extension = Path.GetExtension(path);
+        }
+
         var touched = scratch.Touched;
         var span = new ReadOnlySpan<byte>(data, 0, length);
 
@@ -361,6 +413,11 @@ public sealed class YaraEngine
                 continue;
             }
 
+            if (_shortStrings.TryGetValue(r, out var shorts))
+            {
+                FillShortStrings(shorts, ctx, touched);
+            }
+
             if (EvaluateRule(ctx, r))
             {
                 findings.Add(new ThreatFinding("YARA." + rule.Name, "Rempart:Yara/" + rule.Name, rule.Category, rule.Score, rule.Description));
@@ -368,6 +425,77 @@ public sealed class YaraEngine
         }
 
         return findings.OrderByDescending(f => f.Score).Take(MaxFindingsPerFile).ToList();
+    }
+
+    /// <summary>Chaînes de 1 ou 2 octets d'une règle examinée : recherche directe (vectorisée), au plus 100 000 occurrences.</summary>
+    private static void FillShortStrings(YaraString[] strings, YaraScanContext ctx, List<int> touched)
+    {
+        var data = new ReadOnlySpan<byte>(ctx.Data, 0, ctx.DataLength);
+        foreach (var s in strings)
+        {
+            if (ctx.Counts[s.GlobalIndex] > 0)
+            {
+                continue; // déjà cherchée (autre règle examinée qui la partage, ou règle référencée)
+            }
+
+            foreach (bool wide in new[] { false, true })
+            {
+                if (wide ? !s.Wide : !s.Ascii)
+                {
+                    continue;
+                }
+
+                byte[] needle = wide ? Widen(s.Text) : s.Text;
+                int found = 0;
+                for (int pos = 0; pos <= data.Length - needle.Length && found < 100_000;)
+                {
+                    int at = s.NoCase ? IndexOfNoCase(data[pos..], needle) : data[pos..].IndexOf(needle);
+                    if (at < 0)
+                    {
+                        break;
+                    }
+
+                    int start = pos + at;
+                    if (!s.Fullword || IsFullword(ctx.Data, ctx.DataLength, start, start + needle.Length, wide))
+                    {
+                        Record(ctx, touched, s.GlobalIndex, start);
+                        found++;
+                    }
+
+                    pos = start + 1;
+                }
+            }
+        }
+    }
+
+    private static int IndexOfNoCase(ReadOnlySpan<byte> data, byte[] needle)
+    {
+        byte first = needle[0];
+        byte upper = (uint)(first - 'a') <= 'z' - 'a' ? (byte)(first - 0x20) : (uint)(first - 'A') <= 'Z' - 'A' ? (byte)(first + 0x20) : first;
+        for (int pos = 0; pos <= data.Length - needle.Length;)
+        {
+            int at = data[pos..].IndexOfAny(first, upper);
+            if (at < 0 || pos + at > data.Length - needle.Length)
+            {
+                return -1;
+            }
+
+            int start = pos + at;
+            bool ok = true;
+            for (int k = 1; k < needle.Length && ok; k++)
+            {
+                ok = (data[start + k] | 0x20) == (needle[k] | 0x20) && char.IsAsciiLetter((char)needle[k]) || data[start + k] == needle[k];
+            }
+
+            if (ok)
+            {
+                return start;
+            }
+
+            pos = start + 1;
+        }
+
+        return -1;
     }
 
     /// <summary>Diagnostic : atomes les plus souvent rencontrés dans un contenu (coût de vérification).</summary>
@@ -382,7 +510,7 @@ public sealed class YaraEngine
             .Select(i =>
             {
                 var a = _atoms[i];
-                byte[] bytes = a.IsHex ? a.Hex!.Segments[0].Values.AsSpan(a.AtomOffset, a.AtomLength).ToArray() : a.Full.AsSpan(0, a.AtomLength).ToArray();
+                byte[] bytes = a.IsHex ? a.Hex!.Segments[a.Segment].Values.AsSpan(a.AtomOffset, a.AtomLength).ToArray() : a.Full.AsSpan(0, a.AtomLength).ToArray();
                 int owner = _stringOwner[a.StringIndex];
                 var rule = owner >= 0 ? _rules[owner] : null;
                 string id = rule?.Strings.FirstOrDefault(s => s.GlobalIndex == a.StringIndex)?.Id ?? "?";
@@ -424,6 +552,12 @@ public sealed class YaraEngine
             return;
         }
 
+        if (atom.Regex is not null)
+        {
+            VerifyRegex(atom, start, ctx, touched);
+            return;
+        }
+
         if (!atom.IsHex)
         {
             byte[] full = atom.Full;
@@ -453,13 +587,40 @@ public sealed class YaraEngine
         }
 
         var hex = atom.Hex!;
-        if (!MatchSegment(data, n, start, hex.Segments[0]))
+        int k = atom.Segment;
+        if (!MatchSegment(data, n, start, hex.Segments[k]))
         {
             return;
         }
 
-        int pos = start + hex.Segments[0].Length;
-        for (int s = 1; s < hex.Segments.Count; s++)
+        // Segments précédents (atome pris après un saut) : à rebours, le plus proche d'abord.
+        int first = start;
+        for (int s = k - 1; s >= 0; s--)
+        {
+            var (min, max) = hex.Jumps[s];
+            var seg = hex.Segments[s];
+            int found = -1;
+            int latest = first - min - seg.Length;
+            int earliest = Math.Max(0, first - max - seg.Length);
+            for (int p = latest; p >= earliest; p--)
+            {
+                if (MatchSegment(data, n, p, seg))
+                {
+                    found = p;
+                    break;
+                }
+            }
+
+            if (found < 0)
+            {
+                return;
+            }
+
+            first = found;
+        }
+
+        int pos = start + hex.Segments[k].Length;
+        for (int s = k + 1; s < hex.Segments.Count; s++)
         {
             var (min, max) = hex.Jumps[s - 1];
             var seg = hex.Segments[s];
@@ -482,7 +643,119 @@ public sealed class YaraEngine
             pos = found + seg.Length;
         }
 
-        Record(ctx, touched, atom.StringIndex, start);
+        Record(ctx, touched, atom.StringIndex, first);
+    }
+
+    /// <summary>
+    /// Expression régulière : l'atome (texte fixe obligatoire) vient d'être trouvé en <paramref name="atomStart"/> ; on cherche
+    /// une correspondance complète qui le contient, dans une fenêtre de ±<see cref="YaraRegex.Span"/> octets.
+    /// </summary>
+    /// <summary>Mesure (outil --yara-stats --profile seulement) : temps passé et appels par chaîne en expression régulière.</summary>
+    public static Dictionary<int, (long Ticks, int Calls)>? RegexProfile;
+
+    private static void VerifyRegex(Atom atom, int atomStart, YaraScanContext ctx, List<int> touched)
+    {
+        if (RegexProfile is null)
+        {
+            VerifyRegexCore(atom, atomStart, ctx, touched);
+            return;
+        }
+
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        VerifyRegexCore(atom, atomStart, ctx, touched);
+        long spent = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+        lock (RegexProfile)
+        {
+            var (ticks, calls) = RegexProfile.GetValueOrDefault(atom.StringIndex);
+            RegexProfile[atom.StringIndex] = (ticks + spent, calls + 1);
+        }
+    }
+
+    /// <summary>Règle et identifiant d'une chaîne (pour les mesures).</summary>
+    public (string Rule, string StringId) DescribeString(int globalIndex)
+    {
+        int owner = _stringOwner[globalIndex];
+        var rule = owner >= 0 ? _rules[owner] : null;
+        return (rule?.Name ?? "?", rule?.Strings.FirstOrDefault(s => s.GlobalIndex == globalIndex)?.Id ?? "?");
+    }
+
+    private static void VerifyRegexCore(Atom atom, int atomStart, YaraScanContext ctx, List<int> touched)
+    {
+        byte[] data = ctx.Data;
+        int n = ctx.DataLength;
+        int atomEnd = atomStart + atom.AtomLength;
+        if (atomEnd > n)
+        {
+            return;
+        }
+
+        if (!atom.NoCase)
+        {
+            // L'automate travaille en minuscules : la casse exacte de l'atome est vérifiée ici.
+            for (int i = 0; i < atom.AtomLength; i++)
+            {
+                if (data[atomStart + i] != atom.Full[i])
+                {
+                    return;
+                }
+            }
+        }
+
+        // Texte « wide » (UTF-16) : un caractère sur deux, du côté de l'atome ; un octet haut non nul coupe le texte
+        // (remplacé par un saut de ligne, que « . » ne traverse pas).
+        int step = atom.Wide ? 2 : 1;
+        int span = Math.Max(atom.RegexSpan, 1);
+        int windowStart = atomStart - Math.Min(atomStart / step, span) * step;
+        int windowEnd = Math.Min(n, atomEnd + span * step);
+
+        // Un caractère réel de part et d'autre de la fenêtre : « ^ », « $ » et « \b » ne prennent pas le bord de la
+        // fenêtre pour le début ou la fin du fichier (la recherche commence après le caractère ajouté).
+        int startAt = windowStart >= step ? 1 : 0;
+        windowStart -= startAt * step;
+        if (windowEnd + step <= n)
+        {
+            windowEnd += step;
+        }
+
+        string window;
+        if (atom.Wide)
+        {
+            var chars = new char[(windowEnd - windowStart) / 2];
+            for (int k = 0; k < chars.Length; k++)
+            {
+                int q = windowStart + k * 2;
+                chars[k] = data[q + 1] == 0 ? (char)data[q] : '\n';
+            }
+
+            window = new string(chars);
+        }
+        else
+        {
+            window = Encoding.Latin1.GetString(data, windowStart, windowEnd - windowStart);
+        }
+
+        try
+        {
+            for (var m = atom.Regex!.Match(window, startAt); m.Success; m = m.NextMatch())
+            {
+                int matchStart = windowStart + m.Index * step;
+                int matchEnd = matchStart + m.Length * step;
+                if (matchStart > atomStart)
+                {
+                    return; // les correspondances suivantes commencent après l'atome : elles ne le contiennent pas
+                }
+
+                if (matchEnd >= atomEnd && (!atom.Fullword || IsFullword(data, n, matchStart, matchEnd, atom.Wide)))
+                {
+                    Record(ctx, touched, atom.StringIndex, matchStart);
+                    return;
+                }
+            }
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            // expression trop coûteuse sur ce contenu : correspondance ignorée (jamais de blocage de l'analyse)
+        }
     }
 
     private static void Record(YaraScanContext ctx, List<int> touched, int stringIndex, long offset)
@@ -531,6 +804,17 @@ public sealed class YaraEngine
     }
 
     private static bool IsAlnum(byte b) => (uint)(b - '0') <= 9 || (uint)((b | 0x20) - 'a') <= 25;
+
+    private static byte[] Widen(byte[] a)
+    {
+        var w = new byte[a.Length * 2];
+        for (int i = 0; i < a.Length; i++)
+        {
+            w[i * 2] = a[i];
+        }
+
+        return w;
+    }
 
     private static bool IsFullword(byte[] data, int n, int start, int end, bool wide)
     {

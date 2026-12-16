@@ -360,12 +360,13 @@ public static class BuiltInRules
                 "Exécution de code PowerShell décodé depuis du Base64 (code volontairement masqué).", true,
                 G(PsExecute), G("f{~}rombase64string", "[c{~}onvert]::frombase64"))),
 
-            // Commande reconstituée à partir de morceaux (format, concaténation, codes de caractères) puis lancée.
-            AllOf("OBFUSCATION.PS.BUILTINVOKE", "Rempart:Obfuscation/PowerShell.BuiltCommand", ThreatCategory.Evasion, 70, ScriptLike,
+            // Commande reconstituée à partir de morceaux (format, concaténation, codes de caractères) puis lancée. (Pas dans le
+            // JavaScript, où « "+" » et « .("{ » sont ordinaires : extension Copilot de VS Code prise à tort.)
+            Except(JavaScriptLike, AllOf("OBFUSCATION.PS.BUILTINVOKE", "Rempart:Obfuscation/PowerShell.BuiltCommand", ThreatCategory.Evasion, 70, ScriptLike,
                 "Commande PowerShell reconstituée à partir de morceaux puis lancée (code volontairement masqué).", true,
                 G("&(g{~}cm", "& (g{~}cm", ".(g{~}cm", ". (g{~}cm", "&(g{~}et-command", "& (g{~}et-command", "&(\"{", "& (\"{", ".(\"{", ". (\"{",
                   "&('{", "& ('{", "&(-j{~}oin", "& (-j{~}oin", "[t{~}ype](\"{", "[t{~}ype]( \"{"),
-                G("-f '", "-f'", "-f \"", "-f\"", "'+'", "\"+\"", "' + '", "\" + \"", "[c{~}har[]](", "[c{~}har[]] (")),
+                G("-f '", "-f'", "-f \"", "-f\"", "'+'", "\"+\"", "' + '", "\" + \"", "[c{~}har[]](", "[c{~}har[]] ("))),
 
             AllOf("OBFUSCATION.PS.SELFENCODE", "Rempart:Obfuscation/PowerShell.SelfEncoded", ThreatCategory.Evasion, 55, ScriptLike,
                 "Script qui encode lui-même une commande en Base64 pour la relancer masquée.", true,
@@ -387,10 +388,11 @@ public static class BuiltInRules
                 G("\\e{~}nvironment"), G("/v w{~}indir", "-name w{~}indir", "/v s{~}ystemroot", "-name s{~}ystemroot"),
                 G("s{~}ilentcleanup", "\\d{~}iskcleanup")),
 
-            // Code caché dans un flux secondaire NTFS (fichier.txt:flux) puis exécuté.
-            AllOf("EXEC.PS.ADS", "Rempart:Evasion/PowerShell.AlternateDataStream", ThreatCategory.Evasion, 70, ScriptLike,
+            // Code caché dans un flux secondaire NTFS (fichier.txt:flux) puis exécuté. (Pas dans les gros fichiers JavaScript des
+            // éditeurs de code, qui citent ces commandes PowerShell séparément : la commande elle-même est jugée à son lancement.)
+            Except(JavaScriptLike, AllOf("EXEC.PS.ADS", "Rempart:Evasion/PowerShell.AlternateDataStream", ThreatCategory.Evasion, 70, ScriptLike,
                 "Lecture d'un flux caché d'un fichier (flux secondaire NTFS) puis exécution de son contenu.", true,
-                G(PsExecute), G("g{~}et-content", "gc "), G("-s{~}tream ", "-s{~}tream:")),
+                G(PsExecute), G("g{~}et-content", "gc "), G("-s{~}tream ", "-s{~}tream:"))),
 
             // Lancement d'un programme par WMI depuis PowerShell : le programme lancé semble venir de WMI, pas du script.
             AllOf("EXEC.PS.WMIPROCESS", "Rempart:Evasion/PowerShell.WmiProcessCreate", ThreatCategory.Evasion, 70, ScriptLike,
@@ -456,8 +458,11 @@ public static class BuiltInRules
             AllOf("MACRO.AUTOEXEC", "Rempart:Trojan/Macro.AutoExec", ThreatCategory.Trojan, 60, Doc,
                 "Macro Office qui s'exécute automatiquement et lance des commandes.", false,
                 G("a{~}utoopen", "d{~}ocument_open", "w{~}orkbook_open", "a{~}uto_open", "a{~}utoexec", "d{~}ocument_close", "a{~}uto_close"),
-                G("w{~}script.shell", "c{~}reateobject", "p{~}owershell", "u{~}rldownloadtofile", "c{~}allbyname", "s{~}hell(", "s{~}hell ",
-                    "e{~}nviron(", "m{~}sxml2.xmlhttp", "a{~}dodb.stream")),
+                // Gestes dangereux seulement : CreateObject (« Scripting.Dictionary ») ou Environ (« USERNAME ») servent aussi aux
+                // classeurs honnêtes, et le code source décompressé des macros est désormais lu en entier.
+                G("w{~}script.shell", "s{~}hell.application", "p{~}owershell", "u{~}rldownloadtofile", "c{~}allbyname", "s{~}hell(", "s{~}hell ",
+                    "m{~}sxml2.xmlhttp", "m{~}sxml2.serverxmlhttp", "w{~}inhttp", "a{~}dodb.stream", "w{~}inmgmts", "w{~}in32_process", "c{~}md.exe",
+                    "c{~}md /c", "m{~}shta", "r{~}egsvr32", "r{~}undll32", "c{~}ertutil", "b{~}itsadmin")),
 
             AnyOf("EXPLOIT.FOLLINA", "Rempart:Exploit/MSDT.Follina", ThreatCategory.Exploit, 90, AnyKind,
                 "Exploitation de l'outil de diagnostic MSDT (CVE-2022-30190).", 1, true,

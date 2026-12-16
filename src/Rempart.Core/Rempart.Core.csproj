@@ -6,4 +6,12 @@
     <OutputType>Library</OutputType>
   </PropertyGroup>
 
+  <!-- Cerveau « programmes » : modèle entraîné sur EMBER2024 (Apache 2.0), compressé, et ses paliers réglés. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Engine\Ml\Model\rempart-pe.model.gz" LogicalName="Rempart.Brain.Model"
+                      Condition="Exists('Engine\Ml\Model\rempart-pe.model.gz')" />
+    <EmbeddedResource Include="Engine\Ml\Model\rempart-pe.json" LogicalName="Rempart.Brain.Settings"
+                      Condition="Exists('Engine\Ml\Model\rempart-pe.json')" />
+  </ItemGroup>
+
 </Project>

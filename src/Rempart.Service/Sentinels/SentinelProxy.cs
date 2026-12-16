@@ -218,7 +218,7 @@ internal sealed class SentinelProxy : IDisposable
             data = new SentinelContext
             {
                 Busy = _engine.Scans.Current is not null, Removable = _engine.Settings.ScanRemovableDrives, Malicious = o.MaliciousThreshold,
-                Suspicious = o.SuspiciousThreshold, Archives = o.ScanArchives, MaxBytes = o.MaxFileSizeBytes,
+                Suspicious = o.SuspiciousThreshold, Archives = o.ScanArchives, MaxBytes = o.MaxFileSizeBytes, Brain = o.UseBrain,
                 SignatureStamp = _engine.Stats.LastSignatureUpdateUtc?.Ticks ?? 0
             }
         });

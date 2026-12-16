@@ -220,6 +220,16 @@ public static partial class CommandLineAnalyzer
                 "Faux dossier système (nom d'un dossier de Windows suivi d'une espace) : il imite un dossier de confiance pour obtenir les droits d'administrateur sans demande.");
         }
 
+        // Commande collée par l'utilisateur sur l'ordre d'une page web (ClickFix dans « Exécuter », FileFix dans la barre d'adresse
+        // de l'Explorateur) : la vraie commande est poussée hors de vue par une longue suite d'espaces, puis suivie d'un
+        // commentaire rassurant (« # Je ne suis pas un robot », faux chemin de document). Aucun logiciel n'écrit ses commandes ainsi.
+        if (ShellLike.Contains(image) && PasteLure(cmd) is { } lure)
+        {
+            bool typed = parent.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
+            Add("PASTE.LURE", "Rempart:Trojan/PasteAndRun.Lure", ThreatCategory.Trojan, typed ? 85 : 65,
+                lure + (typed ? " Lancée depuis l'Explorateur ou la boîte « Exécuter » : c'est la méthode des fausses vérifications (ClickFix/FileFix)." : ""));
+        }
+
         // Programme caché dans un flux secondaire NTFS (« fichier.txt:flux ») : invisible dans l'Explorateur et pour la plupart
         // des outils. Aucun logiciel légitime ne s'exécute de cette façon.
         if (IsAlternateStreamPath(imagePath))
@@ -259,6 +269,45 @@ public static partial class CommandLineAnalyzer
         analysis.ThreatName = top?.Name;
         analysis.Category = top?.Category ?? ThreatCategory.None;
         return analysis;
+    }
+
+    /// <summary>Longue suite d'espaces (ordinaires, insécables ou invisibles) puis un commentaire : commande cachée hors de vue.</summary>
+    [GeneratedRegex(@"[\s\u00A0\u2000-\u200B\u2800\u3000\u3164\uFFA0]{20,}(?:#|rem\b|::|//)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PaddedComment();
+
+    /// <summary>Commentaire de fausse vérification (« # ✅ I am not a robot - reCAPTCHA Verification ID: 1234 »).</summary>
+    [GeneratedRegex(@"(?:#|\brem\b|::)[^\r\n]{0,120}?(?:captcha|\brobot\b|\bhuman\b|\bhumain|cloudflare|\bray[ -]?id\b|not a bot|i am not|i'm not|je ne suis pas|verification id|v[ée]rification (?:humaine|de s[ée]curit[ée])|verify you are)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LureComment();
+
+    /// <summary>Faux chemin de document en commentaire, à la fin de la commande (FileFix : « # C:\RH\Politique.docx »).</summary>
+    [GeneratedRegex(@"#\s*""?[a-z]:\\[^#""\r\n]{0,200}\.(?:docx?|pdf|xlsx?|pptx?|txt|rtf|odt)""?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FakeDocumentComment();
+
+    /// <summary>
+    /// Commande collée à la demande d'une page web : retourne la raison, ou null. Publique pour l'auto-test et pour l'historique
+    /// des boîtes « Exécuter » et de la barre d'adresse de l'Explorateur.
+    /// </summary>
+    public static string? PasteLure(string commandLine)
+    {
+        if (commandLine.Length < 12)
+        {
+            return null;
+        }
+
+        if (PaddedComment().IsMatch(commandLine))
+        {
+            return "Commande suivie d'une longue suite d'espaces puis d'un commentaire : la vraie commande est cachée hors de la zone visible.";
+        }
+
+        if (LureComment().IsMatch(commandLine))
+        {
+            return "Commande accompagnée d'un commentaire de fausse vérification (« je ne suis pas un robot », captcha…).";
+        }
+
+        return FakeDocumentComment().IsMatch(commandLine)
+            ? "Commande déguisée en chemin de document (le commentaire affiche un faux fichier à la place de la commande)."
+            : null;
     }
 
     /// <summary>Script PowerShell passé dans la commande (bloc « & {…} » ou texte après -Command), guillemets échappés rétablis.</summary>

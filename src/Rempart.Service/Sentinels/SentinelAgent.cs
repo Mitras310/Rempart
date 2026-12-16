@@ -23,6 +23,9 @@ internal sealed class SentinelContext
     public bool Archives { get; set; } = true;
     public long MaxBytes { get; set; } = 200L * 1024 * 1024;
     public long SignatureStamp { get; set; }
+
+    /// <summary>Avis du modèle de détection (réglage « Détection par apprentissage automatique »).</summary>
+    public bool Brain { get; set; } = true;
 }
 
 internal sealed class SentinelAntibody
@@ -171,7 +174,8 @@ internal static class SentinelAgent
                 var c = _context;
                 return new ScanOptions
                 {
-                    MaliciousThreshold = c.Malicious, SuspiciousThreshold = c.Suspicious, ScanArchives = c.Archives, MaxFileSizeBytes = c.MaxBytes
+                    MaliciousThreshold = c.Malicious, SuspiciousThreshold = c.Suspicious, ScanArchives = c.Archives, MaxFileSizeBytes = c.MaxBytes,
+                    UseBrain = c.Brain
                 };
             }
         }
@@ -187,7 +191,8 @@ internal static class SentinelAgent
 
                 var c = _context;
                 string text = $"{typeof(ScanEngine).Module.ModuleVersionId}|{Scanner.Rules.Rules.Count + Scanner.Yara.RuleCount}|{_signatures.Count}|" +
-                              $"{c.SignatureStamp}|{c.Malicious}|{c.Suspicious}|{c.Archives}|{c.MaxBytes}|{Scanner.Immune.AntibodyCount}";
+                              $"{c.SignatureStamp}|{c.Malicious}|{c.Suspicious}|{c.Archives}|{c.MaxBytes}|{Scanner.Immune.AntibodyCount}|" +
+                              $"{(c.Brain && Scanner.Brain.IsLoaded ? Scanner.Brain.Version : "-")}";
                 ulong hash = BitConverter.ToUInt64(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
                 return hash == 0 ? 1 : hash;
             }
@@ -198,6 +203,10 @@ internal static class SentinelAgent
             try
             {
                 Scanner.Yara = YaraEngine.LoadFromDirectories(RempartPaths.SignatureDirectories());
+                if (!Scanner.Brain.IsLoaded)
+                {
+                    Scanner.Brain = Rempart.Core.Engine.Ml.ProgramBrain.LoadEmbedded();
+                }
                 Scanner.ClearCache();
             }
             catch (Exception ex)

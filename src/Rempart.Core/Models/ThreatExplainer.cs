@@ -6,6 +6,14 @@ public static class ThreatExplainer
     public static (string Family, string Explanation) Explain(string? threatName)
     {
         string t = (threatName ?? "").ToLowerInvariant();
+        if (t.StartsWith("rempart:ai/", StringComparison.Ordinal))
+        {
+            return ("Reconnu par le modèle de détection", "Le modèle de détection de Rempart, entraîné sur près de 2 millions de " +
+                                                          "programmes, trouve à celui-ci l'allure d'un programme malveillant ; ses raisons " +
+                                                          "sont listées ci-dessous. Il juge la forme du programme, pas une signature connue : " +
+                                                          "un logiciel rare et honnête peut parfois lui ressembler.");
+        }
+
         if (t.Contains("codeinjection") || t.Contains("injector"))
         {
             return ("Injection de code", "Un programme a fait exécuter son propre code à l'intérieur d'un autre programme, pour se cacher " +

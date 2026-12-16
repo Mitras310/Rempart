@@ -212,19 +212,56 @@ public static class PersistenceAnalyzer
                 }
             }
 
+            // « BYOVD » : un pilote vulnérable connu inscrit comme service. Déposé dans un dossier ordinaire (Temp, ProgramData,
+            // profil), c'est la préparation d'un rançongiciel qui veut éteindre les antivirus depuis le noyau ; installé
+            // avec un logiciel (Program Files, System32\drivers), il reste signalé.
+            if (change.Kind == PersistenceKind.Service && scan.Findings.FirstOrDefault(f => f.RuleId == "HASH.VULNDRIVER") is { } driver)
+            {
+                bool dropped = IsUserWritable(target) || risky || IsFresh(target);
+                score = dropped ? Math.Max(score + 40, 90) : score + 25;
+                reasons.Add(dropped
+                    ? $"pilote vulnérable connu ({driver.Name}) déposé dans un dossier ordinaire puis inscrit comme service : sert à éteindre les antivirus"
+                    : $"pilote vulnérable connu ({driver.Name})");
+            }
+
             // (Pour un script, « non signé » ne veut rien dire : les scripts le sont rarement. Seuls les programmes comptent.)
             bool executable = PeExtensions.Contains(Path.GetExtension(target), StringComparer.OrdinalIgnoreCase);
-            if (executable && (trust is TrustLevel.Unsigned or TrustLevel.Unknown or TrustLevel.InvalidSignature or TrustLevel.UntrustedSignature) &&
+            // Programme rebaptisé « x.tmp », « x.dat »… : Windows le lance quand même, aucun logiciel honnête ne s'inscrit ainsi.
+            bool disguised = !executable && IsDisguisedExtension(Path.GetExtension(target)) && LooksLikeProgram(target);
+            bool program = executable || disguised;
+            if (program && (trust is TrustLevel.Unsigned or TrustLevel.Unknown or TrustLevel.InvalidSignature or TrustLevel.UntrustedSignature) &&
                 IsUserWritable(target))
             {
                 score += 25;
                 reasons.Add("programme non signé situé dans un dossier modifiable par l'utilisateur");
             }
 
-            if (change.Kind == PersistenceKind.Service && executable && trust is TrustLevel.Unsigned or TrustLevel.InvalidSignature && IsWindowsRoot(target))
+            if (disguised)
             {
-                score += 30;
-                reasons.Add("programme non signé déposé dans un dossier de Windows et lancé comme service");
+                score += 40;
+                reasons.Add($"programme déguisé (extension « {Path.GetExtension(target)} » au lieu de .exe)");
+            }
+
+            // Les programmes de Windows sont tous signés Microsoft (signature intégrée ou catalogue) : un programme non signé
+            // dans un dossier de Windows y a été déposé, souvent par un virus lancé avec les droits administrateur.
+            bool unsignedProgram = program && trust is TrustLevel.Unsigned or TrustLevel.InvalidSignature or TrustLevel.UntrustedSignature;
+            if (unsignedProgram && IsWindowsFolder(target))
+            {
+                score += 35;
+                reasons.Add(change.Kind == PersistenceKind.Service
+                    ? "programme non signé déposé dans un dossier de Windows et lancé comme service"
+                    : "programme non signé déposé dans un dossier de Windows");
+                if (IsFresh(target))
+                {
+                    score += 20;
+                    reasons.Add("déposé il y a quelques minutes");
+                }
+            }
+
+            if (unsignedProgram && IsSystemNameMasquerade(target))
+            {
+                score += 40;
+                reasons.Add($"porte le nom d'un programme de Windows ({Path.GetFileName(target)}) sans en être un");
             }
         }
         else if (target is not null && !excluded && change.Kind != PersistenceKind.StartupFile)
@@ -237,6 +274,15 @@ public static class PersistenceAnalyzer
         {
             score += 35;
             reasons.Add($"lancé depuis un emplacement à risque ({Path.GetDirectoryName(target)})");
+        }
+
+        // Tâche rangée parmi celles de Windows (\Microsoft\…) mais qui lance autre chose qu'un programme Microsoft : déguisement.
+        // (Programme introuvable : seulement hors des dossiers système — une vieille tâche de Windows peut viser un composant retiré.)
+        if (change.Kind == PersistenceKind.ScheduledTask && change.Name.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase) &&
+            target is not null && !excluded && trust != TrustLevel.Microsoft && (File.Exists(target) || !IsSystemLocation(target)))
+        {
+            score += 30;
+            reasons.Add("tâche rangée parmi celles de Windows mais qui ne lance pas un programme Microsoft");
         }
 
         // 4. Logiciel signé, lancé directement (sans interpréteur) depuis un emplacement ordinaire : Discord, OneDrive, Teams…
@@ -430,6 +476,91 @@ public static class PersistenceAnalyzer
         string dir = (Path.GetDirectoryName(path) ?? "").ToLowerInvariant();
         return dir == windows || dir == windows + @"\system32" || dir == windows + @"\syswow64" || dir == windows + @"\tasks" ||
                dir == windows + @"\tracing" || dir == windows + @"\system32\spool\drivers\color";
+    }
+
+    /// <summary>Dossiers de programmes livrés avec Windows (sous Program Files) : seul Microsoft y dépose des programmes.</summary>
+    private static readonly string[] MicrosoftProgramFolders =
+    {
+        "Windows NT", "Windows Mail", "Windows Media Player", "Windows Photo Viewer", "Windows Portable Devices", "Windows Sidebar",
+        "Windows Defender", "Windows Defender Advanced Threat Protection", "Windows Security", "Windows Multimedia Platform", "Internet Explorer"
+    };
+
+    /// <summary>Dossier de Windows : racine, System32, SysWOW64… ou dossier de programmes livré avec Windows (Windows NT…).</summary>
+    public static bool IsWindowsFolder(string path)
+    {
+        if (IsWindowsRoot(path))
+        {
+            return true;
+        }
+
+        foreach (var special in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+        {
+            string root = Environment.GetFolderPath(special);
+            if (root.Length > 1 && MicrosoftProgramFolders.Any(f => path.StartsWith(Path.Combine(root, f) + "\\", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Programme qui porte le nom d'un programme de Windows (svchost.exe, UsoCoreWorker.exe…) mais rangé ailleurs que dans
+    /// le dossier de Windows où se trouve l'original : déguisement classique d'un virus.
+    /// </summary>
+    public static bool IsSystemNameMasquerade(string path)
+    {
+        string name = Path.GetFileName(path);
+        if (Path.GetExtension(name).ToLowerInvariant() is not (".exe" or ".scr" or ".com"))
+        {
+            return false;
+        }
+
+        string dir = (Path.GetDirectoryName(path) ?? "").TrimEnd('\\');
+        var systemDirs = new[]
+        {
+            Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), Environment.GetFolderPath(Environment.SpecialFolder.Windows)
+        }.Where(d => d.Length > 1).Select(d => d.TrimEnd('\\')).ToArray();
+        if (systemDirs.Any(d => dir.Equals(d, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false; // à sa place : jugé par IsWindowsFolder (signé ou non)
+        }
+
+        return systemDirs.Any(d => File.Exists(Path.Combine(d, name)));
+    }
+
+    /// <summary>Extension qui ne désigne pas un programme (.tmp, .dat, .log…) ; sans extension : non (Windows ajoute « .exe »).</summary>
+    public static bool IsDisguisedExtension(string extension) =>
+        extension.Length > 1 && !ExecutableExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) &&
+        !PeExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Le fichier commence comme un programme Windows (« MZ »), quelle que soit son extension.</summary>
+    public static bool LooksLikeProgram(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return stream.ReadByte() == 'M' && stream.ReadByte() == 'Z';
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Fichier créé il y a moins de 30 minutes.</summary>
+    private static bool IsFresh(string path)
+    {
+        try
+        {
+            var age = DateTime.UtcNow - File.GetCreationTimeUtc(path);
+            return age > TimeSpan.FromMinutes(-1) && age < TimeSpan.FromMinutes(30);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static bool MatchesExpected(string? actual, string? expected)

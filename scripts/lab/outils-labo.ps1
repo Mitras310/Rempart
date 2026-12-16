@@ -313,14 +313,23 @@ function Get-DefenderState {
     try {
         $s = Get-CimInstance -Namespace 'root/Microsoft/Windows/Defender' -ClassName 'MSFT_MpComputerStatus' -OperationTimeoutSec 15 -ErrorAction Stop
         $rt = [bool]$s.RealTimeProtectionEnabled
+        # Âge des signatures : sans réseau, Defender ne reconnaît que ce que sa dernière mise à jour connaissait.
+        $sig = 'inconnues'
+        try {
+            if ($s.AntivirusSignatureLastUpdated) {
+                $sig = 'version {0} du {1:dd/MM/yyyy HH:mm} (il y a {2} jour(s))' -f $s.AntivirusSignatureVersion,
+                    ([datetime]$s.AntivirusSignatureLastUpdated).ToLocalTime(), $s.AntivirusSignatureAge
+            }
+        }
+        catch { }
         return [pscustomobject]@{ Available = $true; RealTime = $rt; Behavior = [bool]$s.BehaviorMonitorEnabled
-            Ioav = [bool]$s.IoavProtectionEnabled; Tamper = [bool]$s.IsTamperProtected
+            Ioav = [bool]$s.IoavProtectionEnabled; Tamper = [bool]$s.IsTamperProtected; Signatures = $sig
             Text = ('temps réel={0}, comportement={1}, téléchargements={2}, anti-falsification={3}' -f
                 $rt, [bool]$s.BehaviorMonitorEnabled, [bool]$s.IoavProtectionEnabled, [bool]$s.IsTamperProtected) }
     }
     catch {
         return [pscustomobject]@{ Available = $false; RealTime = $false; Behavior = $false; Ioav = $false; Tamper = $false
-            Text = 'indisponible (désactivé ou absent)' }
+            Signatures = 'inconnues'; Text = 'indisponible (désactivé ou absent)' }
     }
 }
 

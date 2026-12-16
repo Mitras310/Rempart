@@ -73,6 +73,7 @@ public sealed class ProtectionEngine : IDisposable
         Network = new NetworkShield(this);
         Persistence = new PersistenceShield(this);
         Shields = new List<ShieldBase> { FileShield, ProcessShield, RansomwareShield, SpywareShield, ScriptShield, Network, Persistence };
+        Stories = new Behavior.StoryKeeper(this);
 
         Agents = new Agents.AgentSupervisor(loggerFactory.CreateLogger<Agents.AgentSupervisor>());
         Immune = new Immune.ImmuneSystem(this, Agents, loggerFactory.CreateLogger<Immune.ImmuneSystem>());
@@ -129,6 +130,9 @@ public sealed class ProtectionEngine : IDisposable
     public NetworkShield Network { get; }
     public PersistenceShield Persistence { get; }
     public IReadOnlyList<ShieldBase> Shields { get; }
+
+    /// <summary>Fil d'attaque : relie les indices de tous les boucliers par famille de processus.</summary>
+    public Behavior.StoryKeeper Stories { get; }
 
     /// <summary>Colonie de sentinelles qui patrouille dans le PC en arrière-plan (dans son propre programme, RempartSentinelles.exe).</summary>
     internal SentinelProxy Sentinels { get; }
@@ -291,6 +295,12 @@ public sealed class ProtectionEngine : IDisposable
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+                if (!Scanner.Brain.IsLoaded)
+                {
+                    LoadBrain();
+                }
+
+                sw.Restart();
                 var engine = YaraEngine.LoadFromDirectories(RempartPaths.SignatureDirectories(), m => _log.LogInformation("{Message}", m));
                 Scanner.Yara = engine;
                 Scanner.ClearCache(); // les verdicts mis en cache avant le chargement des règles ne sont plus valables
@@ -303,6 +313,30 @@ public sealed class ProtectionEngine : IDisposable
             }
 
             YaraReady = true;
+        }
+    }
+
+    /// <summary>Cerveau « programmes » intégré à Rempart.Core.dll (un échec laisse simplement Rempart sans cerveau).</summary>
+    private void LoadBrain()
+    {
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var brain = Rempart.Core.Engine.Ml.ProgramBrain.LoadEmbedded();
+            Scanner.Brain = brain;
+            if (brain.IsLoaded)
+            {
+                Scanner.ClearCache();
+                _log.LogInformation("Cerveau « programmes » {Version} prêt en {Ms} ms", brain.Version, sw.ElapsedMilliseconds);
+            }
+            else
+            {
+                _log.LogWarning("Cerveau « programmes » absent de cette version");
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Chargement du cerveau « programmes » impossible");
         }
     }
 
@@ -438,6 +472,7 @@ public sealed class ProtectionEngine : IDisposable
         Monitor.Dispose();
         // D'abord le pilote : il suspend ses protections (fichiers, autodéfense) avant que le service ne disparaisse.
         Driver?.Dispose();
+        Stories.Dispose();
         Sentinels.Dispose();
         Immune.Dispose();
         Cleaner.Dispose();

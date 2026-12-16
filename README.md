@@ -80,8 +80,8 @@ and installs nothing.
 | **Script protection** | In-memory scanning of everything that goes through AMSI (PowerShell, VBScript, JScript, VBA macros, .NET assemblies loaded in memory) and of deobfuscated PowerShell blocks. |
 | **Smart firewall** | Decides who may leave and enter the PC: modes, per-app rights, ordered rules, ready-made protections, address lists, sites, schedules and data volumes (**Firewall** page). |
 
-**Engine:** 48 built-in rules (Aho-Corasick, ASCII and UTF-16) **plus ~4,800 YARA rules** (built-in YARA interpreter, no
-external library), PE analysis (packers, entropy, injection, keylogger and ransomware imports…), script obfuscation
+**Engine:** 48 built-in rules (Aho-Corasick, ASCII and UTF-16) **plus ~10,800 YARA rules** after an update (built-in YARA
+interpreter, no external library), a list of ~2,200 vulnerable or malicious kernel drivers (LOLDrivers), PE analysis (packers, entropy, injection, keylogger and ransomware imports…), script obfuscation
 analysis, ZIP archives and Office documents (macros, remote templates, Follina), name heuristics (double extension,
 RTLO), Mark of the Web, and offline Authenticode verification (embedded signatures and Windows catalogs).
 
@@ -164,27 +164,34 @@ in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 
 | Source | Content | Access |
 |---|---|---|
-| [signature-base](https://github.com/Neo23x0/signature-base) (Florian Roth / Nextron Systems) | ~4,800 active YARA rules: malware families, offensive tools, webshells, ransomware, APT | public, **DRL 1.1** license (attribution kept in `Signatures\signature-base-LICENCE.txt`) |
+| [signature-base](https://github.com/Neo23x0/signature-base) (Florian Roth / Nextron Systems) | ~5,800 active YARA rules: malware families, offensive tools, webshells, ransomware, APT | public, **DRL 1.1** license (attribution kept in `Signatures\signature-base-LICENCE.txt`) |
+| [YARA Forge](https://github.com/YARAHQ/yara-forge) (YARA HQ), "core" package | ~5,000 active YARA rules gathered from dozens of public research repositories, quality-filtered for low false positives | public; each rule keeps its own author and license in its metadata (`Signatures\yara-forge-LICENCE.txt`) |
+| [LOLDrivers](https://www.loldrivers.io) (Magic Sword and contributors) | SHA-256 of ~1,900 vulnerable and ~300 malicious kernel drivers ("bring your own vulnerable driver" attacks that switch antivirus software off) | public, Apache-2.0 (`Signatures\loldrivers-LICENCE.txt`) |
 | [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | IP addresses of active command-and-control servers (blocked by the WFP firewall; private addresses always ignored) | public |
+| [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) (Robert J. Joyce et al.) | features and labels of ~2.9 million Windows programs (no programs themselves), used to train Rempart's machine-learning detection model, which ships inside Rempart and runs locally | public, Apache-2.0 |
 | [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | hundreds of thousands of malware SHA-256 hashes | free key (auth.abuse.ch), optional |
 
 * **No automatic connection:** the bundled rules work offline. The network is used only when you click
   **Settings → Update signatures** (or run `Rempart.Service.exe --update-signatures`). These are plain downloads: no data
   from your PC is sent.
-* YARA rules are stored **encrypted** (`signature-base.rybin`): no malware text in clear on disk, so other antivirus
+* YARA rules are stored **encrypted** (`signature-base.rybin`, `yara-forge.rybin`): no malware text in clear on disk, so other antivirus
   products don't mistake Rempart's rules for a threat.
-* YARA interpreter: text strings (`ascii`, `wide`, `nocase`, `fullword`) and hex strings (wildcards, jumps, alternatives),
-  full conditions (`and/or/not`, `N of`, `#`, `@`, `at`, `in`, `uintXX()`, `filesize`, rule references). Rules that use
-  regular expressions, modules (`pe`, `math`…) or `xor/base64` are skipped (~1,100 of ~5,900).
+* YARA interpreter: text strings (`ascii`, `wide`, `nocase`, `fullword`, `xor`, `base64`, `base64wide`), hex strings
+  (wildcards, jumps, alternatives) and regular expressions; full conditions (`and/or/not`, `N of`, `#`, `@`, `at`, `in`,
+  `for … of`, `for … in`, `uintXX()`, `filesize`, rule references, `filename`/`filepath`/`extension`,
+  `contains`/`matches`…); the `pe` module (headers, sections, imports and imphash, exports, resources, version info,
+  Authenticode signers, Rich header, overlay), `hash` and `dotnet.is_dotnet`. About 2 % of the rules are still skipped
+  (203 of ~11,000: regular expressions with no fixed text, the `math` module…).
 * Against false positives: signed software can't be quarantined by YARA alone, and overlapping rules don't add up (the
   strongest one, plus 10 points per extra rule, 20 at most).
 
 **Built to avoid false alarms:** software signed by a trusted publisher is never quarantined on suspicion alone;
 quarantine is encrypted and restorable in one click (the file is then trusted automatically); exclusions by folder, file,
-process or hash; a "monitor only" mode to validate before blocking. Checked with the YARA rules on a real PC:
-**0 false positives** across 20,172 files in `C:\Program Files` (also at maximum sensitivity), 8,883 in
-`C:\Program Files (x86)`, 13,158 in `AppData\Local\Programs` (VS Code, Cursor…) and 3,552 in Downloads, after fixing the
-cases we found.
+process or hash; a "monitor only" mode to validate before blocking. Checked with the ~10,800 YARA rules on a real PC:
+**0 false positives** across 24,482 files in `C:\Program Files`, 12,090 in `C:\Program Files (x86)`, 10,372 in
+`AppData\Local\Programs` (VS Code, Cursor…) and 8,535 in `C:\Windows\System32`, after fixing the cases we found. The
+only alert was a real finding: a known-vulnerable kernel driver from the LOLDrivers list, left behind by an old program,
+flagged as suspicious.
 
 Detailed architecture (in French): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -253,7 +260,7 @@ neutralized in under a second.
 
 ## Test lab (virtual machine)
 
-`scripts\prepare-lab.ps1` builds a package for the VM in `D:\RempartLab\to-vm`: a **self-contained** Rempart (.NET
+`scripts\prepare-lab.ps1` builds a package for the VM in `E:\RempartLab\to-vm`: a **self-contained** Rempart (.NET
 included), the **Rempart.LabSim** test bench and the `setup-lab.ps1` / `lancer-tests.cmd` / `verifier-parefeu.cmd`
 scripts.
 
@@ -381,3 +388,6 @@ redistribute it; any modified version you distribute must stay free, under the s
 The **signature-base** YARA rules are not part of this repository: `scripts\build.ps1` downloads them. They belong to
 Florian Roth / Nextron Systems and are used under the **Detection Rule License (DRL) 1.1**; the attribution ships with
 Rempart (`Signatures\signature-base-LICENCE.txt`).
+
+The machine-learning detection model was trained by Rempart on the **EMBER2024** dataset (Apache License 2.0); its
+feature extraction reproduces the open-source `thrember` library (Apache License 2.0) in C#.

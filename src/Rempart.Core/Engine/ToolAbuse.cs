@@ -91,6 +91,7 @@ public static partial class ToolAbuse
             : c.OptPrefix("setnotifycmdline") ? Bad("Bitsadmin.Persistence", "bitsadmin programme l'exécution d'une commande") : null,
         ["mpcmdrun"] = c => c.OptPrefix("downloadfile")
             ? Bad("MpCmdRun.Download", "l'outil de l'antivirus Windows est détourné pour télécharger un fichier", 90) : null,
+        ["nslookup"] = Nslookup,
         ["finger"] = c => c.Args.Any(a => a.Contains('@'))
             ? Bad("Finger.Remote", "finger (outil obsolète) interroge un serveur distant : sert à faire entrer du code caché dans la réponse") : null,
         ["imewdbld"] = c => c.HasRemote ? Bad("Imewdbld.Download", "outil de dictionnaire détourné pour télécharger un fichier", 90) : null,
@@ -219,6 +220,165 @@ public static partial class ToolAbuse
             : c.Opt("set") && c.Args.Any(a => a.Equals("testsigning", StringComparison.OrdinalIgnoreCase) || a.Equals("nointegritychecks", StringComparison.OrdinalIgnoreCase))
                 ? Note("Boot.TestSigning", 45, "réglage de démarrage qui autorise des pilotes non vérifiés") : null
     };
+
+    /// <summary>Lanceurs normaux du rapport d'erreur protégé : Windows lui-même.</summary>
+    private static readonly HashSet<string> WerParents = new(StringComparer.OrdinalIgnoreCase)
+        { "werfault.exe", "wermgr.exe", "svchost.exe", "services.exe", "wininit.exe", "csrss.exe", "smss.exe", "system" };
+
+    /// <summary>
+    /// Programmes qui ne sont pas des outils de transfert ou d'exécution, mais dont certains lancements trahissent une attaque
+    /// (navigateur piloté à distance, rapport d'erreur protégé détourné). Hors de <see cref="Tools"/> : leurs enfants ne sont pas
+    /// traités comme ceux d'un script.
+    /// </summary>
+    private static readonly Dictionary<string, Func<Ctx, ToolHit?>> Launches = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["chrome"] = BrowserLaunch,
+        ["msedge"] = BrowserLaunch,
+        ["brave"] = BrowserLaunch,
+        ["vivaldi"] = BrowserLaunch,
+        ["opera"] = BrowserLaunch,
+        ["chromium"] = BrowserLaunch,
+        // EDR-Freeze (2025) : WerFaultSecure, lancé à la main contre l'antivirus, le fige pendant qu'il « copie sa mémoire ».
+        ["werfaultsecure"] = c => c.Parent.Length > 0 && !WerParents.Contains(c.Parent)
+            ? Bad("Security.Edr{~}Freeze", $"WerFaultSecure (rapport d'erreur protégé de Windows) est lancé par « {c.Parent} » et non par Windows : technique « EDR-Freeze », qui fige l'antivirus pour agir sans être vu", 90)
+            : null
+    };
+
+    /// <summary>Navigateurs (lanceurs de leurs propres processus) et outils de test automatisé qui pilotent un navigateur.</summary>
+    private static readonly HashSet<string> BrowserParents = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "chromium.exe", "launcher.exe", "msedgewebview2.exe",
+        "chromedriver.exe", "msedgedriver.exe", "node.exe", "code.exe", "devenv.exe", "python.exe", "pythonw.exe", "java.exe", "javaw.exe"
+    };
+
+    /// <summary>Dossier du VRAI profil d'un navigateur (mots de passe, cookies) : « …\Google\Chrome\User Data ».</summary>
+    private static readonly string[] RealProfiles =
+    {
+        U(@"\goo{~}gle\chrome\user data"), U(@"\goo{~}gle\chrome beta\user data"), U(@"\micro{~}soft\edge\user data"),
+        U(@"\brave{~}software\brave-browser\user data"), U(@"\viv{~}aldi\user data"), U(@"\chro{~}mium\user data"),
+        U(@"\opera{~} software\opera stable"), U(@"\yan{~}dex\yandexbrowser\user data")
+    };
+
+    /// <summary>
+    /// Navigateur lancé en mode « pilotage à distance » (--remote-debugging-port/pipe) : c'est ainsi que les voleurs de mots de
+    /// passe récents (2024-2026) contournent le chiffrement lié à l'application de Chrome, en demandant au navigateur lui-même
+    /// de leur livrer cookies et mots de passe. Sur le vrai profil, ou caché (--headless) sans profil désigné : refusé.
+    /// </summary>
+    private static ToolHit? BrowserLaunch(Ctx c)
+    {
+        bool debugging = c.OptPrefix("remote-debugging-port", "remote-debugging-pipe");
+        string? profile = OptionValue(c, "user-data-dir")?.Trim('"', ' ').ToLowerInvariant().Replace('/', '\\').TrimEnd('\\');
+        bool headless = c.OptPrefix("headless");
+        bool parentKnown = c.Parent.Length == 0 || BrowserParents.Contains(c.Parent);
+        if (debugging)
+        {
+            bool realProfile = profile is not null && RealProfiles.Any(p => profile.EndsWith(p, StringComparison.Ordinal) || profile.Contains(p + "\\", StringComparison.Ordinal));
+            if (realProfile && !parentKnown)
+            {
+                return Bad("Stealer.Browser{~}Debugging", $"le navigateur est lancé en mode pilotage à distance sur votre vrai profil, par « {c.Parent} » : technique des voleurs de mots de passe pour se faire livrer cookies et mots de passe enregistrés", 90);
+            }
+
+            if (profile is null && headless && !parentKnown)
+            {
+                return Bad("Stealer.Browser{~}Debugging", $"le navigateur est lancé caché (sans fenêtre) en mode pilotage à distance sur le profil par défaut, par « {c.Parent} » : technique des voleurs de mots de passe", 85);
+            }
+
+            return parentKnown ? null : Note("Browser.Remote{~}Debugging", realProfile || headless ? 45 : 30,
+                $"navigateur lancé en mode pilotage à distance par « {c.Parent} »");
+        }
+
+        // Extension chargée hors de la boutique depuis un dossier ordinaire, par un autre programme que le navigateur.
+        string? extension = OptionValue(c, "load-extension")?.Trim('"', ' ').ToLowerInvariant();
+        if (extension is not null && !parentKnown &&
+            (extension.Contains(@"\appdata\", StringComparison.Ordinal) || extension.Contains(@"\temp\", StringComparison.Ordinal) ||
+             extension.Contains(@"\users\public\", StringComparison.Ordinal) || extension.Contains(@"\programdata\", StringComparison.Ordinal)))
+        {
+            return Note("Browser.Forced{~}Extension", 60, $"le navigateur est lancé par « {c.Parent} » avec une extension hors boutique, cachée dans un dossier ordinaire (méthode des extensions espionnes)");
+        }
+
+        return null;
+    }
+
+    /// <summary>Valeur d'une option « --nom=valeur » ou « --nom valeur ».</summary>
+    private static string? OptionValue(Ctx c, string name)
+    {
+        for (int i = 0; i < c.Args.Count; i++)
+        {
+            if (StripOpt(c.Args[i]) is not { } s || !s.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (s.Length > name.Length && s[name.Length] == '=')
+            {
+                return s[(name.Length + 1)..];
+            }
+
+            if (s.Length == name.Length && i + 1 < c.Args.Count)
+            {
+                return c.Args[i + 1];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Serveurs DNS publics connus (diagnostic courant) : les interroger n'a rien d'anormal.</summary>
+    private static readonly HashSet<string> PublicResolvers = new(StringComparer.Ordinal)
+    {
+        "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220", "94.140.14.14",
+        "94.140.15.15", "76.76.2.0", "76.76.10.0", "185.228.168.9", "4.2.2.1", "4.2.2.2", "64.6.64.6"
+    };
+
+    /// <summary>« nslookup nom 203.0.113.7 » : serveur DNS désigné à la main, sur Internet, et inconnu.</summary>
+    private static ToolHit? Nslookup(Ctx c)
+    {
+        var plain = c.Args.Where(a => StripOpt(a) is null).Select(a => a.Trim('"')).ToList();
+        string? server = plain.Count >= 2 ? plain[1] : null;
+        if (server is null || !IsPublicIpv4(server) || PublicResolvers.Contains(server))
+        {
+            return null;
+        }
+
+        bool txt = c.Args.Any(a => a.EndsWith("=txt", StringComparison.OrdinalIgnoreCase));
+        return Note("Dns.External{~}Server", txt ? 45 : 35,
+            $"nslookup interroge directement le serveur DNS {server}, sur Internet : méthode des fausses vérifications « ClickFix » par DNS (la commande suivante est cachée dans la réponse)");
+    }
+
+    private static bool IsPublicIpv4(string s)
+    {
+        if (!System.Net.IPAddress.TryParse(s, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork || s.Count(ch => ch == '.') != 3)
+        {
+            return false;
+        }
+
+        byte[] b = ip.GetAddressBytes();
+        return !(b[0] is 10 or 127 or 0 || b[0] >= 224 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168) ||
+                 (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] is >= 64 and <= 127));
+    }
+
+    /// <summary>
+    /// ClickFix par DNS (Microsoft, février 2026) : la réponse d'un serveur DNS (champ « Name: ») est filtrée puis exécutée
+    /// comme une commande. « for /f … in ('nslookup … ^| findstr Name') do %b », « nslookup … | findstr … | cmd ».
+    /// </summary>
+    private static ToolHit? DnsStager(string body)
+    {
+        string b = body.ToLowerInvariant();
+        int at = b.IndexOf(U("nsl{~}ookup"), StringComparison.Ordinal);
+        if (at < 0)
+        {
+            return null;
+        }
+
+        bool filtered = b.Contains("findstr", StringComparison.Ordinal) || b.Contains("for /f", StringComparison.Ordinal) ||
+                        b.Contains("select-string", StringComparison.Ordinal) || b.Contains("-match", StringComparison.Ordinal) ||
+                        b.Contains(".split(", StringComparison.Ordinal) || b.Contains("name:", StringComparison.Ordinal);
+        bool runs = DnsRun().IsMatch(b);
+        bool external = RawIpv4().Matches(b[at..]).Any(m => IsPublicIpv4(m.Value) && !PublicResolvers.Contains(m.Value));
+        return runs && (filtered || external)
+            ? Bad("Dns.Command{~}Stager", "la réponse d'un serveur DNS est filtrée puis exécutée comme une commande (fausse vérification « ClickFix » par DNS)", 90)
+            : null;
+    }
 
     private static bool SecurityService(Ctx c) => c.Args.Any(a => SecurityServices.Contains(a.Trim('"'), StringComparer.OrdinalIgnoreCase));
 
@@ -459,6 +619,9 @@ public static partial class ToolAbuse
         { U("power{~}shell"), "pwsh", "cmd.exe", "cmd /", U("msh{~}ta"), U("wscr{~}ipt"), U("cscr{~}ipt"), U("rundll{~}32"), U("regsvr{~}32"), U("cert{~}util"), U("bits{~}admin") };
 
     /// <summary>« sc config|create service binPath= … » : programme d'un service remplacé par une commande ou un programme exposé.</summary>
+    [GeneratedRegex(@"\btype\s*=\s*""?(?:kernel|filesys)\b")]
+    private static partial Regex DriverServiceType();
+
     private static ToolHit? ServiceBinaryPath(Ctx c)
     {
         if (!c.Word("config", "create"))
@@ -483,6 +646,18 @@ public static partial class ToolAbuse
         bool exposed = path.Contains(@"\users\", StringComparison.Ordinal) || path.Contains(@"\temp\", StringComparison.Ordinal) ||
                        path.Contains(@"\appdata\", StringComparison.Ordinal) || path.Contains(@"\programdata\", StringComparison.Ordinal) ||
                        path.Contains(@"\public\", StringComparison.Ordinal);
+
+        // Service de type pilote noyau (« type= kernel ») : c'est ainsi qu'une attaque « BYOVD » charge un pilote vulnérable
+        // pour éteindre l'antivirus depuis le noyau. Depuis un dossier ordinaire, on bloque avant que le pilote ne se charge.
+        if (c.Word("create") && DriverServiceType().IsMatch(raw))
+        {
+            return exposed
+                ? Bad("Driver.Service{~}Install", "un pilote noyau est installé depuis un dossier ordinaire : technique des attaques « BYOVD » qui éteignent l'antivirus depuis le noyau", 85)
+                : !path.Contains(@"\windows\system32\drivers\", StringComparison.Ordinal)
+                    ? Note("Driver.Service{~}Install", 50, "installation d'un pilote noyau en ligne de commande, hors du dossier des pilotes de Windows")
+                    : null;
+        }
+
         return exposed && c.Word("config")
             ? Bad("Persistence.Service{~}Hijack", "le programme d'un service Windows existant est remplacé par un programme d'un dossier modifiable par tous", 80)
             : null;
@@ -693,6 +868,16 @@ public static partial class ToolAbuse
             return hits;
         }
 
+        if (Launches.TryGetValue(name, out var launch))
+        {
+            if (launch(ctx) is { } hit)
+            {
+                hits.Add(hit);
+            }
+
+            return hits;
+        }
+
         if (Shells.Contains(name))
         {
             AnalyzeShell(name, cmd, hits);
@@ -751,6 +936,11 @@ public static partial class ToolAbuse
         if (ScriptTransfer.Propagation(body) is { } spread)
         {
             hits.Add(spread);
+        }
+
+        if (DnsStager(body) is { } dns)
+        {
+            hits.Add(dns);
         }
 
         int embedded = 0;
@@ -1258,6 +1448,15 @@ public static partial class ToolAbuse
 
     [GeneratedRegex(@"://\d{1,3}(?:\.\d{1,3}){3}(?:[:/]|$)", RegexOptions.CultureInvariant)]
     private static partial Regex RawIp();
+
+    [GeneratedRegex(@"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", RegexOptions.CultureInvariant)]
+    private static partial Regex RawIpv4();
+
+    /// <summary>Exécution du résultat : « do %b », « do call %%a », « | cmd », « | powershell », iex, Invoke-Expression.</summary>
+    private static readonly Regex DnsRunRegex = new(U(@"\bdo\s+(?:call\s+)?%%?~?[a-z]|\|\s*(?:cmd|power{~}shell|pwsh)(?:\.exe)?\b|\bi{~}ex\b|invoke-{~}expression|\|\s*&|&\s*\(\s*\$"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static Regex DnsRun() => DnsRunRegex;
 
     [GeneratedRegex(@"\\\\[^\\\s""]+\\(?:[a-z]\$|admin\$|ipc\$)(?:\\|""|\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AdminShare();

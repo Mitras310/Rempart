@@ -116,12 +116,16 @@ public sealed class BehaviorJudge : IDisposable
     }
 
     /// <summary>Création d'un thread (événement noyau) : <paramref name="creatorPid"/> crée un thread dans <paramref name="targetPid"/>.</summary>
-    public void OnThreadStarted(int creatorPid, int targetPid, int tid, ulong startAddress)
+    public void OnThreadStarted(int creatorPid, int targetPid, int tid, ulong startAddress, DateTime? eventUtc = null)
     {
         if (creatorPid <= 4 || targetPid <= 4 || creatorPid == _selfPid || startAddress == 0)
         {
             return;
         }
+
+        // L'heure de l'ÉVÉNEMENT, pas celle de son examen : la file d'examen peut avoir du retard (Rempart occupé à analyser
+        // un gros programme), et un démarrage normal examiné 20 s plus tard ne doit pas passer pour une injection.
+        DateTime when = eventUtc ?? DateTime.UtcNow;
 
         if (creatorPid != targetPid)
         {
@@ -138,7 +142,7 @@ public sealed class BehaviorJudge : IDisposable
                 return;
             }
 
-            Enqueue(() => CheckThread(creatorPid, targetPid, tid, startAddress, first));
+            Enqueue(() => CheckThread(creatorPid, targetPid, tid, startAddress, when, first));
             return;
         }
 
@@ -147,7 +151,7 @@ public sealed class BehaviorJudge : IDisposable
             return;
         }
 
-        Enqueue(() => CheckThread(creatorPid, targetPid, tid, startAddress));
+        Enqueue(() => CheckThread(creatorPid, targetPid, tid, startAddress, when));
     }
 
     /// <summary>Ouverture d'un processus avec les droits d'y écrire ou d'y créer des threads.</summary>
@@ -274,7 +278,7 @@ public sealed class BehaviorJudge : IDisposable
 
     // ------------------------------------------------------------------ Indices
 
-    private void CheckThread(int creatorPid, int targetPid, int tid, ulong start, bool first = false)
+    private void CheckThread(int creatorPid, int targetPid, int tid, ulong start, DateTime eventUtc, bool first = false)
     {
         var creator = GetDossier(creatorPid);
         EnsureReputation(creator);
@@ -327,7 +331,7 @@ public sealed class BehaviorJudge : IDisposable
             return;
         }
 
-        bool freshTarget = (DateTime.UtcNow - target.StartUtc).TotalSeconds < 15;
+        bool freshTarget = IsFreshTarget(eventUtc, target.StartUtc);
         bool inOwnImage = where.Backing == MemoryInspector.Backing.Image &&
                           string.Equals(where.Module, Path.GetFileName(target.ImagePath), StringComparison.OrdinalIgnoreCase);
         if (freshTarget && inOwnImage || first && IsLaunchThread(freshTarget, target.ParentPid, creatorPid, where.OutsideAnyFile || where.WritableImageCode))
@@ -368,6 +372,10 @@ public sealed class BehaviorJudge : IDisposable
     }
 
     /// <summary>Premier thread d'un enfant tout neuf, créé par son parent et démarrant dans un vrai fichier : simple lancement.</summary>
+    /// <summary>Le thread est né dans les 15 s qui suivent le démarrage du processus visé (mesuré à l'heure de l'événement).</summary>
+    internal static bool IsFreshTarget(DateTime threadEventUtc, DateTime targetStartUtc) =>
+        (threadEventUtc - targetStartUtc).TotalSeconds < 15;
+
     internal static bool IsLaunchThread(bool freshTarget, int targetParentPid, int creatorPid, bool hiddenCode) =>
         freshTarget && targetParentPid == creatorPid && !hiddenCode;
 

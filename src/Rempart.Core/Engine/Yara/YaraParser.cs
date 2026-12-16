@@ -14,10 +14,13 @@ public sealed class YaraSkipException : Exception
 /// <summary>
 /// Analyseur YARA (sous-ensemble) : règles, méta-données, chaînes texte/hex, conditions booléennes et arithmétiques,
 /// quantificateurs « of », comptes (#), positions (@, at, in), lectures d'entiers, références à d'autres règles.
-/// Non pris en charge (règle ignorée) : expressions régulières, modules (pe, math…), boucles for, xor/base64.
+/// Non pris en charge (règle ignorée) : expressions régulières sans texte fixe, modules autres que pe et hash (math, dotnet…).
 /// </summary>
 public static class YaraParser
 {
+    /// <summary>Variables de boucle « for … in » imbriquées au plus (au-delà, la règle est ignorée).</summary>
+    public const int MaxLoopVariables = 8;
+
     public static List<YaraRule> ParseFile(string text, string sourceName, ref int stringCounter, Action<string> onSkip)
     {
         var rules = new List<YaraRule>();
@@ -381,6 +384,39 @@ public static class YaraParser
         }
 
         public string Rest() => _t.Substring(Pos);
+
+        /// <summary>« /motif/is » : le motif (échappements conservés) et ses options i (casse ignorée) et s (point = tout).</summary>
+        public (string Pattern, bool NoCase, bool DotAll) RegexLiteral()
+        {
+            SkipWs();
+            if (Pos >= _t.Length || _t[Pos] != '/')
+            {
+                throw new FormatException("expression régulière attendue");
+            }
+
+            int start = ++Pos;
+            while (Pos < _t.Length && _t[Pos] != '/' && _t[Pos] != '\n')
+            {
+                Pos += _t[Pos] == '\\' ? 2 : 1;
+            }
+
+            if (Pos >= _t.Length || _t[Pos] != '/')
+            {
+                throw new FormatException("expression régulière non terminée");
+            }
+
+            string pattern = _t.Substring(start, Pos - start);
+            Pos++;
+            bool noCase = false, dotAll = false;
+            while (Pos < _t.Length && _t[Pos] is 'i' or 's')
+            {
+                noCase |= _t[Pos] == 'i';
+                dotAll |= _t[Pos] == 's';
+                Pos++;
+            }
+
+            return (pattern, noCase, dotAll);
+        }
     }
 
     private static YaraRule ParseRule(string span, string source, ref int stringCounter)
@@ -484,19 +520,44 @@ public static class YaraParser
             if (kind == '"')
             {
                 text = DecodeTextLiteral(c.Quoted());
-                ReadModifiers(c, ref ascii, ref wide, ref nocase, ref fullword);
-                if (text.Length < 3)
+                var encoding = new Encodings();
+                ReadModifiers(c, ref ascii, ref wide, ref nocase, ref fullword, encoding);
+                if (text.Length == 0 || (text.Length < 3 && encoding.Any))
                 {
                     throw new YaraSkipException("chaîne trop courte");
                 }
 
-                str = new YaraString { Id = id, Text = text, Ascii = ascii || !wide, Wide = wide, NoCase = nocase, Fullword = fullword };
+                if (encoding.Any)
+                {
+                    // base64 / xor : chaque forme encodée devient une variante fixe (cherchée comme un motif hexadécimal).
+                    if (nocase || (fullword && encoding.XorMin >= 0))
+                    {
+                        throw new YaraSkipException("modificateur xor/base64 combiné");
+                    }
+
+                    str = new YaraString { Id = id, IsHex = true };
+                    foreach (byte[] form in EncodedForms(text, ascii || !wide, wide, encoding))
+                    {
+                        if (form.Length < 3)
+                        {
+                            throw new YaraSkipException("chaîne trop courte");
+                        }
+
+                        var variant = new HexVariant();
+                        variant.Segments.Add(new HexSegment { Values = form, Masks = Enumerable.Repeat((byte)0xFF, form.Length).ToArray() });
+                        str.HexVariants.Add(variant);
+                    }
+                }
+                else
+                {
+                    str = new YaraString { Id = id, Text = text, Ascii = ascii || !wide, Wide = wide, NoCase = nocase, Fullword = fullword };
+                }
             }
             else if (kind == '{')
             {
                 c.Pos++;
                 string hex = c.Until('}');
-                ReadModifiers(c, ref ascii, ref wide, ref nocase, ref fullword);
+                ReadModifiers(c, ref ascii, ref wide, ref nocase, ref fullword, null);
                 str = new YaraString { Id = id, IsHex = true };
                 foreach (var variant in ParseHex(hex))
                 {
@@ -505,7 +566,14 @@ public static class YaraParser
             }
             else if (kind == '/')
             {
-                throw new YaraSkipException("expression régulière");
+                var (pattern, flagNoCase, flagDotAll) = c.RegexLiteral();
+                ReadModifiers(c, ref ascii, ref wide, ref nocase, ref fullword, null);
+                var compiled = YaraRegex.Compile(pattern, flagNoCase || nocase, flagDotAll) ?? throw new YaraSkipException("expression régulière sans atome");
+                str = new YaraString
+                {
+                    Id = id, Ascii = ascii || !wide, Wide = wide, NoCase = flagNoCase || nocase, Fullword = fullword, Regex = compiled.Regex,
+                    RegexAtoms = compiled.Atoms, RegexMaxLength = compiled.MaxLength
+                };
             }
             else
             {
@@ -530,7 +598,108 @@ public static class YaraParser
         return rest[..len];
     }
 
-    private static void ReadModifiers(Cursor c, ref bool ascii, ref bool wide, ref bool nocase, ref bool fullword)
+    /// <summary>Modificateurs d'encodage d'une chaîne texte : base64, base64wide (alphabet facultatif) et xor (plage de clés).</summary>
+    private sealed class Encodings
+    {
+        public bool Base64;
+        public bool Base64Wide;
+        public string? Alphabet;
+        public int XorMin = -1;
+        public int XorMax = -1;
+
+        public bool Any => Base64 || Base64Wide || XorMin >= 0;
+    }
+
+    private const string StandardBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    private static IEnumerable<byte[]> EncodedForms(byte[] text, bool ascii, bool wide, Encodings e)
+    {
+        var sources = new List<byte[]>();
+        if (ascii)
+        {
+            sources.Add(text);
+        }
+
+        if (wide)
+        {
+            sources.Add(ToWide(text));
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (byte[] source in sources)
+        {
+            if (e.XorMin >= 0)
+            {
+                for (int key = e.XorMin; key <= e.XorMax; key++)
+                {
+                    byte[] x = source.Select(b => (byte)(b ^ key)).ToArray();
+                    if (seen.Add(Convert.ToHexString(x)))
+                    {
+                        yield return x;
+                    }
+                }
+            }
+
+            if (e.Base64 || e.Base64Wide)
+            {
+                foreach (string encoded in Base64Permutations(source, e.Alphabet))
+                {
+                    byte[] a = System.Text.Encoding.ASCII.GetBytes(encoded);
+                    if (e.Base64 && seen.Add(Convert.ToHexString(a)))
+                    {
+                        yield return a;
+                    }
+
+                    byte[] w = ToWide(a);
+                    if (e.Base64Wide && seen.Add(Convert.ToHexString(w)))
+                    {
+                        yield return w;
+                    }
+                }
+            }
+        }
+    }
+
+    private static byte[] ToWide(byte[] a)
+    {
+        var w = new byte[a.Length * 2];
+        for (int i = 0; i < a.Length; i++)
+        {
+            w[i * 2] = a[i];
+        }
+
+        return w;
+    }
+
+    /// <summary>
+    /// Les trois encodages base64 possibles du texte selon sa position dans le flux (décalage 0, 1 ou 2 octets), sans les
+    /// caractères qui dépendent des octets voisins — même calcul que YARA.
+    /// </summary>
+    public static IEnumerable<string> Base64Permutations(byte[] text, string? alphabet)
+    {
+        for (int shift = 0; shift < 3; shift++)
+        {
+            byte[] padded = new byte[shift + text.Length];
+            text.CopyTo(padded, shift);
+            string encoded = Convert.ToBase64String(padded).TrimEnd('=');
+            int lead = shift switch { 1 => 2, 2 => 3, _ => 0 };
+            int trail = padded.Length % 3 == 0 ? 0 : 1;
+            if (encoded.Length - lead - trail <= 0)
+            {
+                continue;
+            }
+
+            string core = encoded.Substring(lead, encoded.Length - lead - trail);
+            if (alphabet is not null)
+            {
+                core = new string(core.Select(ch => alphabet[StandardBase64.IndexOf(ch)]).ToArray());
+            }
+
+            yield return core;
+        }
+    }
+
+    private static void ReadModifiers(Cursor c, ref bool ascii, ref bool wide, ref bool nocase, ref bool fullword, Encodings? encoding)
     {
         while (true)
         {
@@ -557,10 +726,64 @@ public static class YaraParser
                     break;
                 case "private":
                     break;
+                case "xor" when encoding is not null:
+                {
+                    encoding.XorMin = 0;
+                    encoding.XorMax = 255;
+                    c.SkipWs();
+                    if (c.Peek() == '(')
+                    {
+                        c.Pos++;
+                        string[] range = c.Until(')').Split('-', StringSplitOptions.TrimEntries);
+                        encoding.XorMin = ParseByte(range[0]);
+                        encoding.XorMax = range.Length > 1 ? ParseByte(range[1]) : encoding.XorMin;
+                        if (range.Length > 2 || encoding.XorMin > encoding.XorMax)
+                        {
+                            throw new YaraSkipException("modificateur xor");
+                        }
+                    }
+
+                    break;
+                }
+
+                case "base64" or "base64wide" when encoding is not null:
+                {
+                    if (w == "base64")
+                    {
+                        encoding.Base64 = true;
+                    }
+                    else
+                    {
+                        encoding.Base64Wide = true;
+                    }
+
+                    c.SkipWs();
+                    if (c.Peek() == '(')
+                    {
+                        c.Pos++;
+                        string alphabet = System.Text.Encoding.Latin1.GetString(DecodeTextLiteral(c.Quoted()));
+                        c.Expect(')');
+                        if (alphabet.Length != 64 || alphabet.Distinct().Count() != 64)
+                        {
+                            throw new YaraSkipException("modificateur base64");
+                        }
+
+                        encoding.Alphabet = alphabet;
+                    }
+
+                    break;
+                }
+
                 default:
                     throw new YaraSkipException("modificateur " + w);
             }
         }
+    }
+
+    private static int ParseByte(string s)
+    {
+        int v = s.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? Convert.ToInt32(s[2..], 16) : int.Parse(s);
+        return v is >= 0 and <= 255 ? v : throw new YaraSkipException("modificateur xor");
     }
 
     private static byte[] DecodeTextLiteral(string raw)
@@ -831,6 +1054,9 @@ public static class YaraParser
         Comma,
         DotDot,
         Quoted,
+        Regex,
+        Colon,
+        Member,
         End
     }
 
@@ -841,6 +1067,12 @@ public static class YaraParser
         private readonly List<Tok> _toks;
         private readonly YaraRule _rule;
         private int _p;
+
+        /// <summary>Profondeur des boucles « for … of » : « $ », « # », « @ » y désignent la chaîne en cours.</summary>
+        private int _anonymous;
+
+        /// <summary>Variables des boucles « for … in » en cours d'analyse → emplacement.</summary>
+        private readonly Dictionary<string, int> _vars = new(StringComparer.Ordinal);
 
         public ConditionParser(string text, YaraRule rule)
         {
@@ -918,6 +1150,45 @@ public static class YaraParser
         private YaraExpr Relational()
         {
             var e = BitOr();
+            if (e is TextExpr text)
+            {
+                if (Cur.Kind == TokKind.Op && Cur.Text is "==" or "!=")
+                {
+                    string eq = Next().Text;
+                    return new TextCompareExpr(eq, text, TextOperand());
+                }
+
+                if (Cur.Kind == TokKind.Ident && StringOps.Contains(Cur.Text))
+                {
+                    string op = Next().Text;
+                    if (op != "matches")
+                    {
+                        return new TextCompareExpr(op, text, TextOperand());
+                    }
+
+                    if (Cur.Kind != TokKind.Regex)
+                    {
+                        throw new YaraSkipException("opérateur de chaîne matches");
+                    }
+
+                    var rx = Next();
+                    var options = System.Text.RegularExpressions.RegexOptions.CultureInvariant |
+                                  ((rx.Value & 1) != 0 ? System.Text.RegularExpressions.RegexOptions.IgnoreCase : 0) |
+                                  ((rx.Value & 2) != 0 ? System.Text.RegularExpressions.RegexOptions.Singleline : 0);
+                    try
+                    {
+                        return new TextCompareExpr(text, new System.Text.RegularExpressions.Regex(rx.Text, options, TimeSpan.FromMilliseconds(50)));
+                    }
+                    catch (ArgumentException)
+                    {
+                        throw new YaraSkipException("expression régulière");
+                    }
+                }
+
+                // Texte seul : argument d'une fonction (« hash.md5(pe.rich_signature.clear_data) ») ; comme condition, il vaut « faux ».
+                return text;
+            }
+
             if (Cur.Kind == TokKind.Op && RelOps.Contains(Cur.Text))
             {
                 string op = Next().Text;
@@ -931,6 +1202,9 @@ public static class YaraParser
 
             return e;
         }
+
+        private TextExpr TextOperand() =>
+            BitOr() as TextExpr ?? throw new YaraSkipException("comparaison de texte");
 
         private YaraExpr BitOr()
         {
@@ -1057,12 +1331,12 @@ public static class YaraParser
                 case TokKind.StrRef:
                 {
                     _p++;
-                    if (t.Text.EndsWith('*') || t.Text == "$")
+                    if (t.Text.EndsWith('*') || (t.Text == "$" && _anonymous == 0))
                     {
                         throw new YaraSkipException("référence de chaîne anonyme");
                     }
 
-                    int index = StringIndex(t.Text);
+                    int index = t.Text == "$" ? -1 : StringIndex(t.Text);
                     if (IsIdent("at"))
                     {
                         _p++;
@@ -1091,7 +1365,7 @@ public static class YaraParser
                         throw new YaraSkipException("compte dans un intervalle");
                     }
 
-                    return new StringCountExpr(StringIndex("$" + t.Text));
+                    return new StringCountExpr(AnonymousOr(t.Text));
                 }
 
                 case TokKind.OffsetRef:
@@ -1105,7 +1379,7 @@ public static class YaraParser
                         Expect(TokKind.RBracket);
                     }
 
-                    return new StringOffsetExpr(StringIndex("$" + t.Text), nth);
+                    return new StringOffsetExpr(AnonymousOr(t.Text), nth);
                 }
 
                 case TokKind.LengthRef:
@@ -1133,11 +1407,16 @@ public static class YaraParser
                             Expect(TokKind.Ident);
                             return Of(Quantifier.None, null);
                         case "for":
-                            throw new YaraSkipException("boucle for");
+                            return ForLoop();
                         case "entrypoint":
                             throw new YaraSkipException("entrypoint");
                         case "defined":
                             throw new YaraSkipException("defined");
+                    }
+
+                    if (_vars.TryGetValue(w, out int slot))
+                    {
+                        return new LoopVarExpr(slot);
                     }
 
                     if (IntFunctions.TryGetValue(w, out var fn))
@@ -1148,12 +1427,32 @@ public static class YaraParser
                         return new ReadIntExpr(fn.Size, fn.Signed, fn.BigEndian, offset);
                     }
 
+                    if (w.StartsWith("pe.", StringComparison.Ordinal))
+                    {
+                        return PeMember(w[3..]);
+                    }
+
+                    if (w.StartsWith("hash.", StringComparison.Ordinal))
+                    {
+                        return HashFunction(w[5..]);
+                    }
+
+                    if (w == "dotnet.is_dotnet")
+                    {
+                        return new PeIntExpr(p => p.IsDotNet ? 1 : 0, zeroWhenNotPe: true);
+                    }
+
                     if (w.Contains('.'))
                     {
                         throw new YaraSkipException("module " + w.Split('.')[0]);
                     }
 
-                    if (w is "filename" or "filepath" or "extension" or "filetype" or "owner")
+                    if (w is "filename" or "filepath" or "extension")
+                    {
+                        return new TextVarExpr(w);
+                    }
+
+                    if (w is "filetype" or "owner")
                     {
                         throw new YaraSkipException("variable externe " + w);
                     }
@@ -1163,14 +1462,387 @@ public static class YaraParser
                 }
 
                 case TokKind.Quoted:
-                    throw new YaraSkipException("comparaison de texte");
+                    _p++;
+                    return new TextConstExpr(System.Text.Encoding.UTF8.GetString(DecodeTextLiteral(t.Text[1..^1])));
 
                 default:
                     throw new FormatException("jeton inattendu : " + t.Text);
             }
         }
 
+        private int AnonymousOr(string name)
+        {
+            if (name.Length > 0)
+            {
+                return StringIndex("$" + name);
+            }
+
+            return _anonymous > 0 ? -1 : throw new YaraSkipException("référence de chaîne anonyme");
+        }
+
+        /// <summary>
+        /// « for any|all|none|N|N% of (ensemble) : ( corps ) » ou « for … i in (a..b | x, y, z) : ( corps ) ».
+        /// (« for … in pe.sections » et les variables multiples restent non pris en charge.)
+        /// </summary>
+        private YaraExpr ForLoop()
+        {
+            Quantifier q;
+            YaraExpr? n = null;
+            if (IsIdent("any") || IsIdent("all") || IsIdent("none"))
+            {
+                q = Next().Text switch { "any" => Quantifier.Any, "all" => Quantifier.All, _ => Quantifier.None };
+            }
+            else if (Cur.Kind == TokKind.Number)
+            {
+                n = new ConstExpr(Next().Value);
+                q = Quantifier.Number;
+                if (IsOp("%"))
+                {
+                    _p++;
+                    q = Quantifier.Percent;
+                }
+            }
+            else
+            {
+                throw new YaraSkipException("boucle for");
+            }
+
+            if (IsIdent("of"))
+            {
+                _p++;
+                int[] set = StringSet();
+                Expect(TokKind.Colon);
+                Expect(TokKind.LParen);
+                _anonymous++;
+                var body = Or();
+                _anonymous--;
+                Expect(TokKind.RParen);
+                return new ForOfExpr(q, n, set, body);
+            }
+
+            if (Cur.Kind != TokKind.Ident || _p + 1 >= _toks.Count || _toks[_p + 1] is not { Kind: TokKind.Ident, Text: "in" })
+            {
+                throw new YaraSkipException("boucle for");
+            }
+
+            string name = Next().Text;
+            _p++; // in
+            if (_vars.ContainsKey(name) || _vars.Count >= MaxLoopVariables)
+            {
+                throw new YaraSkipException("boucle for");
+            }
+
+            Expect(TokKind.LParen);
+            YaraExpr first = Or();
+            YaraExpr? from = null, to = null;
+            YaraExpr[]? values = null;
+            if (Cur.Kind == TokKind.DotDot)
+            {
+                _p++;
+                from = first;
+                to = Or();
+            }
+            else
+            {
+                var list = new List<YaraExpr> { first };
+                while (Cur.Kind == TokKind.Comma)
+                {
+                    _p++;
+                    list.Add(Or());
+                }
+
+                values = list.ToArray();
+            }
+
+            Expect(TokKind.RParen);
+            if (from is TextExpr || to is TextExpr || values?.Any(v => v is TextExpr) == true)
+            {
+                throw new YaraSkipException("boucle for sur des textes");
+            }
+
+            Expect(TokKind.Colon);
+            Expect(TokKind.LParen);
+            int slot = _vars.Count;
+            _vars[name] = slot;
+            var loopBody = Or();
+            _vars.Remove(name);
+            Expect(TokKind.RParen);
+            return new ForInExpr(q, n, slot, from, to, values, loopBody);
+        }
+
+        private static readonly Dictionary<string, long> PeConstants = new(StringComparer.Ordinal)
+        {
+            ["MACHINE_UNKNOWN"] = 0, ["MACHINE_I386"] = 0x14C, ["MACHINE_AMD64"] = 0x8664, ["MACHINE_ARM"] = 0x1C0, ["MACHINE_ARMNT"] = 0x1C4,
+            ["MACHINE_ARM64"] = 0xAA64, ["MACHINE_IA64"] = 0x200,
+            ["SUBSYSTEM_UNKNOWN"] = 0, ["SUBSYSTEM_NATIVE"] = 1, ["SUBSYSTEM_WINDOWS_GUI"] = 2, ["SUBSYSTEM_WINDOWS_CUI"] = 3, ["SUBSYSTEM_OS2_CUI"] = 5,
+            ["SUBSYSTEM_POSIX_CUI"] = 7, ["SUBSYSTEM_WINDOWS_CE_GUI"] = 9, ["SUBSYSTEM_EFI_APPLICATION"] = 10, ["SUBSYSTEM_EFI_BOOT_SERVICE_DRIVER"] = 11,
+            ["SUBSYSTEM_EFI_RUNTIME_DRIVER"] = 12, ["SUBSYSTEM_XBOX"] = 14, ["SUBSYSTEM_WINDOWS_BOOT_APPLICATION"] = 16,
+            ["RELOCS_STRIPPED"] = 0x1, ["EXECUTABLE_IMAGE"] = 0x2, ["LINE_NUMS_STRIPPED"] = 0x4, ["LOCAL_SYMS_STRIPPED"] = 0x8, ["AGGRESIVE_WS_TRIM"] = 0x10,
+            ["LARGE_ADDRESS_AWARE"] = 0x20, ["BYTES_REVERSED_LO"] = 0x80, ["MACHINE_32BIT"] = 0x100, ["DEBUG_STRIPPED"] = 0x200,
+            ["REMOVABLE_RUN_FROM_SWAP"] = 0x400, ["NET_RUN_FROM_SWAP"] = 0x800, ["SYSTEM"] = 0x1000, ["DLL"] = 0x2000, ["UP_SYSTEM_ONLY"] = 0x4000,
+            ["BYTES_REVERSED_HI"] = 0x8000,
+            ["SECTION_CNT_CODE"] = 0x20, ["SECTION_CNT_INITIALIZED_DATA"] = 0x40, ["SECTION_CNT_UNINITIALIZED_DATA"] = 0x80,
+            ["SECTION_MEM_DISCARDABLE"] = 0x02000000, ["SECTION_MEM_NOT_CACHED"] = 0x04000000, ["SECTION_MEM_NOT_PAGED"] = 0x08000000,
+            ["SECTION_MEM_SHARED"] = 0x10000000, ["SECTION_MEM_EXECUTE"] = 0x20000000, ["SECTION_MEM_READ"] = 0x40000000,
+            ["SECTION_MEM_WRITE"] = 0x80000000,
+            ["RESOURCE_TYPE_CURSOR"] = 1, ["RESOURCE_TYPE_BITMAP"] = 2, ["RESOURCE_TYPE_ICON"] = 3, ["RESOURCE_TYPE_MENU"] = 4,
+            ["RESOURCE_TYPE_DIALOG"] = 5, ["RESOURCE_TYPE_STRING"] = 6, ["RESOURCE_TYPE_FONTDIR"] = 7, ["RESOURCE_TYPE_FONT"] = 8,
+            ["RESOURCE_TYPE_ACCELERATOR"] = 9, ["RESOURCE_TYPE_RCDATA"] = 10, ["RESOURCE_TYPE_MESSAGETABLE"] = 11,
+            ["RESOURCE_TYPE_GROUP_CURSOR"] = 12, ["RESOURCE_TYPE_GROUP_ICON"] = 14, ["RESOURCE_TYPE_VERSION"] = 16,
+            ["RESOURCE_TYPE_DLGINCLUDE"] = 17, ["RESOURCE_TYPE_PLUGPLAY"] = 19, ["RESOURCE_TYPE_VXD"] = 20, ["RESOURCE_TYPE_ANICURSOR"] = 21,
+            ["RESOURCE_TYPE_ANIICON"] = 22, ["RESOURCE_TYPE_HTML"] = 23, ["RESOURCE_TYPE_MANIFEST"] = 24
+        };
+
+        private string QuotedText()
+        {
+            if (Cur.Kind != TokKind.Quoted)
+            {
+                throw new YaraSkipException("argument non pris en charge");
+            }
+
+            return System.Text.Encoding.UTF8.GetString(DecodeTextLiteral(Next().Text[1..^1]));
+        }
+
+        private void EmptyCall()
+        {
+            Expect(TokKind.LParen);
+            Expect(TokKind.RParen);
+        }
+
+        private YaraExpr Index()
+        {
+            Expect(TokKind.LBracket);
+            var index = Or();
+            Expect(TokKind.RBracket);
+            return index;
+        }
+
+        private string MemberName() => Cur.Kind == TokKind.Member ? Next().Text : throw new YaraSkipException("module pe");
+
+        /// <summary>Sous-ensemble du module pe (voir <see cref="YaraPe"/>) ; le reste fait ignorer la règle.</summary>
+        private YaraExpr PeMember(string m)
+        {
+            switch (m)
+            {
+                case "is_pe":
+                    return new PeIntExpr(_ => 1, zeroWhenNotPe: true);
+                case "is_dll":
+                    EmptyCall();
+                    return new PeIntExpr(p => p.IsDll ? 1 : 0);
+                case "is_32bit":
+                    EmptyCall();
+                    return new PeIntExpr(p => p.Is64 ? 0 : 1);
+                case "is_64bit":
+                    EmptyCall();
+                    return new PeIntExpr(p => p.Is64 ? 1 : 0);
+                case "machine":
+                    return new PeIntExpr(p => p.Machine);
+                case "characteristics":
+                    return new PeIntExpr(p => p.Characteristics);
+                case "subsystem":
+                    return new PeIntExpr(p => p.Subsystem);
+                case "timestamp":
+                    return new PeIntExpr(p => p.Timestamp);
+                case "entry_point":
+                    return new PeIntExpr(p => p.EntryPoint);
+                case "entry_point_raw":
+                    return new PeIntExpr(p => p.EntryPointRva);
+                case "image_base":
+                    return new PeIntExpr(p => (long)p.ImageBase);
+                case "number_of_sections":
+                    return new PeIntExpr(p => p.Sections.Count);
+                case "number_of_exports":
+                    return new PeIntExpr(p => p.ExportCount);
+                case "number_of_imports":
+                    return new PeIntExpr(p => p.NumberOfImportedDlls);
+                case "number_of_imported_functions":
+                    return new PeIntExpr(p => p.Imports.Count);
+                case "number_of_signatures":
+                    return new PeIntExpr(p => p.NumberOfSignatures);
+                case "overlay.offset":
+                    return new PeIntExpr(p => p.OverlayOffset);
+                case "overlay.size":
+                    return new PeIntExpr(p => p.OverlaySize);
+
+                case "number_of_resources":
+                    return new PeIntExpr(p => p.Resources.Count);
+                case "resources":
+                {
+                    var index = Index();
+                    string field = MemberName();
+                    Func<YaraPe, IReadOnlyList<YaraPe.Resource>> list = p => p.Resources;
+                    return field switch
+                    {
+                        "offset" => new PeListIntExpr<YaraPe.Resource>(list, index, r => r.Offset),
+                        "length" => new PeListIntExpr<YaraPe.Resource>(list, index, r => r.Length),
+                        "type" => new PeListIntExpr<YaraPe.Resource>(list, index, r => r.Type),
+                        "id" => new PeListIntExpr<YaraPe.Resource>(list, index, r => r.Id),
+                        "language" => new PeListIntExpr<YaraPe.Resource>(list, index, r => r.Language),
+                        "type_string" => new PeListTextExpr<YaraPe.Resource>(list, index, r => r.TypeString),
+                        "name_string" => new PeListTextExpr<YaraPe.Resource>(list, index, r => r.NameString),
+                        "language_string" => new PeListTextExpr<YaraPe.Resource>(list, index, r => r.LanguageString),
+                        _ => throw new YaraSkipException("module pe")
+                    };
+                }
+
+                case "signatures":
+                {
+                    var index = Index();
+                    string field = MemberName();
+                    Func<YaraPe, IReadOnlyList<YaraPe.Signature>> list = p => p.Signatures;
+                    return field switch
+                    {
+                        "issuer" => new PeListTextExpr<YaraPe.Signature>(list, index, s => s.Issuer),
+                        "subject" => new PeListTextExpr<YaraPe.Signature>(list, index, s => s.Subject),
+                        "serial" => new PeListTextExpr<YaraPe.Signature>(list, index, s => s.Serial),
+                        "thumbprint" => new PeListTextExpr<YaraPe.Signature>(list, index, s => s.Thumbprint),
+                        "algorithm" => new PeListTextExpr<YaraPe.Signature>(list, index, s => s.Algorithm),
+                        "not_before" => new PeListIntExpr<YaraPe.Signature>(list, index, s => s.NotBefore),
+                        "not_after" => new PeListIntExpr<YaraPe.Signature>(list, index, s => s.NotAfter),
+                        "version" => new PeListIntExpr<YaraPe.Signature>(list, index, s => s.Version),
+                        _ => throw new YaraSkipException("module pe")
+                    };
+                }
+
+                case "rich_signature.toolid" or "rich_signature.version":
+                {
+                    Expect(TokKind.LParen);
+                    var first = Or();
+                    YaraExpr? second = null;
+                    if (Cur.Kind == TokKind.Comma)
+                    {
+                        _p++;
+                        second = Or();
+                    }
+
+                    Expect(TokKind.RParen);
+                    return new PeRichExpr(first, second, versionFirst: m.EndsWith("version", StringComparison.Ordinal));
+                }
+
+                case "rich_signature.length":
+                    return new PeIntExpr(p => p.RichClearData?.Length ?? YaraScanContext.Undefined);
+                case "rich_signature.offset":
+                    return new PeIntExpr(p => p.RichOffset);
+                case "rich_signature.key":
+                    return new PeIntExpr(p => p.RichKey);
+                case "rich_signature.clear_data":
+                    return new PeTextExpr(p => p.RichClearData is null ? null : System.Text.Encoding.Latin1.GetString(p.RichClearData));
+                case "dll_name":
+                    return new PeTextExpr(p => p.DllName);
+                case "pdb_path":
+                    return new PeTextExpr(p => p.PdbPath);
+                case "imphash":
+                    EmptyCall();
+                    return new PeTextExpr(p => p.Imphash());
+                case "imports":
+                {
+                    Expect(TokKind.LParen);
+                    string dll = QuotedText();
+                    string? function = null;
+                    int ordinal = -1;
+                    if (Cur.Kind == TokKind.Comma)
+                    {
+                        _p++;
+                        if (Cur.Kind == TokKind.Number)
+                        {
+                            ordinal = (int)Next().Value;
+                        }
+                        else
+                        {
+                            function = QuotedText();
+                        }
+                    }
+
+                    Expect(TokKind.RParen);
+                    return new PeImportsExpr(dll, function, ordinal);
+                }
+
+                case "exports":
+                {
+                    Expect(TokKind.LParen);
+                    var export = Cur.Kind == TokKind.Quoted ? new PeExportsExpr(QuotedText(), null) : new PeExportsExpr(null, Or());
+                    Expect(TokKind.RParen);
+                    return export;
+                }
+
+                case "sections":
+                {
+                    var index = Index();
+                    return MemberName() switch
+                    {
+                        "name" => new PeSectionNameExpr(index),
+                        "virtual_address" => new PeSectionIntExpr(index, s => s.VirtualAddress),
+                        "virtual_size" => new PeSectionIntExpr(index, s => s.VirtualSize),
+                        "raw_data_offset" => new PeSectionIntExpr(index, s => s.RawOffset),
+                        "raw_data_size" => new PeSectionIntExpr(index, s => s.RawSize),
+                        "characteristics" => new PeSectionIntExpr(index, s => s.Characteristics),
+                        _ => throw new YaraSkipException("module pe")
+                    };
+                }
+
+                case "version_info":
+                {
+                    Expect(TokKind.LBracket);
+                    string key = QuotedText();
+                    Expect(TokKind.RBracket);
+                    return new PeTextExpr(p => p.VersionInfo.GetValueOrDefault(key));
+                }
+
+                case "rva_to_offset":
+                {
+                    Expect(TokKind.LParen);
+                    var rva = Or();
+                    Expect(TokKind.RParen);
+                    return new PeRvaExpr(rva);
+                }
+
+                case "section_index":
+                {
+                    Expect(TokKind.LParen);
+                    string name = QuotedText();
+                    Expect(TokKind.RParen);
+                    return new PeSectionIndexExpr(name);
+                }
+            }
+
+            return PeConstants.TryGetValue(m, out long constant) ? new ConstExpr(constant) : throw new YaraSkipException("module pe");
+        }
+
+        /// <summary>hash.md5 / sha1 / sha256 (offset, taille) → texte ; hash.crc32 (offset, taille) → nombre.</summary>
+        private YaraExpr HashFunction(string f)
+        {
+            if (f is not ("md5" or "sha1" or "sha256" or "crc32"))
+            {
+                throw new YaraSkipException("module hash");
+            }
+
+            Expect(TokKind.LParen);
+            var offset = Or();
+            if (offset is TextExpr text && Cur.Kind == TokKind.RParen)
+            {
+                _p++;
+                return f == "crc32" ? throw new YaraSkipException("module hash") : new HashOfTextExpr(f, text);
+            }
+
+            Expect(TokKind.Comma);
+            var size = Or();
+            Expect(TokKind.RParen);
+            return f == "crc32" ? new HashCrcExpr(offset, size) : new HashTextExpr(f, offset, size);
+        }
+
         private YaraExpr Of(Quantifier quantifier, YaraExpr? number)
+        {
+            int[] set = StringSet();
+            if (IsIdent("in") || IsIdent("at"))
+            {
+                throw new YaraSkipException("quantificateur positionnel");
+            }
+
+            return new OfExpr(quantifier, number, set);
+        }
+
+        /// <summary>« them » ou « ($a, $b*, …) » ; jamais vide.</summary>
+        private int[] StringSet()
         {
             int[] set;
             if (IsIdent("them"))
@@ -1213,17 +1885,12 @@ public static class YaraParser
                 set = items.Distinct().ToArray();
             }
 
-            if (IsIdent("in") || IsIdent("at"))
-            {
-                throw new YaraSkipException("quantificateur positionnel");
-            }
-
             if (set.Length == 0)
             {
                 throw new YaraSkipException("ensemble de chaînes vide");
             }
 
-            return new OfExpr(quantifier, number, set);
+            return set;
         }
 
         private int StringIndex(string id)
@@ -1344,6 +2011,33 @@ public static class YaraParser
                     continue;
                 }
 
+                if (c == '/' && toks.Count > 0 && toks[^1] is { Kind: TokKind.Ident, Text: "matches" })
+                {
+                    // « filename matches /…/is » : expression régulière appliquée à un texte (pas au contenu du fichier).
+                    int st = ++i;
+                    while (i < s.Length && s[i] != '/')
+                    {
+                        i += s[i] == '\\' ? 2 : 1;
+                    }
+
+                    if (i >= s.Length)
+                    {
+                        throw new FormatException("expression régulière non terminée");
+                    }
+
+                    string pattern = s.Substring(st, i - st);
+                    i++;
+                    long flags = 0;
+                    while (i < s.Length && s[i] is 'i' or 's')
+                    {
+                        flags |= s[i] == 'i' ? 1L : 2L;
+                        i++;
+                    }
+
+                    toks.Add(new Tok(TokKind.Regex, pattern, flags));
+                    continue;
+                }
+
                 if (c == '/')
                 {
                     throw new YaraSkipException("expression régulière");
@@ -1353,6 +2047,31 @@ public static class YaraParser
                 {
                     toks.Add(new Tok(TokKind.DotDot, ".."));
                     i += 2;
+                    continue;
+                }
+
+                // « pe.sections[0].name », « pe.sections [ i ] . name » : membre après un indice ou un appel.
+                if (c == '.' && toks.Count > 0 && toks[^1].Kind is TokKind.RBracket or TokKind.RParen)
+                {
+                    int j = i + 1;
+                    while (j < s.Length && char.IsWhiteSpace(s[j]))
+                    {
+                        j++;
+                    }
+
+                    if (j >= s.Length || !(char.IsAsciiLetter(s[j]) || s[j] == '_'))
+                    {
+                        throw new YaraSkipException("caractère non pris en charge '.'");
+                    }
+
+                    i = j;
+                    int st = i;
+                    while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] == '_'))
+                    {
+                        i++;
+                    }
+
+                    toks.Add(new Tok(TokKind.Member, s.Substring(st, i - st)));
                     continue;
                 }
 
@@ -1380,6 +2099,9 @@ public static class YaraParser
                         break;
                     case ',':
                         toks.Add(new Tok(TokKind.Comma, ","));
+                        break;
+                    case ':':
+                        toks.Add(new Tok(TokKind.Colon, ":"));
                         break;
                     case '<' or '>' or '+' or '-' or '*' or '\\' or '%' or '&' or '|' or '^' or '~':
                         toks.Add(new Tok(TokKind.Op, c.ToString()));

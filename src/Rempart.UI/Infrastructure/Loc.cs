@@ -137,12 +137,24 @@ public static class Loc
         int colon = french.IndexOf(" : ", StringComparison.Ordinal);
         if (colon > 0 && Dictionary.TryGetValue(french[..colon] + " : {0}", out var pattern))
         {
-            return string.Format(Culture, pattern, french[(colon + 3)..]);
+            return string.Format(Culture, pattern, Translate(french[(colon + 3)..], data: true));
+        }
+
+        // « cmd.exe : description » (indices du fil d'attaque) : le nom du programme reste, la description est traduite.
+        if (colon > 0 && french.IndexOf(' ') == colon && french[..colon].Contains('.') && !french.Contains(" · ", StringComparison.Ordinal))
+        {
+            return french[..(colon + 3)] + Translate(french[(colon + 3)..], data: true);
         }
 
         if (MatchPattern(french) is { } composed)
         {
             return composed;
+        }
+
+        // Morceaux enchaînés par « · » (avis du modèle de détection puis ses raisons) : chacun traduit à son tour.
+        if (french.Contains(" · ", StringComparison.Ordinal))
+        {
+            return string.Join(" · ", french.Split(" · ").Select(part => Translate(part, data)));
         }
 
         if (!data || LooksFrench.IsMatch(french))
@@ -225,6 +237,8 @@ public static class Loc
                 // Valeur elle-même française (« 6 leurres », nom d'un mode) : traduite à son tour, plus courte, donc sans boucle.
                 values[i] = Dictionary.TryGetValue(value, out var english) ? english
                     : value.Length < text.Length && MatchPattern(value) is { } inner ? inner
+                    : value.Length < text.Length && value.Contains(" · ", StringComparison.Ordinal) ? Translate(value, data: true)
+                    : TranslateList(value) is { } list ? list
                     : value.Replace("« ", "“").Replace(" »", "”");
             }
 
@@ -239,6 +253,29 @@ public static class Loc
         }
 
         return null;
+    }
+
+    /// <summary>Énumération « a, b, c » (raisons du modèle de détection…) : chaque élément connu est traduit, les autres restent.</summary>
+    private static string? TranslateList(string value)
+    {
+        if (!value.Contains(", ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        bool changed = false;
+        var parts = value.Split(", ");
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string? english = Dictionary.TryGetValue(parts[i], out var known) ? known : MatchPattern(parts[i]);
+            if (english is not null)
+            {
+                parts[i] = english;
+                changed = true;
+            }
+        }
+
+        return changed ? string.Join(", ", parts) : null;
     }
 
     private static Dictionary<string, List<Composed>> BuildPatterns()

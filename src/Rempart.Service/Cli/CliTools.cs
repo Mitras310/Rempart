@@ -24,6 +24,12 @@ public static class CliTools
     /// <summary>--no-yara : analyse sans les règles YARA (mesures de performance comparatives).</summary>
     public static bool DisableYara { get; set; }
 
+    /// <summary>--no-brain : analyses sans le cerveau « programmes » (pour mesurer ce qu'il apporte).</summary>
+    public static bool DisableBrain { get; set; }
+
+    /// <summary>--brain-model : modèle du labo à utiliser à la place du modèle intégré.</summary>
+    public static string? BrainModel { get; set; }
+
     /// <summary>--limit N : n'analyse que les N premiers fichiers (mesures rapides).</summary>
     public static int FileLimit { get; set; }
 
@@ -42,7 +48,7 @@ public static class CliTools
         return dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static ScanEngine CreateEngine(bool quiet = false)
+    internal static ScanEngine CreateEngine(bool quiet = false)
     {
         var exclusions = new ExclusionManager(storePath: null);
         var signatures = new SignatureDatabase();
@@ -59,6 +65,14 @@ public static class CliTools
         if (!quiet && engine.Yara.RuleCount > 0)
         {
             Console.WriteLine($"(moteur YARA : {engine.Yara.RuleCount} règles chargées en {sw.Elapsed.TotalSeconds:F1} s)");
+        }
+
+        engine.Brain = DisableBrain ? Rempart.Core.Engine.Ml.ProgramBrain.Empty
+            : BrainModel is not null ? Rempart.Core.Engine.Ml.ProgramBrain.LoadFile(BrainModel)
+            : Rempart.Core.Engine.Ml.ProgramBrain.LoadEmbedded();
+        if (!quiet && engine.Brain.IsLoaded)
+        {
+            Console.WriteLine($"(cerveau « programmes » : {(engine.Brain.Version.Length > 0 ? engine.Brain.Version : "modèle du labo")})");
         }
 
         return engine;
@@ -358,6 +372,159 @@ public static class CliTools
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool VirtualFree(IntPtr lpAddress, UIntPtr dwSize, uint dwFreeType);
 
+    /// <summary>
+    /// Caractéristiques EMBER2024 (cerveau de Rempart) de chaque fichier d'une liste (un chemin par ligne) :
+    /// n lignes de 2 568 float32, une ligne de NaN si le fichier est illisible. Sert à vérifier que Rempart
+    /// calcule exactement les mêmes nombres que l'outil des chercheurs (E:\RempartLab\ml\outils\ml_ref.py).
+    /// </summary>
+    /// <summary>
+    /// Contenu d'une boîte (.zip, .iso, .img, .msi, .cab) tel que le moteur le lit : empreinte SHA-256, taille, chemin.
+    /// Avec un dossier de sortie, les flux bruts d'un .msi y sont écrits (pour comparer avec expand.exe).
+    /// </summary>
+    public static int Box(string path, string? rawDir)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        using var fs = File.OpenRead(path);
+        if (rawDir is not null)
+        {
+            Directory.CreateDirectory(rawDir);
+            foreach (var (name, data) in Rempart.Core.Engine.Containers.ContainerReader.RawStreams(fs))
+            {
+                string safe = string.Concat(name.Select(c => c < 0x20 || Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                File.WriteAllBytes(Path.Combine(rawDir, safe), data);
+                Console.WriteLine($"{data.Length,10} {safe}");
+            }
+
+            return 0;
+        }
+
+        var watch = Stopwatch.StartNew();
+        using var box = Rempart.Core.Engine.Containers.ContainerReader.Open(fs);
+        if (box is null)
+        {
+            Console.WriteLine("Boîte non reconnue.");
+            return 1;
+        }
+
+        Console.WriteLine($"Format : {box.Format}");
+        int count = 0;
+        int failed = 0;
+        long bytes = 0;
+        foreach (var entry in box.Entries)
+        {
+            count++;
+            try
+            {
+                byte[] data = entry.Read();
+                bytes += data.Length;
+                string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).ToLowerInvariant();
+                Console.WriteLine($"{hash} {data.Length,10} {entry.FullName}{(data.Length != entry.Length ? $"  (taille annoncée {entry.Length})" : "")}");
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                Console.WriteLine($"{"ÉCHEC",-64} {entry.Length,10} {entry.FullName} : {ex.Message}");
+            }
+        }
+
+        Console.WriteLine($"{count} fichier(s), {failed} échec(s), {bytes / 1048576.0:F1} Mo en {watch.Elapsed.TotalSeconds:F2} s");
+        return failed == 0 ? 0 : 1;
+    }
+
+    public static int MlFeatures(string listFile, string outFile)
+    {
+        string[] paths = [.. File.ReadAllLines(listFile).Select(l => l.Trim()).Where(l => l.Length > 0)];
+        var watch = Stopwatch.StartNew();
+        int ok = 0;
+        int threads = int.TryParse(Environment.GetEnvironmentVariable("REMPART_ML_THREADS"), out int n) && n > 0 ? n : 1;
+        using (FileStream output = File.Create(outFile))
+        {
+            // Par paquets : extraits en parallèle (REMPART_ML_THREADS), écrits dans l'ordre de la liste.
+            const int batch = 256;
+            var vectors = new float[batch][];
+            for (int start = 0; start < paths.Length; start += batch)
+            {
+                int count = Math.Min(batch, paths.Length - start);
+                Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = threads }, k =>
+                {
+                    string path = paths[start + k];
+                    float[] vector;
+                    try
+                    {
+                        vector = Rempart.Core.Engine.Ml.EmberFeatures.Extract(File.ReadAllBytes(path));
+                        Interlocked.Increment(ref ok);
+                        if (Environment.GetEnvironmentVariable("REMPART_ML_DEBUG") == "1" && Rempart.Core.Engine.Ml.EmberFeatures.LastSignatureError is { } error)
+                        {
+                            Console.Error.WriteLine($"signature illisible {path} : {error}");
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                    {
+                        Console.Error.WriteLine($"échec {path} : {ex.Message}");
+                        vector = new float[Rempart.Core.Engine.Ml.EmberFeatures.Dim];
+                        Array.Fill(vector, float.NaN);
+                    }
+
+                    vectors[k] = vector;
+                });
+                for (int k = 0; k < count; k++)
+                {
+                    output.Write(MemoryMarshal.AsBytes(vectors[k].AsSpan()));
+                }
+            }
+        }
+
+        Console.WriteLine($"{ok}/{paths.Length} vecteurs en {watch.Elapsed.TotalSeconds:F1} s : {outFile}");
+        return 0;
+    }
+
+    /// <summary>
+    /// Score du cerveau (modèle LightGBM texte) pour des vecteurs déjà calculés (.bin de float32) ou une liste de
+    /// fichiers : une ligne « probabilité score_brut » par entrée (format aller-retour, pour comparer avec Python).
+    /// Avec --explain (liste de fichiers), les 6 caractéristiques qui ont le plus pesé.
+    /// </summary>
+    public static int MlScore(string input, string modelFile, string outFile, bool explain)
+    {
+        var model = Rempart.Core.Engine.Ml.EmberModel.Load(modelFile);
+        int dim = Rempart.Core.Engine.Ml.EmberFeatures.Dim;
+        var watch = Stopwatch.StartNew();
+        var lines = new List<string>();
+        var contributions = new double[model.FeatureCount];
+        if (input.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+        {
+            float[] all = MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(input)).ToArray();
+            for (int row = 0; row + dim <= all.Length; row += dim)
+            {
+                double raw = model.PredictRaw(all.AsSpan(row, dim));
+                lines.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{model.Sigmoid(raw):R} {raw:R}"));
+            }
+        }
+        else
+        {
+            foreach (string path in File.ReadAllLines(input).Select(l => l.Trim()).Where(l => l.Length > 0))
+            {
+                float[] vector = Rempart.Core.Engine.Ml.EmberFeatures.Extract(File.ReadAllBytes(path));
+                double raw = model.PredictRaw(vector);
+                lines.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{model.Sigmoid(raw):R} {raw:R} {path}"));
+                if (explain)
+                {
+                    model.Explain(vector, contributions);
+                    bool malicious = raw > 0;
+                    foreach (var reason in Rempart.Core.Engine.Ml.EmberExplainer.Explain(File.ReadAllBytes(path), vector, contributions,
+                                 towardMalicious: malicious))
+                    {
+                        lines.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                            $"    {(malicious ? "+" : "-")}{reason.Weight:0.00} {reason.Text}"));
+                    }
+                }
+            }
+        }
+
+        File.WriteAllLines(outFile, lines);
+        Console.WriteLine($"{lines.Count} lignes en {watch.Elapsed.TotalSeconds:F1} s ({model.TreeCount} arbres) : {outFile}");
+        return 0;
+    }
+
     public static int YaraStats(string? profileFile)
     {
         Console.OutputEncoding = Encoding.UTF8;
@@ -373,8 +540,16 @@ public static class CliTools
             }
 
             var t = Stopwatch.StartNew();
+            YaraEngine.RegexProfile = new Dictionary<int, (long Ticks, int Calls)>();
             var findings = yara.Scan(data, data.Length, data.Length, null, FileKind.PE);
             Console.WriteLine($"Analyse YARA de {Path.GetFileName(profileFile)} ({data.Length / 1048576.0:F1} Mo) : {t.ElapsedMilliseconds} ms, {findings.Count} règle(s)");
+            foreach (var (index, (ticks, calls)) in YaraEngine.RegexProfile.OrderByDescending(p => p.Value.Ticks).Take(15))
+            {
+                var (rule, id) = yara.DescribeString(index);
+                Console.WriteLine($"   expression régulière : {ticks * 1000.0 / Stopwatch.Frequency,8:F1} ms, {calls,7} vérifications  {rule} {id}");
+            }
+
+            YaraEngine.RegexProfile = null;
             t.Restart();
             var profile = yara.ProfileAtoms(data);
             Console.WriteLine($"Passage seul de l'automate : {t.ElapsedMilliseconds} ms");
@@ -401,14 +576,29 @@ public static class CliTools
         return 0;
     }
 
+    /// <summary>
+    /// Tableau des scores de chaque fichier analysé (empreinte, score final, score brut…), pour le contrôle de non-régression
+    /// des règles (scripts\marge-sains.ps1) : séparateur tabulation, une ligne par fichier.
+    /// </summary>
+    public static string? ScoresOut { get; set; }
+
     public static int Scan(string target, bool allFiles)
     {
         Console.OutputEncoding = Encoding.UTF8;
         var engine = CreateEngine();
         var (maliciousThreshold, suspiciousThreshold) = new AppSettings { Sensitivity = Sensitivity }.Thresholds;
-        var options = new ScanOptions { UseCache = false, MaliciousThreshold = maliciousThreshold, SuspiciousThreshold = suspiciousThreshold };
+        var options = new ScanOptions
+        {
+            UseCache = false, MaliciousThreshold = maliciousThreshold, SuspiciousThreshold = suspiciousThreshold,
+            OpenInstalledPackages = Environment.GetEnvironmentVariable("REMPART_OPEN_PACKAGES") == "1"
+        };
         var files = new List<string>();
-        if (File.Exists(target))
+        if (target.StartsWith('@') && File.Exists(target[1..]))
+        {
+            // Liste de fichiers (un chemin par ligne) : mesures sur un ensemble choisi (programmes sains du PC…).
+            files.AddRange(File.ReadAllLines(target[1..]).Select(l => l.Trim()).Where(l => l.Length > 0 && File.Exists(l)));
+        }
+        else if (File.Exists(target))
         {
             files.Add(Path.GetFullPath(target));
         }
@@ -434,6 +624,11 @@ public static class CliTools
         long bytes = 0;
         var slowest = new List<(double Ms, long Size, string Path)>();
         var yaraHits = new Dictionary<string, (int Count, string Example)>(StringComparer.Ordinal);
+        var brainHits = new Dictionary<string, (int Count, string Example)>(StringComparer.Ordinal);
+        int brainJudged = 0;
+        var scores = new List<ScanResult>();
+        using var table = ScoresOut is null ? null : new StreamWriter(ScoresOut, append: false, new UTF8Encoding(false));
+        table?.WriteLine("#sha256\tfinal\tbrut\tconfiance\tverdict\tindices\tchemin");
         foreach (string file in files)
         {
             var one = Stopwatch.StartNew();
@@ -442,9 +637,31 @@ public static class CliTools
             long size = r.Size;
             bytes += size;
             slowest.Add((ms, size, file));
+            if (table is not null)
+            {
+                string clues = string.Join(",", r.Findings.Take(4).Select(f => $"{f.RuleId}:{f.Score}"));
+                table.WriteLine($"{r.Sha256 ?? "-"}\t{r.Score}\t{r.RawScore}\t{r.Trust}\t{r.Verdict}\t{clues}\t{file}");
+            }
+
+            if (r.Score > 0 || r.RawScore > 0)
+            {
+                r.Findings = r.Findings.Take(4).ToList();
+                scores.Add(r);
+            }
             foreach (var f in r.Findings.Where(f => f.RuleId.StartsWith("YARA.", StringComparison.Ordinal)))
             {
                 yaraHits[f.RuleId] = yaraHits.TryGetValue(f.RuleId, out var h) ? (h.Count + 1, h.Example) : (1, file);
+            }
+
+            if (r.BrainProbability is not null)
+            {
+                brainJudged++;
+            }
+
+            foreach (var f in r.Findings.Where(f => f.RuleId == Rempart.Core.Engine.Ml.ProgramBrain.RuleId))
+            {
+                string key = $"{f.Name} (+{f.Score}) → {r.Verdict}";
+                brainHits[key] = brainHits.TryGetValue(key, out var h) ? (h.Count + 1, h.Example) : (1, file);
             }
             if (files.Count == 1 || r.IsThreat || r.Error is not null)
             {
@@ -466,6 +683,37 @@ public static class CliTools
             foreach (var (ms, size, path) in slowest.OrderByDescending(s => s.Ms).Take(12))
             {
                 Console.WriteLine($"   {ms,8:F0} ms  {size / 1048576.0,7:F1} Mo  {path}");
+            }
+        }
+
+        if (engine.Brain.IsLoaded)
+        {
+            Console.WriteLine($"Modèle de détection : {brainJudged} programme(s) jugé(s) ; avis donnés (et verdict final du fichier) :");
+            foreach (var (key, (count, example)) in brainHits.OrderByDescending(p => p.Value.Count))
+            {
+                Console.WriteLine($"   {count,5} × {key}   ex. {example}");
+            }
+        }
+
+        if (files.Count > 1)
+        {
+            // Marge : score le plus haut atteint par un fichier, signalé ou non, avant et après les réductions de confiance.
+            Console.WriteLine($"Seuils : suspect {suspiciousThreshold}, malveillant {maliciousThreshold}. " +
+                              $"Fichiers avec un score : {scores.Count(s => s.Score > 0)} (final), {scores.Count(s => s.RawScore > 0)} (brut).");
+            foreach (int floor in new[] { 20, 30, 40, 45, 50, 80 })
+            {
+                Console.WriteLine($"   score final ≥ {floor,2} : {scores.Count(s => s.Score >= floor),6}    score brut ≥ {floor,2} : {scores.Count(s => s.RawScore >= floor),6}");
+            }
+
+            foreach (var (title, key) in new (string, Func<ScanResult, int>)[] { ("finaux", s => s.Score), ("bruts", s => s.RawScore) })
+            {
+                Console.WriteLine($"Scores {title} les plus hauts :");
+                foreach (var s in scores.OrderByDescending(key).ThenByDescending(s => s.RawScore).Take(12))
+                {
+                    string clues = string.Join(", ", s.Findings.Select(f => $"{f.RuleId} {f.Score}"));
+                    Console.WriteLine($"   final {s.Score,3}  brut {s.RawScore,3}  {s.Trust,-10} {s.Path}");
+                    Console.WriteLine($"            {clues}");
+                }
             }
         }
 
@@ -947,6 +1195,7 @@ public static class CliTools
         // Outils détournés, transferts ordinaires, usages normaux, forteresse.
         Console.WriteLine();
         ToolTests.Run(engine, options, Truth);
+        StoryTests.Run(engine, Truth, verbose: false);
         MonitorTests.Run(Truth);
         HardeningTests.Run(engine, options, Truth);
         FirewallTests.Run(Truth);
@@ -1015,12 +1264,12 @@ public static class CliTools
                     Rempart_Test_Base and #c >= 3 and @c[1] < 100 and not $c at 0
             }
 
-            rule Rempart_Test_Regex_Ignored
+            rule Rempart_Test_Unsupported_Ignored
             {
                 strings:
-                    $r = /abc[0-9]+/
+                    $r = "abcdef"
                 condition:
-                    $r
+                    $r and filetype == "pe"
             }
             """;
 
@@ -1060,5 +1309,223 @@ public static class CliTools
             v => v == Verdict.Malicious, "Malicious");
         check("YARA : mots entiers insuffisants → règle non déclenchée", Matches(fewWords, "Rempart_Test_Reference") ? Verdict.Malicious : Verdict.Clean, 0,
             v => v == Verdict.Clean, "Clean");
+
+        // Variables externes « filename / filepath / extension » (règles de signature-base écrites pour THOR).
+        const string names = """
+            rule Rempart_Test_Filename
+            {
+                strings:
+                    $a = "rempart-nom-essai"
+                condition:
+                    $a and not filename icontains "legitime" and filepath contains "\\Temp" and extension == ".exe" and filename matches /^outil[0-9]+\./i
+            }
+            """;
+        var named = YaraEngine.Load(new[] { ("noms.yar", names) });
+        byte[] body = Encoding.ASCII.GetBytes("xx rempart-nom-essai xx");
+        bool Named(string path) => named.Scan(body, body.Length, body.Length, null, FileKind.PE, path).Any(f => f.RuleId == "YARA.Rempart_Test_Filename");
+        check("YARA : nom, chemin et extension du fichier (règle compilée)", named.RuleCount == 1 ? Verdict.Clean : Verdict.Suspicious, named.RuleCount,
+            v => v == Verdict.Clean, "Clean");
+        check("YARA : filename / filepath / extension / matches", Named(@"C:\Users\x\AppData\Local\Temp\OUTIL42.exe") ? Verdict.Malicious : Verdict.Clean, 75,
+            v => v == Verdict.Malicious, "Malicious");
+        check("YARA : exclusion « not filename icontains » respectée", Named(@"C:\Users\x\AppData\Local\Temp\outil42-legitime.exe") ? Verdict.Malicious : Verdict.Clean, 0,
+            v => v == Verdict.Clean, "Clean");
+        check("YARA : autre dossier → règle non déclenchée", Named(@"C:\Program Files\Essai\outil42.exe") ? Verdict.Malicious : Verdict.Clean, 0,
+            v => v == Verdict.Clean, "Clean");
+
+        // Boucles « for … of » (chaîne en cours : $, #, @) et « for … in » (variable).
+        const string loops = """
+            rule Rempart_Test_ForOf
+            {
+                strings:
+                    $k1 = "clef-alpha"
+                    $k2 = "clef-beta"
+                condition:
+                    for all of ($k*) : ( # >= 2 and @ < 200 )
+            }
+
+            rule Rempart_Test_ForIn
+            {
+                strings:
+                    $m = "MARQUE"
+                condition:
+                    for any i in (1..#m) : ( uint8(@m[i] + 6) == 0x21 )
+            }
+            """;
+        var looped = YaraEngine.Load(new[] { ("boucles.yar", loops) });
+        bool Loop(string text, string rule)
+        {
+            byte[] d = Encoding.ASCII.GetBytes(text);
+            return looped.Scan(d, d.Length, d.Length, null, FileKind.PE).Any(f => f.RuleId == "YARA." + rule);
+        }
+
+        check("YARA : boucles for (2 règles compilées)", looped.RuleCount == 2 ? Verdict.Clean : Verdict.Suspicious, looped.RuleCount, v => v == Verdict.Clean, "Clean");
+        check("YARA : for all of ($k*) : ( # et @ de chaque chaîne )",
+            Loop("clef-alpha clef-beta clef-alpha clef-beta", "Rempart_Test_ForOf") ? Verdict.Malicious : Verdict.Clean, 75, v => v == Verdict.Malicious, "Malicious");
+        check("YARA : for all of → une chaîne trop rare, non déclenchée",
+            Loop("clef-alpha clef-beta clef-alpha", "Rempart_Test_ForOf") ? Verdict.Malicious : Verdict.Clean, 0, v => v == Verdict.Clean, "Clean");
+        check("YARA : for any i in (1..#m) : ( uint8(@m[i] + 6) )",
+            Loop("MARQUE? MARQUE! fin", "Rempart_Test_ForIn") ? Verdict.Malicious : Verdict.Clean, 75, v => v == Verdict.Malicious, "Malicious");
+        check("YARA : for any i in → aucune occurrence ne convient",
+            Loop("MARQUE? MARQUE. fin", "Rempart_Test_ForIn") ? Verdict.Malicious : Verdict.Clean, 0, v => v == Verdict.Clean, "Clean");
+
+        // Chaînes en expression régulière : atome (texte fixe obligatoire) puis expression évaluée autour.
+        const string regexes = """
+            rule Rempart_Test_Regex
+            {
+                strings:
+                    $url = /https?:\/\/[a-z0-9.\-]{3,40}\/gate\.php/
+                    $tag = /ReMpArT-[0-9]{2,4}x/i
+                condition:
+                    $url and $tag
+            }
+            """;
+        var rx = YaraEngine.Load(new[] { ("regex.yar", regexes) });
+        bool Rx(string text)
+        {
+            byte[] d = Encoding.ASCII.GetBytes(text);
+            return rx.Scan(d, d.Length, d.Length, null, FileKind.PE).Any(f => f.RuleId == "YARA.Rempart_Test_Regex");
+        }
+
+        check("YARA : expressions régulières compilées", rx.RuleCount == 1 ? Verdict.Clean : Verdict.Suspicious, rx.RuleCount, v => v == Verdict.Clean, "Clean");
+        check("YARA : expressions régulières (adresse + marque sans casse)",
+            Rx("... http://serveur.exemple.invalid/gate.php ... rempart-123X ...") ? Verdict.Malicious : Verdict.Clean, 75, v => v == Verdict.Malicious, "Malicious");
+        check("YARA : expression régulière non satisfaite (nom d'hôte trop court)",
+            Rx("... http://ab/gate.php ... rempart-123X ...") ? Verdict.Malicious : Verdict.Clean, 0, v => v == Verdict.Clean, "Clean");
+
+        // Expression régulière sur du texte UTF-16 (« wide »), très courant dans les programmes Windows.
+        var rxWide = YaraEngine.Load(new[] { ("wide.yar", "rule Rempart_Test_RegexWide { strings: $w = /RempartLarge-[0-9]{3}x/ wide condition: $w }") });
+        bool RxWide(string text)
+        {
+            byte[] d = Encoding.ASCII.GetBytes("debut ").Concat(Encoding.Unicode.GetBytes(text)).Concat(Encoding.ASCII.GetBytes(" fin")).ToArray();
+            return rxWide.Scan(d, d.Length, d.Length, null, FileKind.PE).Any(f => f.RuleId == "YARA.Rempart_Test_RegexWide");
+        }
+
+        check("YARA : expression régulière sur texte UTF-16 trouvée", rxWide.RuleCount == 1 && RxWide("abc RempartLarge-123x def") ? Verdict.Malicious : Verdict.Clean,
+            75, v => v == Verdict.Malicious, "Malicious");
+        check("YARA : expression régulière UTF-16 non satisfaite", RxWide("abc RempartLarge-12x def") ? Verdict.Malicious : Verdict.Clean, 0,
+            v => v == Verdict.Clean, "Clean");
+
+        // Texte caché par encodage base64 ou brouillé par xor (adresses et commandes des vrais virus).
+        const string encodedRules = """
+            rule Rempart_Test_Base64 { strings: $b = "Rempart-marqueur-cache" base64 condition: $b }
+            rule Rempart_Test_Xor { strings: $x = "Rempart-marqueur-xor" xor(0x01-0xff) condition: $x }
+            """;
+        var encEngine = YaraEngine.Load(new[] { ("enc.yar", encodedRules) });
+        HashSet<string> Enc(byte[] d) => encEngine.Scan(d, d.Length, d.Length, null, FileKind.PE).Select(f => f.RuleId).ToHashSet();
+        check("YARA : modificateurs base64 et xor (2 règles compilées)", encEngine.RuleCount == 2 ? Verdict.Clean : Verdict.Suspicious, encEngine.RuleCount,
+            v => v == Verdict.Clean, "Clean");
+        bool allShifts = true;
+        for (int shift = 0; shift < 3; shift++)
+        {
+            string b64 = Convert.ToBase64String(Encoding.ASCII.GetBytes(new string('x', shift) + "Rempart-marqueur-cache" + "fin"));
+            allShifts &= Enc(Encoding.ASCII.GetBytes("debut " + b64 + " fin")).Contains("YARA.Rempart_Test_Base64");
+        }
+
+        check("YARA : texte encodé en base64 trouvé (3 décalages possibles)", allShifts ? Verdict.Malicious : Verdict.Clean, 75,
+            v => v == Verdict.Malicious, "Malicious");
+        byte[] xored = Encoding.ASCII.GetBytes("Rempart-marqueur-xor").Select(b => (byte)(b ^ 0x5A)).ToArray();
+        byte[] xorData = Encoding.ASCII.GetBytes("debut ").Concat(xored).Concat(Encoding.ASCII.GetBytes(" fin")).ToArray();
+        check("YARA : texte brouillé par xor (clé 0x5A) trouvé", Enc(xorData).Contains("YARA.Rempart_Test_Xor") ? Verdict.Malicious : Verdict.Clean, 75,
+            v => v == Verdict.Malicious, "Malicious");
+        check("YARA : xor(0x01-0xff) ignore le texte en clair", Enc(Encoding.ASCII.GetBytes("debut Rempart-marqueur-xor fin")).Contains("YARA.Rempart_Test_Xor")
+            ? Verdict.Malicious : Verdict.Clean, 0, v => v == Verdict.Clean, "Clean");
+
+        // Module pe (structure d'un programme Windows) et module hash, sur un vrai fichier système.
+        const string peRules = """
+            import "pe"
+            import "hash"
+            rule Rempart_Test_Pe
+            {
+                condition:
+                    pe.is_pe and pe.is_dll() and pe.exports("CreateFileW") and pe.imports("ntdll.dll") > 0 and
+                    pe.number_of_sections > 2 and pe.sections[0].name == ".text" and
+                    pe.version_info["CompanyName"] icontains "microsoft" and pe.imphash() matches /^[0-9a-f]{32}$/ and
+                    hash.md5(0, 2) == "ac6ad5d9b99757c3a878f2d275ace198" and hash.crc32(0, 2) == 0x8FB09B5D
+            }
+            rule Rempart_Test_Pe_Missing
+            {
+                condition:
+                    pe.exports("RempartFonctionInexistante")
+            }
+            rule Rempart_Test_Pe_NotPe
+            {
+                condition:
+                    pe.is_pe
+            }
+            """;
+        var peEngine = YaraEngine.Load(new[] { ("pe.yar", peRules) });
+        check("YARA : module pe et module hash (3 règles compilées)", peEngine.RuleCount == 3 ? Verdict.Clean : Verdict.Suspicious, peEngine.RuleCount,
+            v => v == Verdict.Clean, "Clean");
+        string kernel32 = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+        if (File.Exists(kernel32))
+        {
+            byte[] k = File.ReadAllBytes(kernel32);
+            var hits = peEngine.Scan(k, k.Length, k.Length, null, FileKind.PE).Select(f => f.RuleId).ToHashSet();
+            check("YARA : pe.exports / imports / sections / version_info / imphash sur kernel32.dll",
+                hits.Contains("YARA.Rempart_Test_Pe") ? Verdict.Malicious : Verdict.Clean, 75, v => v == Verdict.Malicious, "Malicious");
+            check("YARA : exportation absente → règle non déclenchée",
+                hits.Contains("YARA.Rempart_Test_Pe_Missing") ? Verdict.Malicious : Verdict.Clean, 0, v => v == Verdict.Clean, "Clean");
+        }
+
+        // Signature Authenticode, ressources et en-tête Rich, avec l'écriture « pe.signatures [ i ] . subject » (espaces).
+        const string signedRules = """
+            import "pe"
+            import "hash"
+            rule Rempart_Test_PeSigned
+            {
+                condition:
+                    pe.number_of_signatures > 0 and
+                    for any i in ( 0 .. pe.number_of_signatures - 1 ) : (
+                        pe.signatures [ i ] . subject contains "/O=Microsoft Corporation" and
+                        pe.signatures [ i ] . serial matches /^[0-9a-f]{2}(:[0-9a-f]{2})+$/ ) and
+                    for any r in ( 0 .. pe.number_of_resources - 1 ) : ( pe.resources [ r ] . type == pe.RESOURCE_TYPE_VERSION ) and
+                    pe.rich_signature.length > 16 and hash.md5 ( pe.rich_signature.clear_data ) matches /^[0-9a-f]{32}$/
+            }
+            rule Rempart_Test_PeSigned_Other
+            {
+                condition:
+                    for any i in ( 0 .. pe.number_of_signatures - 1 ) : ( pe.signatures [ i ] . subject contains "/CN=Rempart Faux Editeur" )
+            }
+            """;
+        var signedEngine = YaraEngine.Load(new[] { ("signed.yar", signedRules) });
+        check("YARA : signatures, ressources, en-tête Rich (2 règles compilées)", signedEngine.RuleCount == 2 ? Verdict.Clean : Verdict.Suspicious,
+            signedEngine.RuleCount, v => v == Verdict.Clean, "Clean");
+        string kernel = Path.Combine(Environment.SystemDirectory, "ntoskrnl.exe");
+        if (File.Exists(kernel))
+        {
+            byte[] k = File.ReadAllBytes(kernel);
+            var hits = signedEngine.Scan(k, k.Length, k.Length, null, FileKind.PE).Select(f => f.RuleId).ToHashSet();
+            check("YARA : signataire « Microsoft Corporation » lu dans la signature de ntoskrnl.exe",
+                hits.Contains("YARA.Rempart_Test_PeSigned") ? Verdict.Malicious : Verdict.Clean, 75, v => v == Verdict.Malicious, "Malicious");
+            check("YARA : autre signataire → règle non déclenchée",
+                hits.Contains("YARA.Rempart_Test_PeSigned_Other") ? Verdict.Malicious : Verdict.Clean, 0, v => v == Verdict.Clean, "Clean");
+        }
+
+        byte[] notPe = Encoding.ASCII.GetBytes("MZ mais pas un programme Windows");
+        check("YARA : pe.is_pe faux sur un contenu qui n'est pas un programme",
+            peEngine.Scan(notPe, notPe.Length, notPe.Length, null, FileKind.PE).Any(f => f.RuleId == "YARA.Rempart_Test_Pe_NotPe") ? Verdict.Malicious : Verdict.Clean,
+            0, v => v == Verdict.Clean, "Clean");
+
+        // Motif hexadécimal sans partie fixe au début : repère pris après le saut, vérification à rebours.
+        const string late = """
+            rule Rempart_Test_LateAtom
+            {
+                strings:
+                    $h = { ?? ?? [2] 52 45 4D 50 41 }
+                condition:
+                    $h at 0
+            }
+            """;
+        var lateEngine = YaraEngine.Load(new[] { ("tardif.yar", late) });
+        bool Late(string text)
+        {
+            byte[] d = Encoding.ASCII.GetBytes(text);
+            return lateEngine.Scan(d, d.Length, d.Length, null, FileKind.PE).Any(f => f.RuleId == "YARA.Rempart_Test_LateAtom");
+        }
+
+        check("YARA : motif sans début fixe compilé (repère après un saut)", lateEngine.RuleCount == 1 ? Verdict.Clean : Verdict.Suspicious, lateEngine.RuleCount,
+            v => v == Verdict.Clean, "Clean");
+        check("YARA : vérification à rebours, position exacte", Late("wxyzREMPA fin") ? Verdict.Malicious : Verdict.Clean, 75, v => v == Verdict.Malicious, "Malicious");
+        check("YARA : vérification à rebours, octets manquants avant le repère", Late("xyREMPA fin") ? Verdict.Malicious : Verdict.Clean, 0, v => v == Verdict.Clean, "Clean");
     }
 }

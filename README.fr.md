@@ -115,6 +115,7 @@ l'événement, programme, famille de menace, certitude, action effectuée et bou
 |---|---|---|
 | [signature-base](https://github.com/Neo23x0/signature-base) (Florian Roth / Nextron Systems) | ~4 800 règles YARA actives : familles de malwares, outils offensifs, webshells, rançongiciels, APT | public, licence **DRL 1.1** (attribution conservée dans `Signatures\signature-base-LICENCE.txt`) |
 | [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | adresses IP de serveurs de commande actifs (bloquées par le pare-feu WFP ; adresses privées toujours ignorées) | public |
+| [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) (Robert J. Joyce et al.) | caractéristiques et étiquettes d'environ 2,9 millions de programmes Windows (aucun programme lui-même), qui ont servi à entraîner le modèle de détection par apprentissage automatique, livré dans Rempart et exécuté sur le PC | public, Apache-2.0 |
 | [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | centaines de milliers d'empreintes SHA-256 de malwares | clé gratuite (auth.abuse.ch), facultative |
 
 * **Aucune connexion automatique** : la base livrée fonctionne hors-ligne ; le réseau n'est utilisé que lorsque vous cliquez
@@ -206,7 +207,7 @@ Téléchargements, puis neutralisé en moins d'une seconde.
 
 ## Labo de test (machine virtuelle)
 
-`scripts\prepare-lab.ps1` produit dans `D:\RempartLab\to-vm` un paquet pour la VM : Rempart **autonome** (.NET embarqué),
+`scripts\prepare-lab.ps1` produit dans `E:\RempartLab\to-vm` un paquet pour la VM : Rempart **autonome** (.NET embarqué),
 le banc d'essai **Rempart.LabSim** et les scripts `setup-lab.ps1` / `lancer-tests.cmd` / `verifier-parefeu.cmd`.
 
 LabSim joue 13 scénarios **inoffensifs** qui imitent des comportements malveillants et mesure la réaction de Rempart :
@@ -345,3 +346,7 @@ même licence.
 Les règles YARA **signature-base** ne font pas partie de ce dépôt : `scripts\build.ps1` les télécharge. Elles appartiennent
 à Florian Roth / Nextron Systems et sont utilisées selon la **Detection Rule License (DRL) 1.1** ; l'attribution est
 livrée avec Rempart (`Signatures\signature-base-LICENCE.txt`).
+
+Le modèle de détection par apprentissage automatique a été entraîné par Rempart sur le jeu de données **EMBER2024**
+(licence Apache 2.0) ; son extraction de caractéristiques reproduit en C# la bibliothèque libre `thrember` (licence
+Apache 2.0).

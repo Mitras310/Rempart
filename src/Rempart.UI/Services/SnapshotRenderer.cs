@@ -376,6 +376,59 @@ public static class SnapshotRenderer
         }
 
         // Changement de langue à chaud, comme depuis Paramètres : page ouverte retraduite, puis retour à la langue de départ
+        // Modèle de détection : son interrupteur (Paramètres) et une alerte expliquée (Analyse), en français puis en anglais.
+        if (Wanted("brain"))
+        {
+            string start = Loc.Language, other = Loc.IsEnglish ? "fr" : "en";
+            vm.CurrentPageKey = "settings";
+            Pump();
+            ScrollTo(window, fe => fe is System.Windows.Controls.Primitives.ToggleButton toggle &&
+                                   System.Windows.Data.BindingOperations.GetBinding(toggle, System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.Path?.Path == "ProgramBrain");
+            Pump();
+            Render(window, Path.Combine(directory, $"brain-settings-{start}.png"));
+            vm.Scan.ShowDemoResult(new Rempart.Core.Models.ScanResult
+            {
+                Path = @"C:\Users\Demo\Downloads\facture-2026.exe",
+                Size = 1_482_240,
+                Verdict = Rempart.Core.Models.Verdict.Malicious,
+                Score = 90,
+                ThreatName = "Rempart:AI/Program.Malicious",
+                Category = Rempart.Core.Models.ThreatCategory.Heuristic,
+                BrainProbability = 0.9987,
+                Findings =
+                [
+                    new Rempart.Core.Models.ThreatFinding("ML.PE", "Rempart:AI/Program.Malicious", Rempart.Core.Models.ThreatCategory.Heuristic, 80,
+                        "Le modèle de détection reconnaît l'allure d'un programme malveillant (confiance 99,9 %) · " +
+                        "Contenu très brouillé (désordre 7,9 sur 8) : code compressé ou chiffré, souvent pour se cacher · " +
+                        "Demande très peu de fonctions à Windows (6) : typique d'un programme compressé qui se déballe en mémoire · " +
+                        "Aucune signature numérique : on ne sait pas qui l'a fabriqué"),
+                    new Rempart.Core.Models.ThreatFinding("CTX.MOTW", "Rempart:Heur/DownloadedFromInternet", Rempart.Core.Models.ThreatCategory.Heuristic, 10,
+                        "Fichier téléchargé depuis Internet (marque du Web)."),
+                ],
+            });
+            vm.CurrentPageKey = "scan";
+            Pump();
+            Render(window, Path.Combine(directory, $"brain-scan-{start}.png"));
+            vm.CurrentPageKey = "threats";
+            Pump();
+            Render(window, Path.Combine(directory, $"brain-story-{start}.png"));
+            Loc.SetLanguage(other, save: false);
+            Pump();
+            Render(window, Path.Combine(directory, $"brain-story-{other}.png"));
+            vm.CurrentPageKey = "scan";
+            Pump();
+            Render(window, Path.Combine(directory, $"brain-scan-{other}.png"));
+            vm.CurrentPageKey = "settings";
+            Pump();
+            ScrollTo(window, fe => fe is System.Windows.Controls.Primitives.ToggleButton toggle &&
+                                   System.Windows.Data.BindingOperations.GetBinding(toggle, System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.Path?.Path == "ProgramBrain");
+            Pump();
+            Render(window, Path.Combine(directory, $"brain-settings-{other}.png"));
+            Loc.SetLanguage(start, save: false);
+            vm.Scan.ShowDemoResult(null);
+            Pump();
+        }
+
         if (Wanted("langswitch"))
         {
             string start = Loc.Language, other = Loc.IsEnglish ? "fr" : "en";

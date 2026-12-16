@@ -1,9 +1,9 @@
 ﻿using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using Rempart.Core.Engine.Containers;
 using Rempart.Core.Engine.Immune;
 using Rempart.Core.Engine.Rules;
 using Rempart.Core.Models;
@@ -23,6 +23,12 @@ public sealed class ScanOptions
     /// <summary>Lecture du disque en priorité basse (patrouilles des sentinelles) : le reste du PC passe toujours devant.</summary>
     public bool LowPriorityIo { get; init; }
 
+    /// <summary>Avis du cerveau « programmes » (modèle de détection local) sur les fichiers PE.</summary>
+    public bool UseBrain { get; init; } = true;
+
+    /// <summary>Labo : ouvrir aussi les installateurs signés de Windows et Program Files (mesure des faux positifs).</summary>
+    public bool OpenInstalledPackages { get; init; }
+
     public static ScanOptions FromSettings(AppSettings settings, bool useCache = true)
     {
         var (malicious, suspicious) = settings.Thresholds;
@@ -32,7 +38,8 @@ public sealed class ScanOptions
             SuspiciousThreshold = suspicious,
             ScanArchives = settings.ScanArchives,
             MaxFileSizeBytes = settings.MaxFileSizeMB * 1024L * 1024L,
-            UseCache = useCache
+            UseCache = useCache,
+            UseBrain = settings.ProgramBrain
         };
     }
 }
@@ -40,7 +47,7 @@ public sealed class ScanOptions
 /// <summary>
 /// Moteur d'analyse multicouche :
 /// exclusions → cache → empreinte (liste blanche / signatures) → règles (Aho-Corasick) → analyse PE → analyse de script
-/// → archives (ZIP / Office) → heuristiques de nom → confiance Authenticode → contexte (Internet, emplacement) → verdict.
+/// → boîtes (ZIP / Office, ISO / UDF, MSI, CAB) → heuristiques de nom → confiance Authenticode → contexte (Internet, emplacement) → verdict.
 /// </summary>
 public sealed class ScanEngine
 {
@@ -48,8 +55,27 @@ public sealed class ScanEngine
     private const long PatternScanLimitLarge = 16L * 1024 * 1024;
     private const int MaxArchiveEntries = 2000;
     private const long MaxArchiveEntryBytes = 64L * 1024 * 1024;
-    private const long MaxArchiveTotalBytes = 512L * 1024 * 1024;
-    private const int MaxArchiveDepth = 2;
+    private const int MaxArchiveDepth = 3;
+    private static readonly string MsiexecPath = Path.Combine(Environment.SystemDirectory, "msiexec.exe");
+
+    /// <summary>
+    /// Budget partagé par toutes les boîtes d'un même fichier, boîtes imbriquées comprises (.iso → .msi → cabinet) :
+    /// une « bombe » (archives dans des archives) ne peut pas multiplier le travail.
+    /// </summary>
+    private sealed class ContainerBudget
+    {
+        public const int MaxEntries = 5000;
+        public const long MaxBytes = 512L * 1024 * 1024;
+        public int Entries;
+        public long Bytes;
+    }
+
+    /// <summary>Dans une image disque ou un installateur, les fichiers sans intérêt évident (médias, polices) ne sont pas lus.</summary>
+    private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".cur", ".ani", ".tif", ".tiff", ".webp", ".wav", ".mp3", ".mp4", ".avi",
+        ".wmv", ".wma", ".ogg", ".flac", ".mkv", ".ttf", ".otf", ".woff", ".woff2", ".fon", ".pdb"
+    };
     private const int MaxScriptBytes = 8 * 1024 * 1024;
 
     private static readonly HashSet<string> DocLikeExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -77,6 +103,9 @@ public sealed class ScanEngine
 
     /// <summary>Règles YARA (signature-base et règles personnalisées), appliquées aux 16 premiers Mo de chaque contenu.</summary>
     public Yara.YaraEngine Yara { get; set; } = Engine.Yara.YaraEngine.Empty;
+
+    /// <summary>Cerveau « programmes » : avis d'un modèle de détection entraîné, traité comme une heuristique.</summary>
+    public Ml.ProgramBrain Brain { get; set; } = Ml.ProgramBrain.Empty;
 
     private const int YaraMaxBytes = 16 * 1024 * 1024;
 
@@ -258,8 +287,7 @@ public sealed class ScanEngine
 
             if (result.Sha256 is not null && Signatures.TryLookup(result.Sha256, out string sigName))
             {
-                findings.Add(new ThreatFinding("HASH.KNOWN", sigName, CategoryFromName(sigName), 100,
-                    "Empreinte d'un logiciel malveillant connu (base de signatures locale)."));
+                findings.Add(KnownHashFinding(sigName));
             }
 
             findings.AddRange(Rules.Evaluate(state, kind, extension: ext));
@@ -302,10 +330,10 @@ public sealed class ScanEngine
                     yaraBuffer, yaraFilled, fi.Length, kind));
             }
 
-            if ((kind & FileKind.Archive) != 0 && options.ScanArchives && !tooBig)
+            if (options.ScanArchives && !tooBig && ContainerReader.MightBeContainer(head, kind) && !IsInstalledPackage(full, ext, options))
             {
                 fs.Position = 0;
-                ScanArchive(fs, full, options, ct, 1, findings, result, ooxml);
+                ScanArchive(fs, full, options, ct, 1, findings, result, ooxml, new ContainerBudget());
             }
 
             findings.AddRange(NameHeuristics(full));
@@ -341,6 +369,34 @@ public sealed class ScanEngine
                 if (yaraFindings.Count > 0 && trust is null && trustRelevant)
                 {
                     trust = Trust.Verify(full);
+                }
+            }
+
+            // Cerveau « programmes » : mêmes garde-fous que YARA (inutile là où une heuristique ne peut pas changer le verdict).
+            var brain = Brain;
+            if ((kind & FileKind.PE) != 0 && options.UseBrain && brain.IsLoaded && fi.Length <= brain.MaxBytes &&
+                YaraCanChangeVerdict(trust, location, options))
+            {
+                ct.ThrowIfCancellationRequested();
+                byte[] whole;
+                if (yaraBuffer is not null && yaraFilled == fs.Length)
+                {
+                    whole = yaraBuffer.AsSpan(0, yaraFilled).ToArray();
+                }
+                else
+                {
+                    fs.Position = 0;
+                    whole = new byte[fs.Length];
+                    fs.ReadExactly(whole);
+                }
+
+                if (brain.Evaluate(whole) is { } opinion)
+                {
+                    result.BrainProbability = opinion.Probability;
+                    if (brain.ToFinding(opinion) is { } finding)
+                    {
+                        findings.Add(finding);
+                    }
                 }
             }
 
@@ -419,7 +475,11 @@ public sealed class ScanEngine
     /// « à lire » ne s'y applique jamais : un script peut très bien être lancé depuis un fichier nommé .txt.
     /// </summary>
     public ScanResult ScanBuffer(byte[] data, string virtualName, ScanOptions options, string? container = null, int depth = 0,
-        CancellationToken ct = default, bool executed = false)
+        CancellationToken ct = default, bool executed = false) =>
+        ScanBufferCore(data, virtualName, options, container, depth, ct, executed, null);
+
+    private ScanResult ScanBufferCore(byte[] data, string virtualName, ScanOptions options, string? container, int depth,
+        CancellationToken ct, bool executed, ContainerBudget? budget)
     {
         var sw = Stopwatch.StartNew();
         var result = new ScanResult
@@ -443,8 +503,7 @@ public sealed class ScanEngine
 
         if (Signatures.TryLookup(result.Sha256, out string sigName))
         {
-            findings.Add(new ThreatFinding("HASH.KNOWN", sigName, CategoryFromName(sigName), 100,
-                "Empreinte d'un logiciel malveillant connu (base de signatures locale)."));
+            findings.Add(KnownHashFinding(sigName));
         }
 
         var state = Rules.NewState();
@@ -465,7 +524,8 @@ public sealed class ScanEngine
 
         if (Yara.RuleCount > 0 && !readableText)
         {
-            findings.AddRange(Yara.Scan(data, Math.Min(data.Length, YaraMaxBytes), data.Length, null, effectiveKind));
+            findings.AddRange(Yara.Scan(data, Math.Min(data.Length, YaraMaxBytes), data.Length, null, effectiveKind,
+                container is null ? virtualName : Path.Combine(container, virtualName.Replace('/', '\\'))));
         }
 
         if ((kind & FileKind.PE) != 0)
@@ -475,6 +535,17 @@ public sealed class ScanEngine
             if (pe is not null)
             {
                 findings.AddRange(PeAnalyzer.Analyze(pe, data.Length, riskyLocation: false));
+            }
+
+            // Programme extrait d'une archive : avis du cerveau. (Pas pour un contenu en cours d'exécution vu par AMSI :
+            // le modèle n'a pas été réglé sur les assemblages chargés en mémoire.)
+            if (!executed && options.UseBrain && Brain.IsLoaded && Brain.Evaluate(data) is { } opinion)
+            {
+                result.BrainProbability = opinion.Probability;
+                if (Brain.ToFinding(opinion) is { } finding)
+                {
+                    findings.Add(finding);
+                }
             }
         }
 
@@ -505,10 +576,11 @@ public sealed class ScanEngine
                 data, Math.Min(data.Length, YaraMaxBytes), data.Length, effectiveKind));
         }
 
-        if ((kind & FileKind.Archive) != 0 && options.ScanArchives && depth < MaxArchiveDepth)
+        if (options.ScanArchives && depth < MaxArchiveDepth && !executed &&
+            ContainerReader.MightBeContainer(data.AsSpan(0, Math.Min(data.Length, 16)), kind))
         {
             using var ms = new MemoryStream(data, writable: false);
-            ScanArchive(ms, result.Path, options, ct, depth + 1, findings, result, ooxml);
+            ScanArchive(ms, result.Path, options, ct, depth + 1, findings, result, ooxml, budget ?? new ContainerBudget());
         }
 
         findings.AddRange(NameHeuristics(virtualName));
@@ -580,68 +652,101 @@ public sealed class ScanEngine
 
     private TrustInfo? VerifyBufferTrust(byte[] data, string ext)
     {
-        string dir = Path.Combine(RempartPaths.DataRoot, "Temp");
-        string temp = Path.Combine(dir, Guid.NewGuid().ToString("N") + (ext.Length > 0 ? ext : ".bin"));
-        try
+        // Dossier de Rempart (service, compte SYSTEM) ; sinon celui de l'utilisateur qui lance l'analyse (outil en ligne de
+        // commande, interface) — sans quoi un programme signé trouvé dans une boîte serait jugé comme s'il ne l'était pas.
+        foreach (string dir in new[] { Path.Combine(RempartPaths.DataRoot, "Temp"), Path.Combine(Path.GetTempPath(), "Rempart") })
         {
-            Directory.CreateDirectory(dir);
-            File.WriteAllBytes(temp, data);
-            return Trust.Verify(temp);
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
+            string temp = Path.Combine(dir, Guid.NewGuid().ToString("N") + (ext.Length > 0 ? ext : ".bin"));
             try
             {
-                File.Delete(temp);
+                Directory.CreateDirectory(dir);
+                File.WriteAllBytes(temp, data);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                continue;
+            }
+
+            try
+            {
+                return Trust.Verify(temp);
             }
             catch
             {
-                // ignoré
+                return null;
+            }
+            finally
+            {
+                try
+                {
+                    File.Delete(temp);
+                }
+                catch
+                {
+                    // ignoré
+                }
             }
         }
+
+        return null;
     }
 
     private void ScanArchive(Stream stream, string container, ScanOptions options, CancellationToken ct, int depth,
-        List<ThreatFinding> findings, ScanResult parent, bool ooxml)
+        List<ThreatFinding> findings, ScanResult parent, bool ooxml, ContainerBudget budget)
     {
-        ZipArchive zip;
+        IContainer? box;
         try
         {
-            zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+            box = ContainerReader.Open(stream);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return; // boîte illisible : le fichier reste jugé pour lui-même
+        }
+
+        if (box is null)
         {
             return;
         }
 
-        using (zip)
+        using (box)
         {
+            bool zip = box.Format == "zip";
             int count = 0;
-            long total = 0;
             ScanResult? worst = null;
             bool macroFound = false;
-            foreach (var entry in zip.Entries)
+            using var entries = box.Entries.GetEnumerator();
+            while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                if (++count > MaxArchiveEntries)
+                try
+                {
+                    if (!entries.MoveNext())
+                    {
+                        break;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    break; // table des fichiers abîmée : ce qui a été vu reste jugé
+                }
+
+                var entry = entries.Current;
+                if (++count > MaxArchiveEntries || ++budget.Entries > ContainerBudget.MaxEntries)
                 {
                     break;
                 }
 
-                if (string.IsNullOrEmpty(entry.Name) || entry.Length == 0)
-                {
-                    continue;
-                }
-
                 string entryExt = Path.GetExtension(entry.Name).ToLowerInvariant();
-                bool isVba = entry.Name.Equals("vbaProject.bin", StringComparison.OrdinalIgnoreCase);
+                bool isVba = zip && entry.Name.Equals("vbaProject.bin", StringComparison.OrdinalIgnoreCase);
+                bool isMacroSource = box.Format == "ole";
                 bool isRels = ooxml && entry.FullName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase);
-                bool interesting = isVba || isRels || FileTypeDetector.IsInteresting(entry.Name) ||
-                                   (entry.Length <= 4 * 1024 * 1024 && entryExt is "" or ".bin" or ".tmp" or ".dat" or ".txt");
+                // Archive .zip : choix par le nom. Image disque, installateur, cabinet : les noms internes ne disent souvent
+                // rien (clés de la table File d'un .msi) — tout est lu, sauf les médias évidents ; le contenu décide.
+                bool interesting = zip
+                    ? isVba || isRels || FileTypeDetector.IsInteresting(entry.Name) ||
+                      (entry.Length <= 4 * 1024 * 1024 && entryExt is "" or ".bin" or ".tmp" or ".dat" or ".txt")
+                    : isMacroSource || !MediaExtensions.Contains(entryExt);
                 if (ooxml && !isVba && !isRels && entryExt is ".xml" or ".png" or ".jpeg" or ".jpg" or ".emf" or ".wmf")
                 {
                     continue;
@@ -652,7 +757,7 @@ public sealed class ScanEngine
                     continue;
                 }
 
-                if (total + entry.Length > MaxArchiveTotalBytes)
+                if (budget.Bytes + entry.Length > ContainerBudget.MaxBytes)
                 {
                     break;
                 }
@@ -660,15 +765,11 @@ public sealed class ScanEngine
                 byte[] data;
                 try
                 {
-                    using var es = entry.Open();
-                    using var ms = new MemoryStream((int)Math.Min(entry.Length, int.MaxValue));
-                    es.CopyTo(ms);
-                    // Tampon de taille exacte : pas de seconde copie (jusqu'à 64 Mo par entrée).
-                    data = ms.Length == ms.Capacity ? ms.GetBuffer() : ms.ToArray();
+                    data = entry.Read();
                 }
-                catch
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    if (FileTypeDetector.ExecutableExtensions.Contains(entryExt))
+                    if (zip && FileTypeDetector.ExecutableExtensions.Contains(entryExt))
                     {
                         findings.Add(new ThreatFinding("ARCHIVE.PROTECTED.EXEC", "Rempart:Heur/ProtectedArchive.Executable",
                             ThreatCategory.Dropper, 25,
@@ -678,9 +779,9 @@ public sealed class ScanEngine
                     continue;
                 }
 
-                total += data.Length;
+                budget.Bytes += data.Length;
 
-                if (isVba)
+                if (isVba || isMacroSource)
                 {
                     if (!macroFound)
                     {
@@ -689,9 +790,23 @@ public sealed class ScanEngine
                             "Document contenant des macros VBA."));
                     }
 
+                    // Projet brut, puis code source décompressé (la compression VBA coupe les mots que cherchent les règles).
                     var vbaState = Rules.NewState();
                     Rules.Feed(vbaState, data);
-                    findings.AddRange(Rules.Evaluate(vbaState, FileKind.Document));
+                    if (isVba && ContainerReader.MacroSource(data) is { Length: > 0 } source)
+                    {
+                        Rules.Feed(vbaState, Encoding.Latin1.GetBytes(source));
+                    }
+
+                    // Une règle déjà vue sur le document entier ne compte pas deux fois.
+                    foreach (var f in Rules.Evaluate(vbaState, FileKind.Document))
+                    {
+                        if (!findings.Any(x => x.RuleId == f.RuleId))
+                        {
+                            findings.Add(f);
+                        }
+                    }
+
                     continue;
                 }
 
@@ -713,22 +828,78 @@ public sealed class ScanEngine
                     continue;
                 }
 
-                var inner = ScanBuffer(data, entry.FullName, options, container, depth, ct);
+                var inner = ScanBufferCore(data, entry.FullName, options, container, depth, ct, false, budget);
                 if (inner.Score > 0 && (worst is null || inner.Score > worst.Score))
                 {
                     worst = inner;
                 }
             }
 
+            // Commandes que l'installateur fera lancer (actions personnalisées) : jugées comme un lancement par msiexec.
+            if (box is ICommandContainer commands)
+            {
+                ThreatFinding? gravest = null;
+                ContainerCommand? culprit = null;
+                foreach (var command in commands.Commands.Take(200))
+                {
+                    var analysis = CommandLineAnalyzer.Analyze(Rules, command.Image, command.CommandLine, MsiexecPath);
+                    var top = analysis.Findings.MaxBy(f => f.Score);
+                    if (analysis.Score > 0 && top is not null && (gravest is null || analysis.Score > gravest.Score))
+                    {
+                        gravest = new ThreatFinding("ARCHIVE.COMMAND", top.Name, top.Category, analysis.Score, top.Description);
+                        culprit = command;
+                    }
+                }
+
+                if (gravest is not null && culprit is not null)
+                {
+                    gravest.Description = $"Commande lancée par l'installateur (action « {culprit.Origin} ») : {gravest.Description}";
+                    findings.Add(gravest);
+                }
+            }
+
             if (worst is not null && worst.Score > 0)
             {
-                parent.InnerPath = worst.InnerPath;
+                // Boîte dans une boîte : chemin complet (« setup.msi/Data1.cab/outil.exe »).
+                parent.InnerPath = parent.InnerPath is { } outer ? outer + "/" + worst.InnerPath : worst.InnerPath;
                 var top = worst.Findings.OrderByDescending(f => f.Score).FirstOrDefault();
+                string detail = top?.Description ?? "éléments suspects";
+                // Boîte dans une boîte : le chemin complet suffit, la raison n'est donnée qu'une fois.
+                const string Nested = "Contenu de l'archive « ";
+                int cut = detail.IndexOf(" » : ", StringComparison.Ordinal);
+                if (top?.RuleId == "ARCHIVE.CONTENT" && detail.StartsWith(Nested, StringComparison.Ordinal) && cut > 0)
+                {
+                    detail = detail[(cut + 5)..];
+                }
+
+                // Contenu jugé sur un témoin unique : la boîte hérite de la retenue (pas de quarantaine sans second indice).
                 findings.Add(new ThreatFinding("ARCHIVE.CONTENT", worst.ThreatName ?? top?.Name ?? "Rempart:Heur/ArchiveContent",
                     worst.Category == ThreatCategory.None ? ThreatCategory.Heuristic : worst.Category, worst.Score,
-                    $"Contenu de l'archive « {worst.InnerPath} » : {top?.Description ?? "éléments suspects"}"));
+                    $"Contenu de l'archive « {parent.InnerPath} » : {detail}") { NeedsWitness = worst.AwaitsWitness });
             }
         }
+    }
+
+    /// <summary>
+    /// Installateur ou cabinet signé, rangé dans Windows ou Program Files (cache de Windows Installer, « Package Cache ») :
+    /// son contenu est déjà installé et analysé là où il est, et une heuristique n'y changerait pas le verdict. L'ouvrir
+    /// (parfois des centaines de Mo à décompresser) ne servirait à rien. Ceux qui arrivent d'ailleurs sont toujours ouverts.
+    /// </summary>
+    private bool IsInstalledPackage(string path, string ext, ScanOptions options)
+    {
+        if (options.OpenInstalledPackages || ext is not (".msi" or ".msp" or ".cab" or ".msu"))
+        {
+            return false;
+        }
+
+        var location = GetLocationTrust(path);
+        if (location == LocationTrust.None)
+        {
+            return false;
+        }
+
+        var trust = Trust.Verify(path); // gardé en cache : pas de seconde vérification plus loin
+        return trust.Level is TrustLevel.Microsoft or TrustLevel.Signed && !YaraCanChangeVerdict(trust, location, options);
     }
 
     /// <summary>
@@ -765,7 +936,13 @@ public sealed class ScanEngine
                 "Signature numérique invalide : " + (trust.Detail ?? "fichier altéré")));
         }
 
-        bool IsDefinitive(ThreatFinding f) => f.RuleId == "HASH.KNOWN" || Rules.IsDefinitive(f.RuleId) ||
+        // Centre de décision : un témoin unique (avis du modèle de détection…) alerte, mais ne fait pas mettre en quarantaine
+        // sans un second indice indépendant.
+        bool lone = DecisionCenter.IsLoneWitness(findings);
+        bool held = lone && DecisionCenter.HoldBrain(findings, Brain.Settings.Suspicious.Score);
+        result.AwaitsWitness = lone;
+
+        bool IsDefinitive(ThreatFinding f) => f.RuleId is "HASH.KNOWN" or "HASH.VULNDRIVER" || Rules.IsDefinitive(f.RuleId) ||
                                               ImmuneMatcher.IsDefinitiveRule(f.RuleId) ||
                                               (f.RuleId == "ARCHIVE.CONTENT" && f.Score >= 100);
 
@@ -779,12 +956,25 @@ public sealed class ScanEngine
         var yaraScores = findings.Where(f => IsYara(f) && !IsDefinitive(f)).Select(f => f.Score).OrderByDescending(s => s).ToList();
         int yara = yaraScores.Count == 0 ? 0 : yaraScores[0] + Math.Min(20, 10 * (yaraScores.Count - 1));
         int heuristic = findings.Where(f => !IsDefinitive(f) && !IsYara(f)).Sum(f => f.Score) + yara;
+        if (lone)
+        {
+            int kept = DecisionCenter.CapBelowQuarantine(definitive, heuristic, options.MaliciousThreshold);
+            if (held || kept < heuristic)
+            {
+                DecisionCenter.Explain(findings);
+            }
+
+            heuristic = kept;
+        }
+
+        result.RawScore = Math.Min(100, definitive + heuristic);
 
         switch (result.Trust)
         {
             case TrustLevel.Microsoft:
                 heuristic = 0;
-                if (!findings.Any(f => f.RuleId == "HASH.KNOWN"))
+                // (Les pilotes vulnérables portent souvent la signature « Windows Hardware Compatibility » de Microsoft.)
+                if (!findings.Any(f => f.RuleId is "HASH.KNOWN" or "HASH.VULNDRIVER"))
                 {
                     definitive = 0;
                 }
@@ -892,6 +1082,27 @@ public sealed class ScanEngine
 
     private static bool IsUnder(string path, string folder) =>
         !string.IsNullOrEmpty(folder) && path.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly string VulnerableDriverName = "Rempart:Hash/" + Services.SignatureUpdater.VulnerableDriverFamily;
+    private static readonly string MaliciousDriverName = "Rempart:Hash/" + Services.SignatureUpdater.MaliciousDriverFamily;
+
+    /// <summary>
+    /// Empreinte reconnue. Pilote vulnérable (liste LOLDrivers) : signé et parfois installé par un vrai logiciel, mais détourné
+    /// par les rançongiciels pour éteindre les antivirus depuis le noyau (« BYOVD ») → suspect, jamais mis en quarantaine d'office.
+    /// </summary>
+    private static ThreatFinding KnownHashFinding(string sigName)
+    {
+        if (sigName.StartsWith(VulnerableDriverName, StringComparison.Ordinal))
+        {
+            return new ThreatFinding("HASH.VULNDRIVER", "Rempart:VulnerableDriver/" + sigName[VulnerableDriverName.Length..], ThreatCategory.HackTool, 60,
+                "Pilote signé mais vulnérable, connu pour être détourné afin d'éteindre les antivirus depuis le noyau (« BYOVD », liste publique LOLDrivers).");
+        }
+
+        bool driver = sigName.StartsWith(MaliciousDriverName, StringComparison.Ordinal);
+        return new ThreatFinding("HASH.KNOWN", driver ? "Rempart:Rootkit/MaliciousDriver." + sigName[MaliciousDriverName.Length..] : sigName,
+            driver ? ThreatCategory.Rootkit : CategoryFromName(sigName), 100,
+            driver ? "Pilote malveillant connu (liste publique LOLDrivers)." : "Empreinte d'un logiciel malveillant connu (base de signatures locale).");
+    }
 
     private static ThreatCategory CategoryFromName(string name)
     {

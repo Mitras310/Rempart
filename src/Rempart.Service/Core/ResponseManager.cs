@@ -153,9 +153,15 @@ public sealed class ResponseManager
     /// Comportement malveillant d'un processus. Score ≥ seuil malveillant → arrêt de l'arborescence (+ quarantaine de l'image) ;
     /// score ≥ seuil suspect → suspension et demande de décision (ou simple alerte).
     /// </summary>
+    /// <param name="storyFact">Faux quand l'indice a déjà été décomposé pour le fil d'attaque (analyse d'un lancement).</param>
     public ActionTaken HandleProcessThreat(ProcessRecord proc, int score, string threatName, ThreatCategory category, string reason,
-        ShieldBase shield, bool quarantineImage, bool suspendOnSuspicious, bool blockNetwork = false)
+        ShieldBase shield, bool quarantineImage, bool suspendOnSuspicious, bool blockNetwork = false, bool storyFact = true)
     {
+        if (storyFact)
+        {
+            _engine.Stories.OnThreat(proc, score, threatName, category, reason);
+        }
+
         if (proc.Handled)
         {
             return ActionTaken.None;

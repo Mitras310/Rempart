@@ -634,7 +634,8 @@ internal sealed class SentinelColony : IDisposable
             ScanArchives = o.ScanArchives,
             MaxFileSizeBytes = o.MaxFileSizeBytes,
             UseCache = false,
-            LowPriorityIo = true
+            LowPriorityIo = true,
+            UseBrain = o.UseBrain
         });
 
         // ANTICORPS : copie exacte d'une menace déjà isolée avec certitude, même si rien d'autre ne la trahit.

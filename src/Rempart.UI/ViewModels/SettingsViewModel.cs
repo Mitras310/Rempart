@@ -29,6 +29,8 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _launchBlocking;
     private bool _canaryFiles;
     private bool _scanArchives;
+    private bool _programBrain = true;
+    private bool _attackStory = true;
     private bool _scanRemovable;
     private bool _autoBlockNetwork;
     private bool _notifications;
@@ -231,6 +233,30 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    public bool AttackStory
+    {
+        get => _attackStory;
+        set
+        {
+            if (Set(ref _attackStory, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    public bool ProgramBrain
+    {
+        get => _programBrain;
+        set
+        {
+            if (Set(ref _programBrain, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
     public bool ScanRemovableDrives
     {
         get => _scanRemovable;
@@ -413,6 +439,8 @@ public sealed class SettingsViewModel : ObservableObject
             LaunchBlocking = settings.LaunchBlocking;
             CanaryFiles = settings.CanaryFiles;
             ScanArchives = settings.ScanArchives;
+            ProgramBrain = settings.ProgramBrain;
+            AttackStory = settings.AttackStory;
             ScanRemovableDrives = settings.ScanRemovableDrives;
             AutoBlockNetworkOnThreat = settings.AutoBlockNetworkOnThreat;
             Notifications = settings.Notifications;
@@ -436,6 +464,8 @@ public sealed class SettingsViewModel : ObservableObject
         settings.LaunchBlocking = LaunchBlocking;
         settings.CanaryFiles = CanaryFiles;
         settings.ScanArchives = ScanArchives;
+        settings.ProgramBrain = ProgramBrain;
+        settings.AttackStory = AttackStory;
         settings.ScanRemovableDrives = ScanRemovableDrives;
         settings.AutoBlockNetworkOnThreat = AutoBlockNetworkOnThreat;
         settings.Notifications = Notifications;

@@ -29,7 +29,10 @@ if (args.Any(a => a.Equals("--forge-agents", StringComparison.OrdinalIgnoreCase)
 
 CliTools.ExtraSignatureDirectory = ArgValue("--sigdir");
 CliTools.DisableYara = args.Any(a => a.Equals("--no-yara", StringComparison.OrdinalIgnoreCase));
+CliTools.DisableBrain = args.Any(a => a.Equals("--no-brain", StringComparison.OrdinalIgnoreCase));
+CliTools.BrainModel = ArgValue("--brain-model");
 CliTools.FileLimit = int.TryParse(ArgValue("--limit"), out int limit) ? limit : 0;
+CliTools.ScoresOut = ArgValue("--scores-out");
 CliTools.Sensitivity = ArgValue("--sensitivity")?.ToLowerInvariant() switch
 {
     "high" or "elevee" or "élevée" => Rempart.Core.Models.Sensitivity.High,
@@ -77,6 +80,16 @@ if (args.Any(a => a.Equals("--cleaner-audit", StringComparison.OrdinalIgnoreCase
     return CleanerImmuneTests.Audit(ArgValue("--app"), args.Any(a => a.Equals("--junk", StringComparison.OrdinalIgnoreCase)));
 }
 
+if (args.Any(a => a.Equals("--story-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return Rempart.Service.Cli.StoryTests.Check(ArgValue("--replay"));
+}
+
+if (args.Any(a => a.Equals("--brain-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return Rempart.Service.Cli.BrainTests.Check();
+}
+
 if (args.Any(a => a.Equals("--launch-check", StringComparison.OrdinalIgnoreCase)))
 {
     return LaunchTests.Check();
@@ -99,6 +112,21 @@ if (args.Any(a => a.Equals("--sentinel-bench", StringComparison.OrdinalIgnoreCas
 if (args.Any(a => a.Equals("--yara-stats", StringComparison.OrdinalIgnoreCase)))
 {
     return CliTools.YaraStats(ArgValue("--profile"));
+}
+
+if (ArgValue("--ml-score") is { } mlInput && ArgValue("--model") is { } mlModel)
+{
+    return CliTools.MlScore(mlInput, mlModel, ArgValue("--out") ?? "ml-scores.txt", args.Contains("--explain"));
+}
+
+if (ArgValue("--box") is { } boxPath)
+{
+    return CliTools.Box(boxPath, ArgValue("--raw"));
+}
+
+if (ArgValue("--ml-features") is { } mlList)
+{
+    return CliTools.MlFeatures(mlList, ArgValue("--out") ?? "ml-features.bin");
 }
 
 int scanIndex = Array.FindIndex(args, a => a.Equals("--scan", StringComparison.OrdinalIgnoreCase));

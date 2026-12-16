@@ -50,6 +50,13 @@ public static class FileTypeDetector
             return FileKind.Archive;
         }
 
+        // Cabinet Microsoft (.cab, .msu…)
+        if (head.Length >= 8 && head[0] == 'M' && head[1] == 'S' && head[2] == 'C' && head[3] == 'F' && head[4] == 0 && head[5] == 0 &&
+            head[6] == 0 && head[7] == 0)
+        {
+            return FileKind.Archive;
+        }
+
         if (head.Length >= 8 && head[0] == 0xD0 && head[1] == 0xCF && head[2] == 0x11 && head[3] == 0xE0 &&
             head[4] == 0xA1 && head[5] == 0xB1 && head[6] == 0x1A && head[7] == 0xE1)
         {
@@ -73,6 +80,13 @@ public static class FileTypeDetector
         }
 
         if (head.Length >= 0x8006 && head[0x8001] == 'C' && head[0x8002] == 'D' && head[0x8003] == '0' && head[0x8004] == '0' &&
+            head[0x8005] == '1')
+        {
+            return FileKind.DiskImage;
+        }
+
+        // Image UDF seule (sans arborescence ISO 9660) : Windows la monte aussi.
+        if (head.Length >= 0x8006 && head[0x8001] == 'B' && head[0x8002] == 'E' && head[0x8003] == 'A' && head[0x8004] == '0' &&
             head[0x8005] == '1')
         {
             return FileKind.DiskImage;

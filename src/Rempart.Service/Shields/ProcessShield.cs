@@ -83,6 +83,7 @@ public sealed class ProcessShield : ShieldBase
         }
 
         _judge = new Behavior.BehaviorJudge(Engine, this, Log);
+        Engine.Stories.Seed(); // processus déjà lancés : leurs enfants rejoindront leur famille
         _holdWatch = new Timer(_ => ReleaseOverdueHolds(), null, 1000, 1000);
         _usingEtw = Engine.Etw.IsRunning;
         if (_usingEtw)
@@ -550,6 +551,26 @@ public sealed class ProcessShield : ShieldBase
             changed = true;
         }
 
+        // Gestionnaire des tâches lancé par un programme non signé : Defendnot (2025) s'y injecte pour inscrire un faux antivirus
+        // auprès du Centre de sécurité de Windows, qui éteint alors Microsoft Defender. Normalement lancé par l'Explorateur,
+        // Windows ou un terminal.
+        if (Path.GetFileName(image).Equals("taskmgr.exe", StringComparison.OrdinalIgnoreCase) && parentImage is not null &&
+            parentImage.Length > 3 && parentImage[1] == ':' && !ProcessTracker.IsShell(parentImage) &&
+            Engine.Trust.Verify(parentImage).Level is not (TrustLevel.Microsoft or TrustLevel.Signed))
+        {
+            cmd.Findings.Add(new ThreatFinding("CMD.WSC.TASKMGR", "Rempart:Evasion/FakeAntivirusRegistration", ThreatCategory.Evasion, 70,
+                $"Le Gestionnaire des tâches est lancé par « {Path.GetFileName(parentImage)} », programme non signé : méthode connue (Defendnot) pour se faire passer pour un antivirus et éteindre Microsoft Defender."));
+            changed = true;
+        }
+
+        // Outil de prise de contrôle à distance lancé depuis Téléchargements ou un dossier caché, sous un faux nom ou par un
+        // script : arnaque au faux support ou accès caché (alerte, jamais un blocage d'office sauf NetSupport hors Program Files).
+        if (RemoteAdminTools.Check(image, scan?.Signer, parentImage) is { } remote)
+        {
+            cmd.Findings.Add(remote);
+            changed = true;
+        }
+
         // Programme inconnu téléchargé il y a quelques minutes par un script ou un outil en ligne de commande.
         // Lancé par un script ou un terminal = enchaînement « je télécharge puis j'exécute » : pause et question (55).
         // Lancé par l'utilisateur lui-même : indice supplémentaire, qui s'ajoute à l'analyse du fichier (35).
@@ -879,6 +900,11 @@ public sealed class ProcessShield : ShieldBase
         }
 
         _traces[id] = now;
+        if (shield != this)
+        {
+            Engine.Stories.OnTrace(pid, name, finding); // les traces des lancements sont déjà dans le fil (analyse du lancement)
+        }
+
         Engine.Activity.Publish(new ActivityEvent
         {
             Kind = finding.Category == ThreatCategory.Downloader ? ActivityKind.Network : ActivityKind.Script,
@@ -984,6 +1010,7 @@ public sealed class ProcessShield : ShieldBase
                 if (pid > 4)
                 {
                     Engine.Processes.OnStop(pid);
+                    Engine.Stories.OnExit(pid);
                     _transfers.TryRemove(pid, out _);
                     Engine.Alerts.RemoveForPid(pid, processExited: true);
                     _judge?.OnProcessStopped(pid);
@@ -999,7 +1026,7 @@ public sealed class ProcessShield : ShieldBase
                 int target = EtwHub.GetInt(e, "ProcessID", 0);
                 int tid = EtwHub.GetInt(e, "ThreadID", 1);
                 ulong start = unchecked((ulong)EtwHub.GetLong(e, "Win32StartAddr", 7));
-                _judge?.OnThreadStarted(creator, target, tid, start);
+                _judge?.OnThreadStarted(creator, target, tid, start, e.TimeStamp.ToUniversalTime());
                 break;
             }
         }
@@ -1133,6 +1160,7 @@ public sealed class ProcessShield : ShieldBase
     {
         var rec = Engine.Processes.OnStart(pid, ppid, image, DateTime.UtcNow);
         _judge?.OnProcessStarted(rec);
+        Engine.Stories.OnLaunch(pid, ppid, image, rec.StartUtc);
         CountEvent();
         if (!_transfers.IsEmpty && _transfers.TryGetValue(ppid, out var inherited) && ProcessTracker.IsAbusable(image))
         {
@@ -1344,6 +1372,7 @@ public sealed class ProcessShield : ShieldBase
 
             int imageScore = image?.Score ?? 0;
             int total = Math.Min(100, imageScore + cmd.Score);
+            Engine.Stories.OnLaunchAnalyzed(rec, cmd, image);
 
             // Course possible : l'événement ETW est arrivé avant la demande du pilote. Si le pilote a refusé la création,
             // le lancement est déjà traité : ne pas l'arrêter une 2e fois (double comptage du garde-fou anti-boucle).
@@ -1385,7 +1414,8 @@ public sealed class ProcessShield : ShieldBase
                 bool quarantine = image is { Verdict: not Verdict.Clean } && !ProcessTracker.IsAbusable(rec.ImagePath);
                 // Comportement (ligne de commande) suspect → pause + décision ; image seulement suspecte → alerte sans pause.
                 bool suspendOnSuspicious = cmd.Score >= suspicious;
-                var action = Engine.Response.HandleProcessThreat(rec, total, threat, category, reason, this, quarantine, suspendOnSuspicious);
+                var action = Engine.Response.HandleProcessThreat(rec, total, threat, category, reason, this, quarantine, suspendOnSuspicious,
+                    storyFact: false);
                 keepSuspended = action == ActionTaken.Suspended;
             }
         }

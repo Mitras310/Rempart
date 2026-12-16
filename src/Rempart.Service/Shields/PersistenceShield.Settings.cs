@@ -24,6 +24,23 @@ public sealed partial class PersistenceShield
     private const string RunMruThreat = "Rempart:Execution/RunDialogCommand";
     private static readonly string RunMruKey = Unmask(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Run{~}MRU");
 
+    /// <summary>Historique de la barre d'adresse de l'Explorateur : la variante « FileFix » y fait coller la commande.</summary>
+    private static readonly string TypedPathsKey = Unmask(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Typed{~}Paths");
+
+    private const string ExtensionThreat = "Rempart:Browser/ForcedExtension";
+
+    /// <summary>Stratégies qui imposent une extension au navigateur (installée d'office, impossible à retirer pour l'utilisateur).</summary>
+    private static readonly string[] ForcedExtensionKeys =
+    {
+        @"SOFTWARE\Policies\Google\Chrome\ExtensionInstall{~}Forcelist", @"SOFTWARE\Policies\Microsoft\Edge\ExtensionInstall{~}Forcelist",
+        @"SOFTWARE\Policies\BraveSoftware\Brave\ExtensionInstall{~}Forcelist", @"SOFTWARE\Policies\Chromium\ExtensionInstall{~}Forcelist",
+        @"SOFTWARE\Policies\Mozilla\Firefox\Extensions\Install"
+    };
+
+    /// <summary>Adresses de mise à jour des boutiques officielles (Chrome Web Store, Edge Add-ons, Mozilla).</summary>
+    private static readonly string[] OfficialStores =
+        { "https://clients2.google.com/service/update2/crx", "https://edge.microsoft.com/extensionwebstorebase/v1/crx", "https://addons.mozilla.org/" };
+
     /// <summary>
     /// Retire le marqueur « {~} » : nos binaires ne contiennent aucun motif d'attaque d'un seul tenant (sinon les antivirus,
     /// Defender compris, prennent Rempart lui-même pour une menace).
@@ -45,6 +62,14 @@ public sealed partial class PersistenceShield
         new(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", Unmask("LocalAccountToken{~}FilterPolicy"), "1",
             "UAC : les comptes administrateurs locaux sont utilisables à distance sans restriction"),
         new(@"SOFTWARE\Microsoft\Security Center", Unmask("UACDisable{~}Notify"), "1", "Alertes UAC du Centre de sécurité désactivées"),
+        // Chiffrement lié à l'application (Chrome 127+) : il empêche un programme quelconque de déchiffrer cookies et mots de
+        // passe. Les voleurs de mots de passe le désactivent par cette stratégie quand ils ont les droits d'administrateur.
+        new(@"SOFTWARE\Policies\Google\Chrome", Unmask("ApplicationBound{~}EncryptionEnabled"), "0",
+            "Chrome : protection des cookies et des mots de passe enregistrés (chiffrement lié à l'application) désactivée"),
+        new(@"SOFTWARE\Policies\BraveSoftware\Brave", Unmask("ApplicationBound{~}EncryptionEnabled"), "0",
+            "Brave : protection des cookies et des mots de passe enregistrés désactivée"),
+        new(@"SOFTWARE\Policies\Chromium", Unmask("ApplicationBound{~}EncryptionEnabled"), "0",
+            "Chromium : protection des cookies et des mots de passe enregistrés désactivée"),
     };
 
     private static readonly string[] OfficeApps = { "Word", "Excel", "PowerPoint", "Access", "Outlook", "Publisher", "Visio", "Project" };
@@ -78,6 +103,8 @@ public sealed partial class PersistenceShield
                 {
                     CheckSetting(machine, "HKLM", setting.SubKey, setting.Value, setting.Weak, setting.Label, SettingsWriters, baseline, seen);
                 }
+
+                PollForcedExtensions(machine, "HKLM", baseline, seen);
             }
 
             using (var users = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64))
@@ -97,7 +124,9 @@ public sealed partial class PersistenceShield
 
                     string root = $@"HKU\{sid}";
                     PollOffice(hive, root, baseline, seen);
-                    PollRunMru(hive, root, baseline, seen);
+                    PollRunMru(hive, root, RunMruKey, baseline, seen);
+                    PollRunMru(hive, root, TypedPathsKey, baseline, seen);
+                    PollForcedExtensions(hive, root, baseline, seen);
                 }
             }
 
@@ -221,9 +250,11 @@ public sealed partial class PersistenceShield
         Engine.BroadcastDetection(SettingsThreat, label, restored ? "Réglage d'origine remis" : "Détecté");
     }
 
-    private void PollRunMru(RegistryKey hive, string root, bool baseline, HashSet<string> seen)
+    /// <summary>Historique d'une boîte où l'utilisateur colle des commandes : « Exécuter » (Win+R) ou barre d'adresse de l'Explorateur.</summary>
+    private void PollRunMru(RegistryKey hive, string root, string historyKey, bool baseline, HashSet<string> seen)
     {
-        using var key = hive.OpenSubKey(RunMruKey);
+        bool addressBar = ReferenceEquals(historyKey, TypedPathsKey);
+        using var key = hive.OpenSubKey(historyKey);
         if (key is null)
         {
             return;
@@ -236,7 +267,7 @@ public sealed partial class PersistenceShield
                 continue;
             }
 
-            string id = $@"{root}\{RunMruKey}|{name}";
+            string id = $@"{root}\{historyKey}|{name}";
             var current = ReadSetting(key, null, name);
             if (current is null)
             {
@@ -252,17 +283,17 @@ public sealed partial class PersistenceShield
             }
 
             CountEvent();
-            int writerPid = FindWriter(RunMruKey, name);
+            int writerPid = FindWriter(historyKey, name);
             var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
             string command = Truncate(current.Norm.EndsWith(@"\1", StringComparison.Ordinal) ? current.Norm[..^2] : current.Norm, 300);
             bool typed = writer is not null && writer.Name.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
-            string where = $@"{root}\{RunMruKey}";
+            string where = $@"{root}\{historyKey}";
 
             // Inscrite par un autre programme qu'Explorateur : un leurre déposé dans l'historique. Le retirer ne coûte rien.
             bool removed = false;
             if (!typed && writer is not null && Engine.Settings.ResponseMode != ResponseMode.AuditOnly)
             {
-                removed = RestoreSetting(root, RunMruKey, name, null);
+                removed = RestoreSetting(root, historyKey, name, null);
                 if (removed)
                 {
                     _settings.Remove(id);
@@ -270,9 +301,10 @@ public sealed partial class PersistenceShield
                 }
             }
 
-            string title = typed ? "Commande dangereuse lancée depuis « Exécuter » (Win+R)" : "Commande piégée ajoutée à l'historique « Exécuter »";
+            string box = addressBar ? "la barre d'adresse de l'Explorateur" : "« Exécuter » (Win+R)";
+            string title = typed ? $"Commande dangereuse lancée depuis {box}" : $"Commande piégée ajoutée à l'historique de {box}";
             string detail = typed
-                ? $"Commande : {command}. C'est la méthode des fausses vérifications (« ClickFix ») : une page web fait coller puis lancer une commande. " +
+                ? $"Commande : {command}. C'est la méthode des fausses vérifications (« {(addressBar ? "FileFix" : "ClickFix")} ») : une page web fait coller puis lancer une commande. " +
                   "Si vous ne l'avez pas tapée vous-même en connaissance de cause, lancez une analyse complète."
                 : $"Commande : {command}{(writer is not null ? $", écrite par {writer.Name} (PID {writer.Pid})" : "")}." +
                   (removed ? " Entrée retirée de l'historique." : "");
@@ -300,9 +332,105 @@ public sealed partial class PersistenceShield
         Unmask(@"https?://|\\\\[a-z0-9.\-]+\\|\s-(e|ec|enc|encodedcommand)\s|\biex\b|invoke-{~}expression|frombase64{~}string|download{~}string|download{~}file|invoke-webrequest|\biwr\b|\birm\b|invoke-restmethod|-w(in(dow)?(style)?)?\s+(h|hidden)\b"),
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>Commande « Exécuter » qui lance un interpréteur ET télécharge, décode ou masque quelque chose.</summary>
+    /// <summary>« nslookup nom 203.0.113.7 » : serveur DNS désigné à la main (ClickFix par DNS, la commande est dans la réponse).</summary>
+    private static readonly Regex RunDnsServer = new(Unmask(@"\bnsl{~}ookup\b[^|&\r\n]*\s\d{1,3}(?:\.\d{1,3}){3}\b"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Commande « Exécuter » (ou barre d'adresse) qui lance un interpréteur ET télécharge, décode, masque quelque chose ou
+    /// interroge un serveur DNS désigné ; ou toute commande déguisée par des espaces et un commentaire rassurant.
+    /// </summary>
     internal static bool IsDangerousRunCommand(string command) =>
-        command.Length > 0 && RunInterpreter.IsMatch(command) && RunPayload.IsMatch(command);
+        command.Length > 0 && RunInterpreter.IsMatch(command) &&
+        (RunPayload.IsMatch(command) || RunDnsServer.IsMatch(command) || Rempart.Core.Engine.CommandLineAnalyzer.PasteLure(command) is not null);
+
+    /// <summary>
+    /// Extensions imposées au navigateur par stratégie. Hors boutique officielle : retirée et l'auteur traité comme une menace
+    /// (ChromeLoader, Rilide, Shampoo… procèdent ainsi). Depuis la boutique : alerte (des logiciels de l'entreprise le font).
+    /// </summary>
+    private void PollForcedExtensions(RegistryKey rootKey, string root, bool baseline, HashSet<string> seen)
+    {
+        foreach (string masked in ForcedExtensionKeys)
+        {
+            string subKey = Unmask(masked);
+            using var key = rootKey.OpenSubKey(subKey);
+            if (key is null)
+            {
+                continue;
+            }
+
+            foreach (string name in key.GetValueNames())
+            {
+                if (name.Length == 0 || ReadSetting(key, null, name) is not { } current)
+                {
+                    continue;
+                }
+
+                string id = $@"{root}\{subKey}|{name}";
+                seen.Add(id);
+                _settings.TryGetValue(id, out var previous);
+                _settings[id] = current;
+                if (baseline || (previous is not null && previous.Norm == current.Norm))
+                {
+                    continue;
+                }
+
+                CountEvent();
+                int writerPid = FindWriter(subKey, name);
+                var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
+                bool policyTool = writer is not null && Engine.Processes.IsMicrosoftSigned(writer) && SettingsWriters.Contains(writer.Name);
+                string entry = Truncate(current.Norm, 200);
+                string source = entry.Contains(';') ? entry[(entry.IndexOf(';') + 1)..].Trim() : entry;
+                bool official = !source.Contains("://", StringComparison.Ordinal) && !source.Contains('\\') ||
+                                OfficialStores.Any(s => source.StartsWith(s, StringComparison.OrdinalIgnoreCase));
+                string where = $@"{root}\{subKey}";
+                string who = writer is not null ? $", écrite par {writer.Name} (PID {writer.Pid})" : "";
+                if (policyTool)
+                {
+                    PublishSetting(ActivityKind.System, Severity.Low, "Extension de navigateur imposée par une stratégie", $"{entry}{who}.", where, writer, ActionTaken.None, null, 20);
+                    continue;
+                }
+
+                if (official || writer is null || Engine.Settings.ResponseMode == ResponseMode.AuditOnly)
+                {
+                    Engine.Alerts.Raise(new PendingAlert
+                    {
+                        Kind = AlertKind.SuspiciousActivity,
+                        Severity = Severity.High,
+                        Title = "Extension imposée au navigateur",
+                        Detail = $"Une stratégie installe d'office l'extension « {entry} » et empêche de la retirer{who}. " +
+                                 "Si ce n'est ni vous ni votre entreprise, c'est la méthode des extensions espionnes (vol de mots de passe, publicités).",
+                        Path = where,
+                        ThreatName = ExtensionThreat,
+                        Score = official ? 70 : 85,
+                        ShieldId = Id
+                    });
+                    PublishSetting(ActivityKind.Detection, Severity.High, "Extension imposée au navigateur", $"{entry}{who}.", where, writer, ActionTaken.Logged, ExtensionThreat, official ? 70 : 85);
+                    continue;
+                }
+
+                bool removed = RestoreSetting(root, subKey, name, null);
+                if (removed)
+                {
+                    _settings.Remove(id);
+                    seen.Remove(id);
+                }
+
+                if (!writer.Handled && ProcessNative.IsAlive(writer.Pid) && !Engine.Processes.IsTrustedForBehavior(writer))
+                {
+                    Engine.Response.HandleProcessThreat(writer, 85, ExtensionThreat, ThreatCategory.Spyware,
+                        $"{writer.Name} impose au navigateur une extension venue d'ailleurs que la boutique officielle ({source}).", this, quarantineImage: false, suspendOnSuspicious: true);
+                }
+
+                CountThreat();
+                Engine.RecordThreat();
+                PublishSetting(ActivityKind.Detection, Severity.Critical,
+                    removed ? "Extension imposée hors boutique retirée" : "Extension imposée hors boutique (retrait impossible)",
+                    $"{entry}{who}.{(removed ? " Stratégie retirée." : "")}", where, writer, removed ? ActionTaken.Blocked : ActionTaken.Logged, ExtensionThreat, 85);
+                Engine.BroadcastDetection(ExtensionThreat, entry, removed ? "Stratégie retirée" : "Détecté");
+            }
+        }
+    }
 
     private static SettingState? ReadSetting(RegistryKey rootKey, string? subKey, string value)
     {

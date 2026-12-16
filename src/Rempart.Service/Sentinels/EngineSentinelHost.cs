@@ -39,7 +39,8 @@ internal sealed class EngineSentinelHost : ISentinelHost
             var o = Options;
             // Version exacte du moteur, règles, signatures, sensibilité : si l'un change, tout mérite d'être ré-examiné.
             string text = $"{typeof(ScanEngine).Module.ModuleVersionId}|{_engine.TotalRuleCount}|{_engine.Signatures.Count}|" +
-                          $"{_engine.Stats.LastSignatureUpdateUtc:O}|{o.MaliciousThreshold}|{o.SuspiciousThreshold}|{o.ScanArchives}|{o.MaxFileSizeBytes}";
+                          $"{_engine.Stats.LastSignatureUpdateUtc:O}|{o.MaliciousThreshold}|{o.SuspiciousThreshold}|{o.ScanArchives}|{o.MaxFileSizeBytes}|" +
+                          $"{(o.UseBrain && _engine.Scanner.Brain.IsLoaded ? _engine.Scanner.Brain.Version : "-")}";
             ulong hash = BitConverter.ToUInt64(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
             return hash == 0 ? 1 : hash;
         }

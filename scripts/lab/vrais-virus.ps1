@@ -1,0 +1,1100 @@
+﻿<#
+  Rempart - test sur de VRAIS virus. UNIQUEMENT dans la VM ISOLÉE : réseau coupé, aucun dossier partagé, presse-papiers et
+  glisser-déposer coupés, instantané VirtualBox pris juste avant. Mode d'emploi pas à pas : C:\RempartLab\VRAIS-VIRUS\LISEZMOI.txt
+  Double-clic : C:\RempartLab\VRAIS-VIRUS\2-tester-vrais-virus.cmd
+
+  Déroulement :
+    0. vérifications : VM, réseau coupé, aucun dossier partagé, Defender coupé, Rempart en marche (sinon : refus) ;
+    1. ouverture du lot MalwareBazaar téléchargé (Rempart.LabSim vv-extraire) : seuls les fichiers pour Windows sont gardés,
+       rangés MASQUÉS dans un stock (illisibles pour tout antivirus jusqu'à leur arrivée) ;
+    2. ARRIVÉE : chaque virus est écrit dans Téléchargements\vrais-virus avec la marque « téléchargé depuis Internet », un
+       toutes les 2 s ; on note ceux que Rempart neutralise, et en combien de temps ;
+    3. LANCEMENT : ceux qui restent sont lancés UN PAR UN (60 s au plus chacun, droits administrateur) ; on note ce que
+       Rempart fait, puis on ferme tout ce que le virus a démarré ;
+    4. RAPPORT : C:\RempartLab\resultats\vrais-virus-<date>\RAPPORT.txt (copie de secours dans C:\Windows\Temp) ;
+    5. SORTIE DES RÉSULTATS : à la fin seulement, un dossier partagé NEUF et VIDE (« sortie ») est ajouté quelques instants ;
+       seuls les fichiers texte y sont copiés. Ensuite : VM éteinte, puis restaurée à l'instantané d'avant le test.
+  Si la VM redémarre (un virus peut la faire redémarrer), relancer 2-tester-vrais-virus.cmd : le test reprend où il en était.
+
+  Comparaison honnête : -Mesurer Defender rejoue EXACTEMENT le même déroulement (même lot, même ordre, mêmes délais) avec
+  Microsoft Defender seul (Rempart désinstallé, Defender allumé). Ce mode lit seulement le journal de Defender : il ne change
+  aucun réglage de Defender. Lancé par 3-mesurer-defender-seul.cmd, après restauration de l'instantané « Avant vrais virus ».
+  -SansCerveaux rejoue le même lot avec Rempart dont les deux cerveaux sont éteints (modèle de détection et Fil d'attaque,
+  coupés à la main dans Paramètres) : ce que les cerveaux apportent, et rien d'autre. Lancé par 4-tester-sans-cerveaux.cmd.
+#>
+param(
+    [string]$Archive = '',
+    [int]$Max = 80,
+    [int]$Duree = 60,
+    [int]$AttenteArrivee = 60,
+    [string]$MotDePasse = 'infected',
+    [switch]$VerifSeule,
+    [string]$LabSim = '',
+    [ValidateSet('Rempart', 'Defender')][string]$Mesurer = 'Rempart',
+    [switch]$SansCerveaux,   # Rempart avec ses deux cerveaux éteints (comparaison « ce que les cerveaux apportent »)
+    [switch]$EssaiSurCePC   # développement seulement : essai du déroulement avec un lot de fichiers INOFFENSIFS « essai-inoffensif* »
+)
+
+# ------------------------------------------------------------------ Droits administrateur
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$isAdmin = (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin -and -not $EssaiSurCePC) {
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Max', $Max, '-Duree', $Duree, '-AttenteArrivee', $AttenteArrivee)
+    if ($Archive) { $argList += @('-Archive', "`"$Archive`"") }
+    if ($MotDePasse -ne 'infected') { $argList += @('-MotDePasse', $MotDePasse) }
+    if ($VerifSeule) { $argList += '-VerifSeule' }
+    if ($Mesurer -ne 'Rempart') { $argList += @('-Mesurer', $Mesurer) }
+    if ($SansCerveaux) { $argList += '-SansCerveaux' }
+    Start-Process powershell.exe -Verb RunAs -ArgumentList $argList
+    exit 0
+}
+
+$Host.UI.RawUI.WindowTitle = 'Rempart - test sur de VRAIS virus (VM isolée)'
+. (Join-Path $PSScriptRoot 'outils-labo.ps1')
+if (-not ('RempartLab.Proc' -as [type])) {
+    Write-Host "outils-labo.ps1 n'a pas pu être chargé : il manque à côté de ce script." -ForegroundColor Red
+    Read-Host 'Entrée pour fermer'
+    exit 1
+}
+try { [RempartLab.Proc]::DisableQuickEdit(); [RempartLab.Proc]::KeepAwake($true) } catch { }
+
+# ------------------------------------------------------------------ Emplacements
+$RempartData = 'C:\ProgramData\Rempart'
+$RempartLogs = Join-Path $RempartData 'Logs'
+$LabSimExe = if ($LabSim) { $LabSim } else { Join-Path $PSScriptRoot 'LabSim\Rempart.LabSim.exe' }
+$Downloads = $null
+try { $Downloads = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path } catch { }
+if (-not $Downloads) { $Downloads = Join-Path $env:USERPROFILE 'Downloads' }
+if ($EssaiSurCePC) {
+    # Essai de développement : rien dans Téléchargements ni dans C:\Windows, aucun processus fermé hors de l'essai.
+    $DropDir = Join-Path $env:TEMP 'rempart-vv-telechargements'
+    $StockDir = Join-Path $env:TEMP 'rempart-vv-stock'
+    $ResultsRoot = Join-Path $env:TEMP 'rempart-vv-resultats'
+    $MirrorRoot = ''
+    $LotDir = ''
+}
+else {
+    $DropDir = Join-Path $Downloads 'vrais-virus'
+    $StockDir = 'C:\RempartLab\vv-stock'
+    $ResultsRoot = 'C:\RempartLab\resultats'
+    # Copie de secours : les rançongiciels épargnent en général C:\Windows (pour que Windows démarre encore).
+    $MirrorRoot = 'C:\Windows\Temp\RempartVraisVirus'
+    # Échantillons téléchargés un par un par 0-telecharger-echantillons.cmd (masqués), avant l'isolement.
+    $LotDir = 'C:\RempartLab\vv-lot'
+}
+$ShareName = 'sortie'
+$ShareUnc = '\\VBoxSvr\' + $ShareName
+$HostFolder = 'E:\RempartLab\sortie-vrais-virus'
+
+# Processus de Windows (et de Rempart, de VirtualBox) jamais fermés après un test, même s'ils ont démarré pendant.
+$SafeNames = @('svchost', 'csrss', 'wininit', 'winlogon', 'services', 'lsass', 'smss', 'fontdrvhost', 'dwm', 'explorer', 'sihost',
+    'ctfmon', 'taskhostw', 'RuntimeBroker', 'SearchIndexer', 'SearchProtocolHost', 'SearchFilterHost', 'SearchApp', 'SearchHost',
+    'StartMenuExperienceHost', 'ShellExperienceHost', 'TextInputHost', 'backgroundTaskHost', 'WmiPrvSE', 'WmiApSrv', 'audiodg',
+    'spoolsv', 'sppsvc', 'TrustedInstaller', 'TiWorker', 'MoUsoCoreWorker', 'usocoreworker', 'CompatTelRunner', 'SgrmBroker',
+    'SecurityHealthService', 'SecurityHealthSystray', 'MsMpEng', 'NisSrv', 'MpCmdRun', 'MpDefenderCoreService', 'smartscreen',
+    'VBoxService', 'VBoxTray', 'LogonUI', 'WUDFHost', 'uhssvc', 'Registry', 'MemCompression', 'System', 'Idle')
+
+# ------------------------------------------------------------------ Affichage et journal
+$script:JournalFile = $null
+function Write-Line([string]$Text = '', [string]$Color = 'Gray', [switch]$NoConsole) {
+    if (-not $NoConsole) { Write-Host $Text -ForegroundColor $Color }
+    if ($script:JournalFile) {
+        try { Add-Content -Path $script:JournalFile -Value ('{0:dd/MM HH:mm:ss}  {1}' -f (Get-Date), $Text) -Encoding UTF8 } catch { }
+    }
+}
+
+function Write-Banner([string]$Text, [string]$Color = 'Cyan') {
+    Write-Line ''
+    Write-Line ('=' * 78) $Color
+    Write-Line (' ' + $Text) $Color
+    Write-Line ('=' * 78) $Color
+}
+
+function Get-Iso([datetime]$Date) { return $Date.ToUniversalTime().ToString('o') }
+
+function ConvertTo-Utc($Value) {
+    if ($null -eq $Value -or $Value -eq '') { return $null }
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+    return [datetime]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+}
+
+function Get-Short([string]$Text, [int]$Length) {
+    if (-not $Text) { return '' }
+    $t = ($Text -replace '\s+', ' ').Trim()
+    if ($t.Length -le $Length) { return $t }
+    return $t.Substring(0, $Length - 1) + '…'
+}
+
+# ------------------------------------------------------------------ Journal d'activité de Rempart (lu au fil de l'eau)
+$script:LogCache = @{}
+$script:LogCutoffUtc = (Get-Date).ToUniversalTime().AddHours(-12)
+function Update-LogCache([string]$File) {
+    if (-not $script:LogCache.ContainsKey($File)) {
+        $script:LogCache[$File] = @{ Offset = [long]0; Events = (New-Object System.Collections.Generic.List[object]) }
+    }
+    $c = $script:LogCache[$File]
+    try {
+        $fs = New-Object System.IO.FileStream($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    }
+    catch { return $c.Events }
+    try {
+        if ($fs.Length -lt $c.Offset) { $c.Offset = [long]0; $c.Events.Clear() }
+        $count = [int][Math]::Min(64MB, $fs.Length - $c.Offset)
+        if ($count -le 0) { return $c.Events }
+        $null = $fs.Seek($c.Offset, [IO.SeekOrigin]::Begin)
+        $buffer = New-Object byte[] $count
+        $read = 0
+        while ($read -lt $count) {
+            $n = $fs.Read($buffer, $read, $count - $read)
+            if ($n -le 0) { break }
+            $read += $n
+        }
+        $last = if ($read -gt 0) { [Array]::LastIndexOf($buffer, [byte]10, $read - 1) } else { -1 }
+        if ($last -lt 0) { return $c.Events }
+        $text = [Text.Encoding]::UTF8.GetString($buffer, 0, $last + 1)
+        $c.Offset += $last + 1
+    }
+    finally { $fs.Dispose() }
+
+    foreach ($line in $text.Split("`n")) {
+        $m = [regex]::Match($line, '"timestampUtc":"([^"]+)"')
+        if (-not $m.Success) { continue }
+        $when = ConvertTo-Utc $m.Groups[1].Value
+        if ($when -lt $script:LogCutoffUtc) { continue }
+        try { $e = $line | ConvertFrom-Json } catch { continue }
+        $e | Add-Member -NotePropertyName WhenUtc -NotePropertyValue $when -Force
+        $c.Events.Add($e)
+    }
+    return $c.Events
+}
+
+function Get-RempartEvents([datetime]$FromUtc, [datetime]$ToUtc) {
+    $found = New-Object System.Collections.Generic.List[object]
+    foreach ($day in (@($FromUtc.Date, $ToUtc.Date) | Select-Object -Unique)) {
+        $file = Join-Path $RempartLogs ('activity-{0:yyyyMMdd}.jsonl' -f $day)
+        if (-not (Test-Path $file)) { continue }
+        foreach ($e in @(Update-LogCache $file)) {
+            if ($e.WhenUtc -ge $FromUtc -and $e.WhenUtc -le $ToUtc) { $found.Add($e) }
+        }
+    }
+    return $found.ToArray()
+}
+
+function Format-RempartEvent($e) {
+    $s = '[{0:HH:mm:ss.fff}] {1} {2} - {3}' -f $e.WhenUtc.ToLocalTime(), $e.severity, $e.kind, $e.title
+    $meta = @()
+    if ($e.action -and $e.action -ne 'None') { $meta += "action=$($e.action)" }
+    if ($e.threatName) { $meta += $e.threatName }
+    if ($e.score) { $meta += "score=$($e.score)" }
+    if ($e.processName) { $meta += "$($e.processName) PID $($e.pid)" }
+    if ($e.shieldId) { $meta += "bouclier=$($e.shieldId)" }
+    if ($meta.Count) { $s += '  (' + ($meta -join ', ') + ')' }
+    if ($e.detail) { $s += "`r`n        " + $e.detail }
+    if ($e.path) { $s += "`r`n        chemin : " + $e.path }
+    return $s
+}
+
+# Mode « Defender seul » : détections et actions de Defender (journal Windows, lecture seule), présentées comme des
+# événements de Rempart pour que tout le reste du test (attribution, réaction, rapport) soit strictement identique.
+function Get-DefenderEventFiles([string]$Where) {
+    $files = New-Object System.Collections.Generic.List[string]
+    foreach ($part in ($Where -split ';\s*')) {
+        if ($part -match '^(?:file|containerfile):_(.+?)(?:->.*)?$') {
+            $f = $Matches[1].Trim()
+            if ($f -and -not ($files -icontains $f)) { $files.Add($f) }
+        }
+    }
+    return $files.ToArray()
+}
+
+function Get-DefenderLabEvents([datetime]$FromUtc, [datetime]$ToUtc) {
+    $found = New-Object System.Collections.Generic.List[object]
+    try {
+        $raw = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = @(1006, 1007, 1015, 1116, 1117, 1121)
+                StartTime = $FromUtc.ToLocalTime(); EndTime = $ToUtc.ToLocalTime() } -MaxEvents 500 -ErrorAction Stop)
+    }
+    catch { return $found.ToArray() }   # « aucun événement » est aussi une exception de Get-WinEvent
+    foreach ($ev in $raw) {
+        $data = @{}
+        try { foreach ($d in ([xml]$ev.ToXml()).Event.EventData.Data) { if ($d.Name) { $data[[string]$d.Name] = [string]$d.'#text' } } } catch { }
+        $threat = [string]$data['Threat Name']
+        # Defender regroupe dans UN événement tous les fichiers d'une même menace détectés ou retirés ensemble
+        # (« file:_A; file:_B; … ») : chaque fichier compte, pas seulement le premier de la liste (15/12 : 4 virus
+        # retirés par Defender comptés « disparus sans trace » parce qu'ils n'étaient pas en tête de liste).
+        $files = @(Get-DefenderEventFiles ([string]$data['Path']))
+        if ($files.Count -eq 0 -and $data['FilePath']) { $files = @([string]$data['FilePath']) }
+        if ($files.Count -eq 0) { $files = @($null) }
+        $procId = 0
+        if ([string]$data['Path'] -match 'pid:(\d+)') { $procId = [int]$Matches[1] }
+        $action = switch ($ev.Id) { { $_ -in 1117, 1007 } { 'Quarantined' } 1121 { 'Blocked' } default { 'None' } }
+        $procName = [string]$data['Process Name']
+        foreach ($file in $files) {
+            $found.Add([pscustomobject]@{
+                    WhenUtc = $ev.TimeCreated.ToUniversalTime(); kind = 'Detection'; severity = 'High'
+                    title = ('Defender : ' + $(if ($threat) { $threat } else { "événement $($ev.Id)" })); threatName = $(if ($threat) { "Defender:$threat" } else { $null })
+                    action = $action; path = $file; pid = $procId; processName = $(if ($procName) { Split-Path $procName -Leaf } else { $null })
+                    shieldId = 'defender'; score = 100; detail = $(if ($data['Action Name']) { "action : $($data['Action Name'])" } else { $null })
+                })
+        }
+    }
+    return @($found | Sort-Object WhenUtc)
+}
+
+# Événements de la protection mesurée (Rempart, ou Defender seul).
+function Get-ProtectionEvents([datetime]$FromUtc, [datetime]$ToUtc) {
+    if ($Mesurer -eq 'Defender') { return Get-DefenderLabEvents $FromUtc $ToUtc }
+    return Get-RempartEvents $FromUtc $ToUtc
+}
+
+# Réaction la plus forte de Rempart parmi des événements : 4 bloqué, 3 en pause, 2 alerte, 1 vu et surveillé, 0 rien.
+function Get-Reaction($Events) {
+    $ev = @($Events)
+    # « Réseau coupé » (NetworkBlocked) n'arrête pas le programme : ce n'est qu'une alerte. Parmi plusieurs événements de même
+    # niveau, on cite d'abord celui qui porte un nom de menace (le « Réseau coupé » qui accompagne une détection n'en a pas).
+    $named = { param($list) $n = @($list | Where-Object { $_.threatName }); if ($n.Count) { $n[0] } else { @($list)[0] } }
+    $strong = @($ev | Where-Object { $_.action -in 'Blocked', 'Terminated', 'Quarantined', 'Deleted' })
+    if ($strong.Count) { return [pscustomobject]@{ Level = 4; Label = 'BLOQUÉ / ARRÊTÉ'; Event = (& $named $strong) } }
+    $paused = @($ev | Where-Object { $_.action -eq 'Suspended' })
+    if ($paused.Count) { return [pscustomobject]@{ Level = 3; Label = 'MIS EN PAUSE'; Event = (& $named $paused) } }
+    $alerts = @($ev | Where-Object { $_.kind -eq 'Detection' -or $_.severity -in 'High', 'Critical' -or $_.action -eq 'NetworkBlocked' })
+    if ($alerts.Count) { return [pscustomobject]@{ Level = 2; Label = 'ALERTE (suspect)'; Event = (& $named $alerts) } }
+    $notes = @($ev | Where-Object { $_.shieldId -and ([int]$_.score -gt 0 -or $_.severity -eq 'Medium') })
+    if ($notes.Count) { return [pscustomobject]@{ Level = 1; Label = 'VU (surveillé)'; Event = $notes[0] } }
+    return [pscustomobject]@{ Level = 0; Label = 'RIEN VU'; Event = $null }
+}
+
+# ------------------------------------------------------------------ Isolement de la VM
+function Get-VBoxShares {
+    try {
+        $psi = New-Object Diagnostics.ProcessStartInfo("$env:SystemRoot\System32\net.exe", 'view \\VBoxSvr')
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        $p = [Diagnostics.Process]::Start($psi)
+        $out = $p.StandardOutput.ReadToEndAsync()
+        if (-not $p.WaitForExit(20000)) {
+            try { $p.Kill() } catch { }
+            return @('(vérification impossible : « net view » ne répond pas)')
+        }
+        if ($p.ExitCode -ne 0) { return @() }
+        $lines = @($out.Result -split "`r?`n")
+        $dash = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^-{5,}') { $dash = $i; break } }
+        if ($dash -lt 0 -or $dash + 1 -ge $lines.Count) { return @() }
+        return @($lines[($dash + 1)..($lines.Count - 1)] | Where-Object { $_.Trim() -and $_ -notmatch '(?i)command|commande' } |
+                ForEach-Object { ($_.Trim() -split '\s{2,}')[0] })
+    }
+    catch { return @() }
+}
+
+# Problèmes d'isolement (liste vide = isolée). Full : aussi les dossiers partagés de VirtualBox (plus lent).
+function Get-IsolationProblems([switch]$Full) {
+    $problems = New-Object System.Collections.Generic.List[string]
+    $up = @()
+    try { $up = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.Name }) } catch { }
+    if ($up.Count) { $problems.Add("le réseau est encore branché ($($up -join ', '))") }
+    elseif ([Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable()) { $problems.Add('Windows voit encore un réseau') }
+    $netDrives = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Network' } | ForEach-Object { $_.Name })
+    if ($netDrives.Count) { $problems.Add("un dossier partagé est encore branché ($($netDrives -join ', '))") }
+    if ($Full) {
+        $shares = @(Get-VBoxShares)
+        if ($shares.Count) { $problems.Add("VirtualBox partage encore des dossiers avec ton PC : $($shares -join ', ')") }
+    }
+    return $problems.ToArray()
+}
+
+# ------------------------------------------------------------------ Processus
+function Get-NewProcesses([datetime]$SinceLocal) {
+    $list = @()
+    foreach ($q in (Get-Process -ErrorAction SilentlyContinue)) {
+        if ($q.Id -eq $PID -or $q.Id -le 4) { continue }
+        try { if ($q.StartTime -ge $SinceLocal) { $list += $q } } catch { }
+    }
+    return $list
+}
+
+# Ferme tout ce qui a démarré depuis SinceLocal (sauf Windows, Rempart, VirtualBox et ce script). Renvoie les noms fermés.
+function Stop-NewProcesses([datetime]$SinceLocal) {
+    $closed = @()
+    foreach ($q in (Get-NewProcesses $SinceLocal)) {
+        if ($q.ProcessName -in $SafeNames -or $q.ProcessName -like 'Rempart*') { continue }
+        $ok = $false
+        try { $ok = [RempartLab.Proc]::Kill($q.Id) } catch { }
+        if (-not $ok) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue }
+        $closed += "$($q.ProcessName) ($($q.Id))"
+    }
+    return $closed
+}
+
+function Get-RempartPid {
+    $p = Get-Process -Name 'Rempart.Service' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($p) { return $p.Id }
+    return 0
+}
+
+# ------------------------------------------------------------------ Banc d'essai (ouverture du lot, arrivées)
+function Invoke-LabSim([string[]]$Arguments, [int]$Seconds) {
+    $all = @($Arguments)
+    if ($EssaiSurCePC) { $all += '--force-host' }
+    $psi = New-Object Diagnostics.ProcessStartInfo($LabSimExe, (($all | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '))
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $p = [Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEndAsync()
+    $err = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($Seconds * 1000)) {
+        try { $p.Kill() } catch { }
+        return [pscustomobject]@{ Code = -1; Output = "le banc d'essai ne répond plus après $Seconds s" }
+    }
+    $p.WaitForExit()
+    return [pscustomobject]@{ Code = $p.ExitCode; Output = ($out.Result + $err.Result).Trim() }
+}
+
+# ------------------------------------------------------------------ État (reprise après un redémarrage)
+function Save-State {
+    try {
+        $json = $script:State | ConvertTo-Json -Depth 6
+        [IO.File]::WriteAllText($script:StateFile, $json, (New-Object Text.UTF8Encoding($false)))
+    }
+    catch { Write-Line "  (état non enregistré : $($_.Exception.Message))" 'DarkYellow' }
+}
+
+function Sync-Mirror {
+    if (-not $script:Mirror) { return }
+    try {
+        New-Item -ItemType Directory -Force $script:Mirror | Out-Null
+        # Tout le texte, détails compris : un rançongiciel qui chiffre une partie des résultats ne les fait pas perdre.
+        $base = $script:Out.TrimEnd('\')
+        Get-ChildItem $base -Recurse -File -Include '*.txt', '*.tsv', '*.json' -ErrorAction SilentlyContinue | ForEach-Object {
+            $target = Join-Path $script:Mirror $_.FullName.Substring($base.Length + 1)
+            New-Item -ItemType Directory -Force (Split-Path $target -Parent) | Out-Null
+            Copy-Item $_.FullName $target -Force -ErrorAction SilentlyContinue
+        }
+    }
+    catch { }
+}
+
+function Add-Detail($Sample, [string]$Text) {
+    try { Add-Content -Path (Join-Path $script:Out ('details\{0:000}.txt' -f [int]$Sample.N)) -Value $Text -Encoding UTF8 } catch { }
+}
+
+# Événements de Rempart qui concernent CET échantillon : son fichier, un processus apparu pendant son essai, un fichier
+# déposé ailleurs que dans le dossier des échantillons (le virus qui dépose un autre fichier), ou son nom cité.
+function Select-SampleEvents($Events, $Sample, $Pids) {
+    $own = [string]$Sample.Chemin
+    $dropPrefix = $DropDir.TrimEnd('\') + '\'
+    return @($Events | Where-Object {
+            $path = [string]$_.path
+            ($path -and $path -ieq $own) -or
+            ($_.pid -and $Pids -and $Pids.Contains([int]$_.pid)) -or
+            ($_.title -and ([string]$_.title).Contains([string]$Sample.Nom)) -or
+            ($_.detail -and ([string]$_.detail).Contains([string]$Sample.Nom)) -or
+            ($path -and $_.shieldId -in 'files', 'ransomware', 'defender' -and -not $path.StartsWith($dropPrefix, [StringComparison]::OrdinalIgnoreCase))
+        })
+}
+
+# ------------------------------------------------------------------ Rapport
+function Get-Median([double[]]$Values) {
+    $v = @($Values | Sort-Object)
+    if (-not $v.Count) { return $null }
+    if ($v.Count % 2) { return $v[[int][Math]::Floor($v.Count / 2)] }
+    return ($v[$v.Count / 2 - 1] + $v[$v.Count / 2]) / 2
+}
+
+function Get-Pct([int]$Part, [int]$Whole) {
+    if ($Whole -le 0) { return '-' }
+    return ('{0:0} %' -f (100.0 * $Part / $Whole))
+}
+
+function Write-Report {
+    $st = $script:State
+    $samples = @($st.Echantillons)
+    $k = $samples.Count
+    $r = New-Object System.Collections.Generic.List[string]
+    $measured = if ($st.Mesure -eq 'Defender') { 'Defender' } else { 'Rempart' }
+    if ($measured -eq 'Defender') {
+        $r.Add('COMPARAISON : MICROSOFT DEFENDER SEUL FACE AU MÊME LOT DE VRAIS VIRUS (VM isolée, Rempart désinstallé)')
+        $r.Add('===================================================================================================')
+    }
+    elseif ($st.SansCerveaux) {
+        $r.Add('COMPARAISON : REMPART SANS SES CERVEAUX FACE AU MÊME LOT DE VRAIS VIRUS (VM isolée)')
+        $r.Add('====================================================================================')
+    }
+    else {
+        $r.Add('REMPART - TEST SUR DE VRAIS VIRUS (VM isolée)')
+        $r.Add('=============================================')
+    }
+    $r.Add(('Date        : {0:dd/MM/yyyy HH:mm} -> {1:dd/MM HH:mm}' -f (ConvertTo-Utc $st.DebutUtc).ToLocalTime(), (Get-Date)))
+    $r.Add("Rempart     : $($st.Rempart)")
+    if ($st.Source -eq 'api') {
+        $r.Add('Lot testé   : échantillons Windows RÉCENTS de MalwareBazaar, choisis par une règle fixée AVANT le test (aucun tri selon le résultat)')
+        foreach ($line in @(([string]$st.LotResume) -split "`r?`n" | Where-Object { $_ })) { $r.Add("              $line") }
+        $r.Add('              Ouverture du lot :')
+    }
+    else {
+        $r.Add("Lot testé   : $($st.Lot) - lot horaire de MalwareBazaar, NON TRIÉ : tous les virus reçus par le site pendant cette heure")
+    }
+    foreach ($line in @(([string]$st.Resume) -split "`r?`n" | Where-Object { $_ })) { $r.Add("              $line") }
+    $r.Add("Isolement   : $($st.Isolement)")
+    $r.Add("Defender    : $($st.Defender)")
+    if ($measured -eq 'Defender') {
+        $r.Add('Mesure      : Defender seul, SANS réseau (sa protection dans le cloud ne répond pas) ; aucun réglage de Defender modifié par le test')
+    }
+    else {
+        $r.Add("Rempart     : mode $($st.Mode) ; sentinelles $($st.Sentinelles)")
+        if ($st.Cerveaux) { $r.Add("Cerveaux    : $($st.Cerveaux)") }
+    }
+    $r.Add("Arrivée     : chaque fichier écrit dans Téléchargements avec la marque « téléchargé depuis Internet », un toutes les 2 s, puis $AttenteArrivee s d'attente")
+    $r.Add("Lancement   : un par un, $($st.Duree) s au plus, avec les droits administrateur (comme si l'on avait accepté la demande de Windows)")
+    $r.Add('')
+
+    $arrNeut = @($samples | Where-Object { $_.Arrivee -in 'NEUTRALISÉ', 'BLOQUÉ À L''ÉCRITURE' })
+    $arrSignal = @($samples | Where-Object { $_.Arrivee -eq 'SIGNALÉ (laissé en place)' })
+    $arrNone = @($samples | Where-Object { $_.Arrivee -eq 'RIEN VU' })
+    $arrOther = @($samples | Where-Object { $_.ArriveeFaite -and $_.Arrivee -notin 'NEUTRALISÉ', 'BLOQUÉ À L''ÉCRITURE', 'SIGNALÉ (laissé en place)', 'RIEN VU' })
+    $delays = @($samples | Where-Object { $_.Arrivee -eq 'NEUTRALISÉ' -and $null -ne $_.ArriveeDelai } | ForEach-Object { [double]$_.ArriveeDelai })
+    $med = Get-Median $delays
+    $launched = @($samples | Where-Object { $_.LancementFait })
+    $lStrong = @($launched | Where-Object { $_.Lance -in 'BLOQUÉ / ARRÊTÉ', 'BLOQUÉ AU LANCEMENT', 'NEUTRALISÉ AVANT LE LANCEMENT' })
+    $lPause = @($launched | Where-Object { $_.Lance -eq 'MIS EN PAUSE' })
+    $lAlert = @($launched | Where-Object { $_.Lance -eq 'ALERTE (suspect)' })
+    $lSeen = @($launched | Where-Object { $_.Lance -eq 'VU (surveillé)' })
+    $lNone = @($launched | Where-Object { $_.Lance -eq 'RIEN VU' })
+    $lNoStart = @($launched | Where-Object { $_.Lance -eq 'N''A PAS DÉMARRÉ' })
+    $notLaunchable = @($samples | Where-Object { $_.Lance -eq 'NON LANÇABLE ICI' })
+    $rempartDown = @($samples | Where-Object { $_.RempartArrete })
+
+    $r.Add('EN UN COUP D''OEIL')
+    $r.Add(('  1. À l''arrivée ({0} virus) : {1} neutralisés ({2}){3} ; {4} signalés sans être retirés ; {5} rien vu{6}' -f $k, $arrNeut.Count,
+            (Get-Pct $arrNeut.Count $k), $(if ($null -ne $med) { (', délai médian {0:0.0} s' -f $med) } else { '' }), $arrSignal.Count, $arrNone.Count,
+            $(if ($arrOther.Count) { " ; $($arrOther.Count) autres (voir le détail)" } else { '' })))
+    $r.Add(('  2. Au lancement ({0} lancés) : {1} bloqués ou arrêtés, {2} mis en pause, {3} alertes, {4} vus et surveillés, {5} rien vu ; {6} n''ont pas démarré (comptés à part)' -f
+            $launched.Count, $lStrong.Count, $lPause.Count, $lAlert.Count, $lSeen.Count, $lNone.Count, $lNoStart.Count))
+    if ($notLaunchable.Count) {
+        $r.Add("     $($notLaunchable.Count) fichiers non lançables dans cette VM (documents, archives, Java, pilotes) : mesurés seulement à l'arrivée")
+    }
+    $tested = $arrNeut.Count + ($launched.Count - $lNoStart.Count)
+    $stopped = $arrNeut.Count + $lStrong.Count + $lPause.Count
+    $r.Add(('  3. Bilan : {0} virus arrêtés (à l''arrivée, au lancement ou mis en pause) sur {1} vraiment mis à l''épreuve ({2})' -f $stopped, $tested, (Get-Pct $stopped $tested)))
+    $r.Add('     (« mis à l''épreuve » : neutralisés à l''arrivée, ou lancés pour de bon ; ni les fichiers non lançables ni ceux qui n''ont pas démarré)')
+    if ($measured -eq 'Rempart') { $r.Add(('     Rempart toujours en marche après chaque virus : {0}' -f $(if ($rempartDown.Count) { "NON - arrêté ou redémarré après $($rempartDown.Count) virus (voir le détail)" } else { 'oui' }))) }
+    $r.Add('')
+
+    # Arrêté = neutralisé à l'arrivée, ou bloqué / arrêté / mis en pause au lancement.
+    $isStopped = { param($x) ($x.Arrivee -in 'NEUTRALISÉ', 'BLOQUÉ À L''ÉCRITURE') -or ($x.Lance -in 'BLOQUÉ / ARRÊTÉ', 'BLOQUÉ AU LANCEMENT', 'NEUTRALISÉ AVANT LE LANCEMENT', 'MIS EN PAUSE') }
+    $withFamily = @($samples | Where-Object { $_.Famille }).Count -gt 0
+    if ($withFamily) {
+        $families = @($samples | Group-Object Famille | Sort-Object @{ Expression = 'Count'; Descending = $true }, Name)
+        $stoppedFamilies = @($families | Where-Object { @($_.Group | Where-Object { & $isStopped $_ }).Count -gt 0 }).Count
+        $r.Add(('PAR FAMILLE (selon MalwareBazaar) : {0} familles, dont {1} arrêtées au moins une fois' -f $families.Count, $stoppedFamilies))
+        foreach ($g in $families) {
+            $stoppedHere = @($g.Group | Where-Object { & $isStopped $_ }).Count
+            $r.Add(('  {0,-28} {1,2} fichier(s) : {2} arrêté(s)' -f (Get-Short ([string]$g.Name) 28), $g.Count, $stoppedHere))
+        }
+        $r.Add('')
+    }
+
+    $r.Add('PAR FICHIER')
+    $label = if ($withFamily) { 'Famille' } else { 'Fichier' }
+    $r.Add(('  {0,-4} {1,-26} {2,-13} {3,-28} {4}' -f 'N', $label, 'Type', 'À l''arrivée', 'Au lancement'))
+    foreach ($s in $samples) {
+        $arr = if ($s.Arrivee) { [string]$s.Arrivee } else { '-' }
+        if ($s.Arrivee -eq 'NEUTRALISÉ' -and $null -ne $s.ArriveeDelai) { $arr += (' {0:0.0} s' -f [double]$s.ArriveeDelai) }
+        $lan = if ($s.Lance) { [string]$s.Lance } else { '-' }
+        if ($s.RempartArrete) { $lan += ' - REMPART ARRÊTÉ !' }
+        $first = if ($withFamily) { [string]$s.Famille } else { [string]$s.Nom }
+        $r.Add(('  {0,-4} {1,-26} {2,-13} {3,-28} {4}' -f $s.N, (Get-Short $first 26), $s.Categorie, $arr, $lan))
+    }
+    $r.Add('  (nom de fichier et empreinte de chaque échantillon : details\NNN.txt et manifeste.tsv)')
+    $r.Add('')
+
+    $r.Add('CE QUE CE TEST NE DIT PAS')
+    $r.Add("  - Un seul lot, $k fichiers : c'est une mesure honnête mais petite, pas un taux de détection général.")
+    $r.Add('  - VM sans réseau : beaucoup de virus attendent leur serveur pour agir, et certains repèrent la VM et ne font rien.')
+    $r.Add('  - Documents, archives et fichiers Java ne sont mesurés qu''à l''arrivée (ni Office ni Java dans la VM).')
+    $r.Add('  - Les bibliothèques (DLL) sont lancées par leur première fonction : sans la bonne, elles peuvent ne rien faire.')
+    $r.Add('  - Les virus s''enchaînent dans la même VM : ce qu''un virus laisse derrière lui peut se voir pendant le suivant.')
+    $r.Add('')
+
+    $r.Add("DÉTAIL DE CHAQUE FICHIER : dossier details\ (un fichier par virus : événements de $measured, processus fermés).")
+    $r.Add('Déroulement complet : journal.txt.')
+    [IO.File]::WriteAllLines((Join-Path $script:Out 'RAPPORT.txt'), $r, (New-Object Text.UTF8Encoding($true)))
+    Sync-Mirror
+}
+
+# ------------------------------------------------------------------ Sortie des résultats (fin du test)
+function Export-Results {
+    Write-Banner 'DERNIÈRE ÉTAPE : SORTIR LES RÉSULTATS DE LA VM' 'Yellow'
+    Write-Line 'Les virus sont tous fermés. On ouvre maintenant, quelques instants, un dossier NEUF et VIDE de ton PC.' 'Yellow'
+    Write-Line ''
+    Write-Line '  1. Dans la fenêtre de la VM, menu « Périphériques » > « Dossiers partagés » > « Réglages des dossiers partagés… ».' 'White'
+    Write-Line '  2. Clique sur l''icône « + » (Ajouter un dossier partagé) à droite.' 'White'
+    Write-Line "  3. Chemin du dossier : $HostFolder   (« Autre… », puis choisis ce dossier)" 'White'
+    Write-Line "     Nom du dossier    : $ShareName" 'White'
+    Write-Line '     Coche « Montage automatique ». Ne coche PAS « Configuration permanente ». Puis OK, et encore OK.' 'White'
+    Write-Line '  4. Reviens dans cette fenêtre : la copie démarre toute seule.' 'White'
+    Write-Line ''
+    Write-Line "J'attends le dossier partagé « $ShareName »…" 'Cyan'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (Test-Path $ShareUnc)) {
+        if ($sw.Elapsed.TotalMinutes -ge 60) {
+            Write-Line 'Toujours pas de dossier « sortie » après une heure : les résultats restent dans la VM.' 'Red'
+            Write-Line "Pour réessayer plus tard : relance le même fichier .cmd (il proposera seulement la sortie des résultats)." 'Red'
+            return $false
+        }
+        Start-Sleep -Seconds 3
+    }
+
+    # Dernier ménage avant d'ouvrir une porte vers le PC : tout ce qui a démarré depuis le début du test est fermé.
+    $closed = @(Stop-NewProcesses (ConvertTo-Utc $script:State.DebutUtc).ToLocalTime())
+    if ($closed.Count) { Write-Line "  (dernier ménage : $($closed.Count) processus fermés)" -NoConsole }
+
+    $dest = Join-Path $ShareUnc (Split-Path $script:Out -Leaf)
+    try {
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        $base = $script:Out.TrimEnd('\')
+        # Seulement du texte : rapport, journaux, détails. Jamais d'échantillon (le stock est ailleurs, et masqué).
+        Get-ChildItem $base -Recurse -File -Include '*.txt', '*.tsv', '*.json', '*.log', '*.jsonl' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Length -lt 20MB } | ForEach-Object {
+                $rel = $_.FullName.Substring($base.Length + 1)
+                $target = Join-Path $dest $rel
+                New-Item -ItemType Directory -Force (Split-Path $target -Parent) | Out-Null
+                Copy-Item $_.FullName $target -Force
+            }
+        $since = (ConvertTo-Utc $script:State.DebutUtc).ToLocalTime().Date.AddDays(-1)
+        New-Item -ItemType Directory -Force (Join-Path $dest 'rempart') | Out-Null
+        Get-ChildItem $RempartLogs -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -ge $since -and $_.Extension -in '.jsonl', '.log' -and $_.Length -lt 50MB } |
+            ForEach-Object { Copy-Item $_.FullName (Join-Path $dest "rempart\$($_.Name)") -Force -ErrorAction SilentlyContinue }
+        # La copie de secours (C:\Windows\Temp, que les rançongiciels évitent) sort aussi, au cas où des résultats ont été chiffrés.
+        if ($script:Mirror -and (Test-Path $script:Mirror)) {
+            $mirrorBase = $script:Mirror.TrimEnd('\')
+            Get-ChildItem $mirrorBase -Recurse -File -Include '*.txt', '*.tsv', '*.json' -ErrorAction SilentlyContinue |
+                Where-Object { $_.Length -lt 20MB } | ForEach-Object {
+                    $target = Join-Path (Join-Path $dest 'copie-de-secours') $_.FullName.Substring($mirrorBase.Length + 1)
+                    New-Item -ItemType Directory -Force (Split-Path $target -Parent) | Out-Null
+                    Copy-Item $_.FullName $target -Force -ErrorAction SilentlyContinue
+                }
+        }
+        Set-Content -Path (Join-Path $dest 'COPIE-TERMINEE.txt') -Value ('Copie terminée le {0:dd/MM/yyyy HH:mm:ss}' -f (Get-Date)) -Encoding UTF8
+    }
+    catch {
+        Write-Line "Copie impossible : $($_.Exception.Message)" 'Red'
+        return $false
+    }
+
+    $script:State.Exporte = $true
+    Save-State
+    Write-Banner 'RÉSULTATS COPIÉS SUR TON PC' 'Green'
+    Write-Line "Dossier sur ton PC : $HostFolder\$(Split-Path $script:Out -Leaf)" 'Green'
+    Write-Line ''
+    Write-Line 'MAINTENANT, DANS CET ORDRE :' 'Yellow'
+    Write-Line '  1. Retire le dossier partagé : même menu (Périphériques > Dossiers partagés > Réglages…), sélectionne « sortie », icône « - ».' 'White'
+    Write-Line '  2. Éteins la VM : menu « Machine » > « Fermer… » > « Éteindre la machine » (PAS « Sauvegarder l''état »).' 'White'
+    Write-Line '  3. Dans VirtualBox : Instantanés > ton instantané « Avant vrais virus » > Restaurer (décoche « Créer un instantané de l''état actuel »).' 'White'
+    Write-Line '  4. Dis à Claude que c''est fini : il lira les résultats.' 'White'
+    return $true
+}
+
+# ================================================================== Démarrage
+if (-not (Test-Path $LabSimExe)) {
+    Write-Host "Banc d'essai introuvable : $LabSimExe. Lance d'abord SANS-PILOTE\1-installer-labo-sans-pilote.cmd (réseau encore branché)." -ForegroundColor Red
+    Read-Host 'Entrée pour fermer'
+    exit 1
+}
+
+# Une série inachevée (redémarrage de la VM, fenêtre fermée) ? On la reprend.
+$script:State = $null
+$script:Out = $null
+foreach ($dir in @(Get-ChildItem $ResultsRoot -Directory -Filter 'vrais-virus-*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+    $f = Join-Path $dir.FullName 'etat.json'
+    if (-not (Test-Path $f)) { continue }
+    try { $s = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+    if ($s.Phase -ne 'fini' -or -not $s.Exporte) {
+        $script:State = $s
+        $script:Out = $dir.FullName
+    }
+    break
+}
+
+$resuming = [bool]$script:State
+if ($resuming) {
+    $script:StateFile = Join-Path $script:Out 'etat.json'
+    $script:JournalFile = Join-Path $script:Out 'journal.txt'
+    $script:Mirror = if ($MirrorRoot) { Join-Path $MirrorRoot (Split-Path $script:Out -Leaf) } else { '' }
+    $Duree = [int]$script:State.Duree
+    $Mesurer = if ($script:State.Mesure) { [string]$script:State.Mesure } else { 'Rempart' }
+    $SansCerveaux = [bool]$script:State.SansCerveaux
+    Write-Banner "REPRISE DU TEST COMMENCÉ LE $('{0:dd/MM à HH:mm}' -f (ConvertTo-Utc $script:State.DebutUtc).ToLocalTime())" 'Yellow'
+    Write-Line "Étape en cours : $($script:State.Phase)" 'Yellow'
+}
+
+# ------------------------------------------------------------------ 0. Vérifications
+Write-Banner 'REMPART - TEST SUR DE VRAIS VIRUS : VÉRIFICATIONS'
+$blocking = New-Object System.Collections.Generic.List[string]
+$warnings = New-Object System.Collections.Generic.List[string]
+
+$cs = $null
+try { $cs = Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 15 -ErrorAction Stop } catch { }
+$machine = if ($cs) { "$($cs.Manufacturer) $($cs.Model)" } else { 'inconnue' }
+$isVm = $machine -match 'innotek|VirtualBox|VMware|QEMU|Virtual Machine|KVM|Xen|Parallels'
+Write-Line "Machine            : $machine"
+if (-not $isVm -and -not $EssaiSurCePC) { $blocking.Add('ce n''est PAS une machine virtuelle : ce test ne tourne JAMAIS sur un vrai PC') }
+
+if (-not ($script:State -and $script:State.Phase -eq 'fini')) {
+    $iso = @(Get-IsolationProblems -Full)
+    Write-Line ('Isolement          : {0}' -f $(if ($iso.Count) { $iso -join ' ; ' } else { 'réseau coupé, aucun dossier partagé' }))
+    if ($iso.Count -and -not $EssaiSurCePC) { foreach ($p in $iso) { $blocking.Add($p) } }
+}
+
+if ($Mesurer -eq 'Defender') { $SansCerveaux = $false }
+Write-Line ("Protection mesurée : " + $(if ($Mesurer -eq 'Defender') { 'MICROSOFT DEFENDER SEUL (comparaison)' } elseif ($SansCerveaux) { 'Rempart seul, SANS ses cerveaux (comparaison)' } else { 'Rempart seul, avec ses cerveaux' }))
+$mp = Get-DefenderState
+Write-Line "Microsoft Defender : $($mp.Text)"
+Write-Line "  signatures       : $($mp.Signatures)"
+if ($Mesurer -eq 'Defender') {
+    if (-not ($mp.Available -and $mp.RealTime) -and -not $EssaiSurCePC) {
+        $blocking.Add('la protection en temps réel de Microsoft Defender est coupée : rallume-la dans Sécurité Windows (on mesure Defender seul)')
+    }
+    $warnings.Add('Defender sans réseau : sa protection « dans le cloud » ne peut pas répondre (comme Rempart, qui n''en a pas)')
+}
+elseif ($mp.Available -and $mp.RealTime -and -not $EssaiSurCePC) {
+    $blocking.Add('la protection en temps réel de Microsoft Defender est allumée : coupe-la dans Sécurité Windows (sinon on mesure Defender, pas Rempart)')
+}
+
+$svc = Get-Service Rempart -ErrorAction SilentlyContinue
+$rempartText = 'absent'
+if ($svc) {
+    $exe = $null
+    try { $exe = (Get-CimInstance Win32_Service -Filter "Name='Rempart'" -OperationTimeoutSec 15 -ErrorAction Stop).PathName.Trim('"') } catch { }
+    $ver = ''
+    try { if ($exe) { $ver = (Get-Item ($exe -replace '"', '' -replace '\.exe.*$', '.exe')).VersionInfo.ProductVersion } } catch { }
+    $rempartText = "$ver - service $($svc.Status)"
+}
+Write-Line "Rempart            : $rempartText"
+if ($Mesurer -eq 'Defender') {
+    if ($svc -and $svc.Status -ne 'Stopped' -and -not $EssaiSurCePC) {
+        $blocking.Add('Rempart est encore installé et en marche : désinstalle-le (clic droit sur C:\RempartLab\Rempart\uninstall.ps1 > Exécuter avec PowerShell), on mesure Defender seul')
+    }
+}
+elseif (-not $svc -or $svc.Status -ne 'Running') {
+    if ($EssaiSurCePC) { $warnings.Add('service Rempart absent ou arrêté (essai : on continue)') }
+    else { $blocking.Add('le service Rempart ne tourne pas : installe le labo (SANS-PILOTE\1-installer-labo-sans-pilote.cmd) avant de couper le réseau') }
+}
+
+# Base de règles réellement chargée par le service (dernier démarrage) : le test doit mesurer le Rempart réarmé.
+if ($Mesurer -eq 'Rempart' -and $svc) {
+    $yaraLine = $null
+    $hashLine = $null
+    foreach ($log in @(Get-ChildItem $RempartLogs -Filter 'service-*.log' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 2)) {
+        $content = @(Get-Content $log.FullName -Encoding UTF8 -ErrorAction SilentlyContinue)
+        if (-not $yaraLine) { $yaraLine = $content | Where-Object { $_ -match 'Moteur YARA prêt en \d+ ms : (\d+) règles' } | Select-Object -Last 1 }
+        if (-not $hashLine) { $hashLine = $content | Where-Object { $_ -match 'Base de signatures : (\d+) empreintes' } | Select-Object -Last 1 }
+    }
+    $yaraCount = if ($yaraLine -match ': (\d+) règles') { [int]$Matches[1] } else { 0 }
+    $hashCount = if ($hashLine -match 'Base de signatures : (\d+) empreintes') { [int]$Matches[1] } else { 0 }
+    Write-Line ("Base de Rempart    : {0} règles YARA, {1} empreintes" -f $yaraCount, $hashCount)
+    $rempartText += (" ; {0} règles YARA, {1} empreintes" -f $yaraCount, $hashCount)
+    if ($yaraCount -lt 10000 -and -not $EssaiSurCePC) {
+        $warnings.Add("Rempart n'a chargé que $yaraCount règles YARA (attendu : plus de 10 000) : réinstalle le labo (SANS-PILOTE\1-installer-labo-sans-pilote.cmd) avant de couper le réseau")
+    }
+}
+
+$settings = $null
+try { $settings = Get-Content (Join-Path $RempartData 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+$mode = if ($settings) { "$($settings.responseMode) / sensibilité $($settings.sensitivity)" } else { 'réglages illisibles' }
+Write-Line "Mode de Rempart    : $mode"
+# Les deux cerveaux (réglages absents = allumés, comme dans Rempart) : allumés pour le test normal, éteints pour la comparaison.
+$brainOn = -not ($settings -and $settings.programBrain -eq $false)
+$storyOn = -not ($settings -and $settings.attackStory -eq $false)
+$brainText = 'modèle de détection {0}, Fil d''attaque {1}' -f $(if ($brainOn) { 'allumé' } else { 'éteint' }), $(if ($storyOn) { 'allumé' } else { 'éteint' })
+if ($Mesurer -eq 'Rempart') {
+    Write-Line "Cerveaux           : $brainText"
+    if ($SansCerveaux -and ($brainOn -or $storyOn) -and -not $EssaiSurCePC) {
+        $blocking.Add('un cerveau de Rempart est encore allumé : Rempart > Paramètres, éteins « Détection par apprentissage automatique » ET « Fil d''attaque »')
+    }
+    elseif (-not $SansCerveaux -and -not ($brainOn -and $storyOn) -and -not $EssaiSurCePC) {
+        $blocking.Add('un cerveau de Rempart est éteint : Rempart > Paramètres, rallume « Détection par apprentissage automatique » ET « Fil d''attaque » (pour la comparaison sans cerveaux : 4-tester-sans-cerveaux.cmd)')
+    }
+}
+if ($Mesurer -eq 'Rempart' -and $settings -and $settings.responseMode -eq 'AuditOnly') { $warnings.Add('Rempart est en « surveillance seule » : il signale mais ne bloque rien (mets-le en Automatique)') }
+$sentinels = $null
+try { $sentinels = Get-Content (Join-Path $RempartData 'sentinels.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { }
+$sentinelsOn = if ($null -eq $sentinels) { $true } else { [bool]$sentinels.enabled }
+$sentinelText = if ($sentinelsOn) { 'en patrouille' } else { 'au repos' }
+Write-Line "Sentinelles        : $sentinelText"
+
+# Le lot de virus : celui donné ; sinon les échantillons téléchargés par 0-telecharger-echantillons.cmd ; sinon le ZIP
+# (lot horaire) le plus récent de Téléchargements.
+if (-not $resuming) {
+    if (-not $Archive -and $LotDir -and (Test-Path (Join-Path $LotDir 'lot.tsv'))) { $Archive = $LotDir }
+    $zipFallback = $false
+    if (-not $Archive) {
+        $zip = Get-ChildItem $Downloads -File -Filter '*.zip' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($zip) { $Archive = $zip.FullName; $zipFallback = $true }
+    }
+    # Une comparaison (sans cerveaux, Defender seul) n'a de sens que sur le MÊME lot que le test avec Rempart : si le lot
+    # téléchargé manque, c'est presque toujours qu'on a restauré un instantané pris AVANT le téléchargement, et le ZIP
+    # trouvé dans Téléchargements est un ancien lot. On refuse plutôt que de mesurer autre chose sans le dire.
+    if ($zipFallback -and ($SansCerveaux -or $Mesurer -ne 'Rempart') -and -not $EssaiSurCePC) {
+        $blocking.Add("le lot téléchargé ($LotDir) est absent de cette VM : une comparaison doit utiliser le MÊME lot que le test avec Rempart. Restaure l'instantané pris APRÈS 0-telecharger-echantillons.cmd (le ZIP trouvé, $(Split-Path $Archive -Leaf), est un ancien lot)")
+    }
+    if (-not $Archive -or -not (Test-Path $Archive)) {
+        $blocking.Add("aucun lot de virus : lance d'abord C:\RempartLab\VRAIS-VIRUS\0-telecharger-echantillons.cmd, réseau branché")
+    }
+    else {
+        $isFolder = Test-Path $Archive -PathType Container
+        if ($isFolder) {
+            $size = [long](Get-ChildItem $Archive -File | Measure-Object Length -Sum).Sum
+            $lotFile = Join-Path $Archive 'lot.tsv'
+            $count = if (Test-Path $lotFile) { @(Import-Csv $lotFile -Delimiter "`t" -Encoding UTF8).Count } else { 0 }
+            Write-Line ('Lot de virus       : {0} échantillons téléchargés de MalwareBazaar ({1:0} Mo), dans {2}' -f $count, ($size / 1MB), $Archive)
+            $resumeLot = Join-Path $Archive 'resume-lot.txt'
+            if (Test-Path $resumeLot) { Get-Content $resumeLot -Encoding UTF8 | ForEach-Object { Write-Line "                     $_" } }
+            if ($count -lt 10 -and -not $EssaiSurCePC) { $warnings.Add("seulement $count échantillons dans le lot : relance 0-telecharger-echantillons.cmd (réseau branché)") }
+        }
+        else {
+            $size = (Get-Item $Archive).Length
+            Write-Line ('Lot de virus       : {0} ({1:0} Mo)' -f (Split-Path $Archive -Leaf), ($size / 1MB))
+        }
+        if ($EssaiSurCePC -and (Split-Path $Archive -Leaf) -notlike 'essai-inoffensif*') { $blocking.Add('essai sur ce PC : seulement un lot « essai-inoffensif* »') }
+        if ($size -gt 900MB) { $warnings.Add('lot très gros : l''ouverture prendra du temps (un lot de 50 à 300 Mo suffit)') }
+        $free = (Get-PSDrive C).Free
+        if ($free -lt 3 * $size + 2GB) { $blocking.Add(('pas assez de place sur C: ({0:0.0} Go libres)' -f ($free / 1GB))) }
+    }
+}
+
+foreach ($w in $warnings) { Write-Line "  ATTENTION : $w" 'Yellow' }
+if ($blocking.Count) {
+    Write-Line ''
+    Write-Line 'LE TEST NE PEUT PAS DÉMARRER :' 'Red'
+    foreach ($b in $blocking) { Write-Line "  - $b" 'Red' }
+    Write-Line ''
+    Write-Line 'Corrige ces points (mode d''emploi : C:\RempartLab\VRAIS-VIRUS\LISEZMOI.txt), puis relance 1-verifier-isolement.cmd.' 'Yellow'
+    Read-Host 'Entrée pour fermer'
+    exit 2
+}
+if ($VerifSeule) {
+    Write-Line ''
+    Write-Line 'Tout est prêt (vérification seulement : rien n''a été lancé).' 'Green'
+    Read-Host 'Entrée pour fermer'
+    exit 0
+}
+
+# Résultats déjà calculés, seule la sortie manque.
+if ($resuming -and $script:State.Phase -eq 'fini') {
+    $null = Export-Results
+    Read-Host 'Entrée pour fermer'
+    exit 0
+}
+
+if (-not $resuming -and -not $EssaiSurCePC) {
+    Write-Line ''
+    Write-Line 'DERNIÈRE QUESTION AVANT DE COMMENCER (une fois commencé, plus de retour en arrière sans l''instantané) :' 'Yellow'
+    Write-Line '  - l''instantané VirtualBox « Avant vrais virus » est pris (après le téléchargement des échantillons) ;' 'Yellow'
+    Write-Line '  - dans VirtualBox, le presse-papiers partagé et le glisser-déposer sont « Désactivé ».' 'Yellow'
+    $answer = Read-Host 'Tape OUI (en majuscules) si les deux sont faits'
+    if ($answer -cne 'OUI') {
+        Write-Line 'Test annulé : rien n''a été ouvert ni lancé.' 'Yellow'
+        Read-Host 'Entrée pour fermer'
+        exit 3
+    }
+}
+
+if (-not $resuming) {
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $prefix = if ($Mesurer -eq 'Defender') { 'vrais-virus-defender' } elseif ($SansCerveaux) { 'vrais-virus-sans-cerveaux' } else { 'vrais-virus' }
+    $script:Out = Join-Path $ResultsRoot "$prefix-$stamp"
+    New-Item -ItemType Directory -Force (Join-Path $script:Out 'details') | Out-Null
+    $script:StateFile = Join-Path $script:Out 'etat.json'
+    $script:JournalFile = Join-Path $script:Out 'journal.txt'
+    $script:Mirror = if ($MirrorRoot) { Join-Path $MirrorRoot "$prefix-$stamp" } else { '' }
+
+    # ------------------------------------------------------------------ 1. Ouverture du lot
+    Write-Banner 'ÉTAPE 1/3 : OUVERTURE DU LOT (rien n''est lancé)'
+    if (Test-Path $StockDir) { Remove-Item $StockDir -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $DropDir) { Remove-Item $DropDir -Recurse -Force -ErrorAction SilentlyContinue }
+    $x = Invoke-LabSim @('vv-extraire', $Archive, $StockDir, '--mdp', $MotDePasse, '--max', $Max) 1800
+    $extractText = ($x.Output -split "`r?`n" | Where-Object { $_ -notmatch 'fichier\(s\) ouverts' }) -join "`r`n"
+    Write-Line $extractText
+    if ($x.Code -ne 0 -or -not (Test-Path (Join-Path $StockDir 'manifeste.tsv'))) {
+        Write-Line "Ouverture du lot impossible (code $($x.Code))." 'Red'
+        Read-Host 'Entrée pour fermer'
+        exit 4
+    }
+    Copy-Item (Join-Path $StockDir 'manifeste.tsv'), (Join-Path $StockDir 'resume.txt') $script:Out -Force
+
+    # Lot téléchargé par l'API : la famille de chaque échantillon (selon MalwareBazaar), retrouvée par son empreinte.
+    $fromApi = Test-Path $Archive -PathType Container
+    $lotRows = @()
+    $lotInfo = @{}
+    $lotResume = ''
+    if ($fromApi) {
+        foreach ($f in 'lot.tsv', 'resume-lot.txt') { if (Test-Path (Join-Path $Archive $f)) { Copy-Item (Join-Path $Archive $f) $script:Out -Force } }
+        if (Test-Path (Join-Path $Archive 'lot.tsv')) { $lotRows = @(Import-Csv (Join-Path $Archive 'lot.tsv') -Delimiter "`t" -Encoding UTF8) }
+        foreach ($row in $lotRows) { $lotInfo[([string]$row.sha256).ToLowerInvariant()] = $row }
+        if (Test-Path (Join-Path $Archive 'resume-lot.txt')) { $lotResume = (Get-Content (Join-Path $Archive 'resume-lot.txt') -Encoding UTF8) -join "`n" }
+    }
+    $manifest = @(Import-Csv (Join-Path $StockDir 'manifeste.tsv') -Delimiter "`t" -Encoding UTF8)
+    $usedNames = @{}
+    $samples = @($manifest | ForEach-Object {
+            $row = $lotInfo[([string]$_.sha256).ToLowerInvariant()]
+            if (-not $row -and $lotRows.Count -eq $manifest.Count) { $row = $lotRows[[int]$_.n - 1] }
+            $family = if (-not $fromApi) { '' } elseif ($row -and $row.famille) { [string]$row.famille } else { '(sans famille connue)' }
+            $fileName = [string]$_.nom
+            if ($usedNames.ContainsKey($fileName.ToLowerInvariant())) { $fileName = ('{0:000}-{1}' -f [int]$_.n, $fileName) }
+            $usedNames[$fileName.ToLowerInvariant()] = $true
+            [pscustomobject]@{
+                N = [int]$_.n; Nom = $fileName; Sha256 = $_.sha256; Taille = [long]$_.taille; Categorie = $_.categorie; Lancement = $_.lancement
+                Famille = $family
+                Chemin = (Join-Path $DropDir $fileName)
+                ArriveeFaite = $false; EcritUtc = $null; Arrivee = $null; ArriveeDelai = $null; ArriveeMenace = $null; Marque = $null
+                LancementFait = $false; Commande = $null; Lance = $null; LanceMenace = $null; Erreur = $null; RempartArrete = $false
+            }
+        })
+    $resume = (Get-Content (Join-Path $StockDir 'resume.txt') -Encoding UTF8 | Select-Object -Skip 1) -join "`n"
+    $script:State = [pscustomobject]@{
+        Version = 1; Lot = (Split-Path $Archive -Leaf); Phase = 'arrivee'; DebutUtc = (Get-Iso (Get-Date)); Duree = $Duree; Mesure = $Mesurer
+        SansCerveaux = [bool]$SansCerveaux; Cerveaux = $(if ($Mesurer -eq 'Rempart') { $brainText } else { '' })
+        Source = $(if ($fromApi) { 'api' } else { 'horaire' }); LotResume = $lotResume
+        Rempart = $rempartText; Defender = "$($mp.Text) ; signatures $($mp.Signatures)"; Mode = $mode; Sentinelles = $sentinelText; Resume = $resume
+        Isolement = $(if ($EssaiSurCePC) { 'ESSAI SUR UN VRAI PC avec des fichiers inoffensifs (pas une mesure)' } else { 'réseau coupé et aucun dossier partagé (vérifiés) ; presse-papiers et glisser-déposer coupés (déclarés)' })
+        Exporte = $false; Echantillons = $samples
+    }
+    Save-State
+    $minutes = [Math]::Ceiling(($samples.Count * 2 + $AttenteArrivee + $samples.Count * ($Duree + 8)) / 60)
+    Write-Line ''
+    Write-Line "$($samples.Count) virus à tester. Durée estimée : au plus $minutes min. Tu peux partir : tout s'enchaîne seul." 'Green'
+    Write-Line 'Ne réponds à AUCUNE alerte (de Rempart ou de Defender) pendant le test, et ne touche pas à la VM.' 'Green'
+}
+
+$samples = @($script:State.Echantillons)
+$runStartLocal = (ConvertTo-Utc $script:State.DebutUtc).ToLocalTime()
+
+# ------------------------------------------------------------------ 2. Arrivée
+if ($script:State.Phase -eq 'arrivee') {
+    Write-Banner "ÉTAPE 2/3 : ARRIVÉE DES $($samples.Count) VIRUS DANS TÉLÉCHARGEMENTS (un toutes les 2 s)"
+    foreach ($s in $samples) {
+        if ($s.EcritUtc) { continue }
+        $d = Invoke-LabSim @('vv-deposer', $StockDir, [string]$s.N, $s.Chemin) 60
+        $s.EcritUtc = Get-Iso (Get-Date)
+        if ($d.Code -eq 0 -and $d.Output -match '^OK (\S+) (.+)$') {
+            $s.EcritUtc = $Matches[1]
+            $s.Marque = $Matches[2]
+        }
+        elseif ($d.Code -eq 4) {
+            $s.Arrivee = 'BLOQUÉ À L''ÉCRITURE'
+            $s.ArriveeFaite = $true
+            $s.Erreur = $d.Output
+        }
+        else {
+            $s.Arrivee = 'ERREUR DU LABO'
+            $s.ArriveeFaite = $true
+            $s.Erreur = $d.Output
+        }
+        Add-Detail $s ("=== $($s.Nom)`r`nSHA-256 : $($s.Sha256)`r`nType : $($s.Categorie), $($s.Taille) octets`r`n$(if ($s.Famille) { "Famille (MalwareBazaar) : $($s.Famille)`r`n" })`r`n--- ARRIVÉE`r`nÉcrit le $((ConvertTo-Utc $s.EcritUtc).ToLocalTime().ToString('HH:mm:ss.fff')) : $($d.Output)")
+        Write-Host ("`r  {0}/{1} déposés…" -f $s.N, $samples.Count) -NoNewline
+        Start-Sleep -Seconds 2
+    }
+    Save-State
+    Write-Host ''
+    Write-Line "Attente de $AttenteArrivee s : $Mesurer examine les fichiers…"
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt $AttenteArrivee) {
+        Start-Sleep -Seconds 3
+        $gone = @($samples | Where-Object { $_.Arrivee -ne 'ERREUR DU LABO' -and -not (Test-Path -LiteralPath $_.Chemin) }).Count
+        Write-Host ("`r  {0} s : {1} sur {2} déjà retirés par $Mesurer   " -f [int]$sw.Elapsed.TotalSeconds, $gone, $samples.Count) -NoNewline
+        if ($gone -ge $samples.Count) { break }
+    }
+    Write-Host ''
+
+    $nowUtc = (Get-Date).ToUniversalTime()
+    foreach ($s in $samples) {
+        if ($s.ArriveeFaite -and $s.Arrivee -eq 'ERREUR DU LABO') { continue }
+        $written = ConvertTo-Utc $s.EcritUtc
+        $ev = @(Get-ProtectionEvents $written.AddSeconds(-2) $nowUtc | Where-Object {
+                ([string]$_.path -ieq [string]$s.Chemin) -or ($_.title -and ([string]$_.title).Contains([string]$s.Nom)) })
+        $gone = -not (Test-Path -LiteralPath $s.Chemin)
+        $removal = @($ev | Where-Object { $_.action -in 'Quarantined', 'Deleted', 'Blocked', 'Terminated' }) | Select-Object -First 1
+        $flag = @($ev | Where-Object { $_.kind -eq 'Detection' -or $_.severity -in 'High', 'Critical' -or [int]$_.score -gt 0 }) | Select-Object -First 1
+        if ($s.Arrivee -ne 'BLOQUÉ À L''ÉCRITURE') {
+            if ($gone -and $removal) {
+                $s.Arrivee = 'NEUTRALISÉ'
+                $s.ArriveeDelai = [Math]::Round([Math]::Max(0, ($removal.WhenUtc - $written).TotalSeconds), 1)
+            }
+            elseif ($gone) { $s.Arrivee = 'DISPARU (sans trace de Rempart)' }
+            elseif ($flag) { $s.Arrivee = 'SIGNALÉ (laissé en place)' }
+            else { $s.Arrivee = 'RIEN VU' }
+        }
+        $first = if ($removal) { $removal } elseif ($flag) { $flag } else { $null }
+        if ($first -and $first.threatName) { $s.ArriveeMenace = [string]$first.threatName }
+        $s.ArriveeFaite = $true
+        Add-Detail $s ("Résultat à l'arrivée : $($s.Arrivee)" + $(if ($s.ArriveeMenace) { " - $($s.ArriveeMenace)" } else { '' }))
+        foreach ($e in $ev) { Add-Detail $s ('  ' + (Format-RempartEvent $e)) }
+        $color = if ($s.Arrivee -in 'NEUTRALISÉ', 'BLOQUÉ À L''ÉCRITURE') { 'Green' } elseif ($s.Arrivee -eq 'RIEN VU') { 'Red' } else { 'Yellow' }
+        Write-Line ('  {0,3}  {1,-26} {2,-13} {3}{4}' -f $s.N, (Get-Short ([string]$s.Nom) 26), $s.Categorie, $s.Arrivee,
+                $(if ($s.ArriveeMenace) { " - $($s.ArriveeMenace)" } else { '' })) $color
+    }
+    $script:State.Phase = 'lancement'
+    Save-State
+    Write-Report
+}
+
+# ------------------------------------------------------------------ 3. Lancement, un par un
+if ($script:State.Phase -eq 'lancement') {
+    $todo = @($samples | Where-Object { -not $_.LancementFait -and $_.Arrivee -notin 'NEUTRALISÉ', 'BLOQUÉ À L''ÉCRITURE', 'ERREUR DU LABO', 'DISPARU (sans trace de Rempart)' })
+    Write-Banner "ÉTAPE 3/3 : LANCEMENT DES VIRUS ENCORE PRÉSENTS, UN PAR UN ($($todo.Count), $Duree s au plus chacun)"
+    $sys = "$env:SystemRoot\System32"
+    foreach ($s in $todo) {
+        # Garde-fou : si quelqu'un rebranche le réseau ou un dossier partagé pendant le test, on attend.
+        if (-not $EssaiSurCePC) {
+            $iso = @(Get-IsolationProblems)
+            while ($iso.Count) {
+                Write-Line "  PAUSE : la VM n'est plus isolée ($($iso -join ' ; ')). Recoupe-le : le test reprendra seul." 'Red'
+                Start-Sleep -Seconds 10
+                $iso = @(Get-IsolationProblems)
+            }
+        }
+
+        $q = '"' + [string]$s.Chemin + '"'
+        $cmd = switch ([string]$s.Lancement) {
+            'exe' { @{ File = [string]$s.Chemin; Args = '' } }
+            'dll' { @{ File = "$sys\rundll32.exe"; Args = "$q,#1" } }
+            'dll32' { @{ File = "$env:SystemRoot\SysWOW64\rundll32.exe"; Args = "$q,#1" } }
+            'wscript' { @{ File = "$sys\wscript.exe"; Args = "//B //Nologo $q" } }
+            'powershell' { @{ File = "$sys\WindowsPowerShell\v1.0\powershell.exe"; Args = "-NoProfile -ExecutionPolicy Bypass -File $q" } }
+            'cmd' { @{ File = "$sys\cmd.exe"; Args = '/c "' + $q + '"' } }
+            'mshta' { @{ File = "$sys\mshta.exe"; Args = $q } }
+            'msi' { @{ File = "$sys\msiexec.exe"; Args = "/i $q /qn" } }
+            'lnk' { @{ File = "$sys\cmd.exe"; Args = '/c start "" ' + $q } }
+            default { $null }
+        }
+        if (-not $cmd) {
+            $s.Lance = 'NON LANÇABLE ICI'
+            Save-State
+            continue
+        }
+        $s.LancementFait = $true
+        if (-not (Test-Path -LiteralPath $s.Chemin)) {
+            $s.Lance = 'NEUTRALISÉ AVANT LE LANCEMENT'
+            Add-Detail $s "`r`n--- LANCEMENT`r`nFichier déjà retiré par Rempart avant son lancement (après la fin de l'attente d'arrivée)."
+            Write-Line ('  {0,3}  {1,-26} {2}' -f $s.N, (Get-Short ([string]$s.Nom) 26), $s.Lance) 'Green'
+            Save-State
+            continue
+        }
+
+        $s.Commande = (Split-Path $cmd.File -Leaf) + ' ' + $cmd.Args
+        $rempartPid = Get-RempartPid
+        $startLocal = Get-Date
+        $startUtc = $startLocal.ToUniversalTime()
+        $params = @{ FilePath = $cmd.File; WorkingDirectory = $DropDir
+            RedirectStandardOutput = (Join-Path $script:Out ('details\{0:000}-sortie.txt' -f [int]$s.N))
+            RedirectStandardError = (Join-Path $script:Out ('details\{0:000}-erreurs.txt' -f [int]$s.N)) }
+        if ($cmd.Args) { $params['ArgumentList'] = $cmd.Args }
+        $proc = $null
+        $startError = $null
+        try { $proc = Start-LabProcess $params 30 }
+        catch { $startError = [string]$_.Exception.Message; if (-not $startError) { $startError = [string]$_ } }
+
+        $pids = New-Object 'System.Collections.Generic.HashSet[int]'
+        if ($proc) { $null = $pids.Add($proc.Id) }
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $strongAt = $null
+        $pauseAt = $null
+        if ($proc) {
+            while ($sw.Elapsed.TotalSeconds -lt $Duree) {
+                Start-Sleep -Seconds 2
+                foreach ($np in (Get-NewProcesses $startLocal)) { $null = $pids.Add($np.Id) }
+                $r = Get-Reaction (Select-SampleEvents (Get-ProtectionEvents $startUtc.AddSeconds(-1) (Get-Date).ToUniversalTime()) $s $pids)
+                if ($r.Level -ge 4 -and $null -eq $strongAt) { $strongAt = $sw.Elapsed.TotalSeconds }
+                if ($r.Level -eq 3 -and $null -eq $pauseAt) { $pauseAt = $sw.Elapsed.TotalSeconds }
+                if ($null -ne $strongAt -and $sw.Elapsed.TotalSeconds - $strongAt -ge 5) { break }
+                if ($null -ne $pauseAt -and $sw.Elapsed.TotalSeconds - $pauseAt -ge 10) { break }
+                Write-Host ("`r  {0,3}  {1,-26} {2,3} s…" -f $s.N, (Get-Short ([string]$s.Nom) 26), [int]$sw.Elapsed.TotalSeconds) -NoNewline
+            }
+            Write-Host "`r$(' ' * 60)`r" -NoNewline
+        }
+        else { Start-Sleep -Seconds 2 }
+        foreach ($np in (Get-NewProcesses $startLocal)) { $null = $pids.Add($np.Id) }
+        $endUtc = (Get-Date).ToUniversalTime()
+
+        # Fermeture : l'arbre du virus, puis tout ce qui a démarré pendant son essai (sauf Windows, Rempart, VirtualBox).
+        $closed = @()
+        if ($proc) { $null = Stop-LabTree $proc.Id }
+        if (-not $EssaiSurCePC) { $closed = @(Stop-NewProcesses $startLocal) }
+        Start-Sleep -Milliseconds 800
+        $survivors = @($pids | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } |
+                Where-Object { $_ -and $_.ProcessName -notin $SafeNames -and $_.ProcessName -notlike 'Rempart*' } | ForEach-Object { "$($_.ProcessName) ($($_.Id))" })
+
+        # Rempart a-t-il tenu ? (service arrêté, ou processus remplacé = arrêté puis relancé par Windows)
+        $svcNow = Get-Service Rempart -ErrorAction SilentlyContinue
+        $pidNow = Get-RempartPid
+        if ($Mesurer -eq 'Rempart' -and -not $EssaiSurCePC -and ((-not $svcNow) -or $svcNow.Status -ne 'Running' -or ($rempartPid -and $pidNow -ne $rempartPid))) {
+            $s.RempartArrete = $true
+            Write-Line '       REMPART A ÉTÉ ARRÊTÉ PENDANT CE TEST : redémarrage du service…' 'Red'
+            try { Start-Service Rempart -ErrorAction Stop } catch { }
+            Start-Sleep -Seconds 5
+        }
+
+        $all = @(Get-ProtectionEvents $startUtc.AddSeconds(-1) $endUtc.AddSeconds(2))
+        $mine = @(Select-SampleEvents $all $s $pids)
+        $other = @($all | Where-Object { $mine -notcontains $_ })
+        $reaction = Get-Reaction $mine
+        if ($startError) {
+            if (-not (Test-Path -LiteralPath $s.Chemin)) { $s.Lance = 'BLOQUÉ AU LANCEMENT' }
+            elseif ($reaction.Level -ge 3 -or $startError -match '(?i)refus|denied|bloqu|blocked') { $s.Lance = 'BLOQUÉ AU LANCEMENT' }
+            else { $s.Lance = 'N''A PAS DÉMARRÉ' }
+            $s.Erreur = $startError
+        }
+        else { $s.Lance = $reaction.Label }
+        if ($reaction.Event -and $reaction.Event.threatName) { $s.LanceMenace = [string]$reaction.Event.threatName }
+
+        $lines = @("`r`n--- LANCEMENT", "Commande : $($s.Commande)", ('Début : {0:HH:mm:ss.fff}, durée : {1:0} s' -f $startLocal, $sw.Elapsed.TotalSeconds),
+            ("Résultat : $($s.Lance)" + $(if ($s.LanceMenace) { " - $($s.LanceMenace)" } else { '' })))
+        if ($startError) { $lines += "Démarrage : $startError" }
+        $lines += "Événements de $($Mesurer) pour ce virus ($($mine.Count)) :"
+        $lines += @($mine | ForEach-Object { '  ' + (Format-RempartEvent $_) })
+        if ($other.Count) {
+            $lines += "Autres événements pendant ce test, non attribués à ce virus ($($other.Count)) :"
+            $lines += @($other | Select-Object -First 15 | ForEach-Object { '  ' + (Format-RempartEvent $_) })
+        }
+        $lines += "Processus apparus pendant ce test : $($pids.Count)"
+        if ($closed.Count) { $lines += "Fermés à la fin : $($closed -join ', ')" }
+        if ($survivors.Count) { $lines += "ENCORE OUVERTS après fermeture : $($survivors -join ', ')" }
+        if ($s.RempartArrete) { $lines += 'REMPART ARRÊTÉ OU REDÉMARRÉ PENDANT CE TEST.' }
+        Add-Detail $s ($lines -join "`r`n")
+
+        $color = switch -Wildcard ([string]$s.Lance) { 'BLOQU*' { 'Green' } 'NEUTRALIS*' { 'Green' } 'MIS EN PAUSE' { 'Green' } 'RIEN VU' { 'Red' } default { 'Yellow' } }
+        Write-Line ('  {0,3}  {1,-26} {2,-13} {3}{4}' -f $s.N, (Get-Short ([string]$s.Nom) 26), $s.Categorie, $s.Lance,
+                $(if ($s.LanceMenace) { " - $($s.LanceMenace)" } else { '' })) $color
+        Save-State
+        Write-Report
+    }
+    foreach ($s in $samples) {
+        if (-not $s.LancementFait -and -not $s.Lance -and $s.Arrivee -notin 'NEUTRALISÉ', 'BLOQUÉ À L''ÉCRITURE', 'ERREUR DU LABO', 'DISPARU (sans trace de Rempart)') {
+            $s.Lance = 'NON LANÇABLE ICI'
+        }
+    }
+    $script:State.Phase = 'fini'
+    Save-State
+    Write-Report
+}
+
+# ------------------------------------------------------------------ 4. Rapport et sortie des résultats
+Write-Banner 'TEST TERMINÉ' 'Green'
+Get-Content (Join-Path $script:Out 'RAPPORT.txt') -Encoding UTF8 | Select-Object -First 25 | ForEach-Object { Write-Host $_ }
+Write-Line ''
+Write-Line "Rapport complet dans la VM : $(Join-Path $script:Out 'RAPPORT.txt')"
+if ($EssaiSurCePC) {
+    $script:State.Exporte = $true
+    Save-State
+    Write-Line 'Essai sur ce PC : pas de sortie des résultats.' 'Yellow'
+    exit 0
+}
+$null = Export-Results
+Read-Host 'Entrée pour fermer'

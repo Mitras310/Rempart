@@ -1,0 +1,26 @@
+{
+  "version": "2026.12.14-v1",
+  "maxBytes": 104857600,
+  "measures": {
+    "notice": "seuil 0.62303 ; fausses alertes EMBER2024 1 % ; détectés 96.7 % ; challenge 53.3 % ; programmes sains du PC de réglage au-dessus 56/45842",
+    "suspicious": "seuil 0.95278 ; fausses alertes EMBER2024 0.1 % ; détectés 88.5 % ; challenge 29.0 % ; programmes sains du PC de réglage au-dessus 4/45842",
+    "malicious": "seuil 0.99220 ; fausses alertes EMBER2024 0.01 % ; détectés 77.1 % ; challenge 23.8 % ; programmes sains du PC de réglage au-dessus 0/45842",
+    "certain": "seuil 0.99920 ; sains EMBER2024 au-dessus 1/270000 ; détectés 54.6 % ; challenge 0.2 % ; marge sur le programme sain du PC de réglage le mieux noté 2.33 (score brut)"
+  },
+  "notice": {
+    "probability": 0.623030437472111,
+    "score": 15
+  },
+  "suspicious": {
+    "probability": 0.9527826692516863,
+    "score": 50
+  },
+  "malicious": {
+    "probability": 0.9922049153615303,
+    "score": 80
+  },
+  "certain": {
+    "probability": 0.9992028374653178,
+    "score": 80
+  }
+}

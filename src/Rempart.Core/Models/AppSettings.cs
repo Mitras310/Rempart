@@ -31,6 +31,18 @@ public sealed class AppSettings
 
     public bool ScanArchives { get; set; } = true;
 
+    /// <summary>
+    /// Cerveau « programmes » : modèle de détection entraîné, qui juge les programmes Windows d'après leur structure
+    /// (sur ce PC, sans Internet). Désactivable, notamment pour mesurer ce qu'il apporte.
+    /// </summary>
+    public bool ProgramBrain { get; set; } = true;
+
+    /// <summary>
+    /// Cerveau « comportement » (fil d'attaque) : relie les indices d'une même famille de processus et réagit quand elle
+    /// enchaîne plusieurs étapes d'attaque. Désactivable, notamment pour mesurer ce qu'il apporte.
+    /// </summary>
+    public bool AttackStory { get; set; } = true;
+
     public int MaxFileSizeMB { get; set; } = 200;
 
     public bool Notifications { get; set; } = true;

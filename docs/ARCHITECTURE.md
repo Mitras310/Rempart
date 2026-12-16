@@ -45,7 +45,9 @@
 | Blocage pré-exécution | Suspension `NtSuspendProcess` dès l'événement ETW + analyse | Seule approche fiable sans pilote noyau signé (voir limites). |
 | Pare-feu | Windows Filtering Platform (mode utilisateur, session dynamique) | Filtrage au niveau noyau, filtres retirés automatiquement si le service s'arrête. |
 | Moteur de motifs | Aho-Corasick maison (octets, flux, tableaux compacts) | Des dizaines de milliers de motifs ASCII + UTF-16 en un seul passage, sans dépendance. |
-| Règles YARA | Interpréteur maison (sous-ensemble sans regex ni modules) | ~4 800 règles signature-base : atomes ≤ 12 octets dans deux automates (exact / insensible à la casse), vérification complète puis évaluation de la condition uniquement pour les règles candidates. Chargement 0,5 s, ~24 Mo. |
+| Règles YARA | Interpréteur maison (≈ 98 % des règles publiques : expressions régulières, xor/base64, boucles, modules `pe` et `hash`) | ~10 800 règles (signature-base + YARA Forge core) : atomes ≤ 12 octets dans un seul automate (données mises en minuscules, casse vérifiée ensuite), atome pris n'importe où dans un motif hexadécimal (vérification à rebours), expressions régulières évaluées seulement autour de leur texte fixe, dans une fenêtre bornée par leur longueur maximale ; module `pe` lu une seule fois par fichier, à la demande. |
+| Modèle de détection | Arbres de décision LightGBM (500 arbres) entraînés sur EMBER2024, lus par un évaluateur C# maison ; extraction des 2 480 caractéristiques PE de `thrember` réécrite en C# (identique à la bibliothèque Python sur 6 100 fichiers sains et abîmés) | Juge un programme jamais vu d'après sa structure, sur le processeur (~20 ms), sans Internet ni carte graphique ; chaque avis est expliqué (contributions de chaque caractéristique regroupées en raisons en clair). Modèle compressé (~1 Mo) intégré à `Rempart.Core.dll`. |
+| Boîtes | Lecteurs maison : ZIP (.NET), images disque ISO 9660 / Joliet / UDF (jusqu'à 2.50), fichiers composés et tables des installateurs MSI, cabinets CAB (sans compression, MSZIP, LZX) | Ce que Windows ouvre d'un double-clic est ouvert aussi : chaque fichier rangé dedans est jugé comme un fichier ordinaire (modèle de détection compris), jusqu'à 3 boîtes imbriquées, avec un budget commun (5 000 fichiers, 512 Mo) contre les « bombes ». Les trois arborescences d'une image sont réunies (une image piégée peut en montrer une différente à chaque lecteur). Scripts des actions personnalisées d'un .msi extraits comme des fichiers .js / .vbs, et leurs commandes jugées comme un lancement par msiexec. Code source des macros VBA décompressé ([MS-OVBA]) pour les règles de documents, anciens (.doc, .xls) comme récents (vbaProject.bin). Décodage vérifié à l'octet près contre `expand.exe` et des images fabriquées par IMAPI2. |
 | Confiance | WinVerifyTrust + catalogues, révocation hors-ligne | Fondation du « zéro faux positif » sans aucun accès réseau. |
 | Quarantaine | AES-256-CBC, clé protégée par DPAPI (portée machine) | Fichiers inertes, restaurables, vérifiés par empreinte. |
 | Interface | WPF + thème sur mesure | Rendu GPU fluide, aucun framework tiers, déploiement simple. |
@@ -57,11 +59,59 @@
 * **YARA** : score de la règle (méta `score` de signature-base, sinon selon la catégorie : générique 45, PUA 50, exploit/porte
   dérobée 70, autres 75) ; la plus forte règle compte entièrement, chaque règle supplémentaire +10 (20 au plus). Traité comme
   une heuristique : soumis aux mêmes réductions de confiance (signé, Program Files, Store). Fichiers texte : règles ≥ 70 seulement.
+* **Modèle de détection** (programmes PE seulement, désactivable) : trois paliers réglés sur des programmes sains jamais vus
+  pendant l'entraînement (« inhabituel » +15, « suspect » +50, « malveillant » +80). Traité comme une heuristique, donc soumis
+  aux mêmes réductions de confiance ; n'est même pas consulté là où une heuristique ne peut pas changer le verdict. Pas
+  appliqué aux contenus exécutés en mémoire vus par AMSI (non réglé pour eux). Mesure de la version 2026.12.14-v1 sur les
+  540 000 programmes de test d'EMBER2024 (jamais vus à l'entraînement, données de 2023-2024) : 88,5 % des malveillants
+  au-dessus du palier « suspect » pour 0,1 % de fausses alertes, 77,1 % au-dessus du palier « malveillant » pour 0,01 % ;
+  sur les 6 315 malveillants « difficiles » du jeu challenge : 29,0 % et 23,8 %. Sur 45 842 programmes sains d'un PC de
+  développement, le modèle n'ajoute aucune alerte en sensibilité standard (une en sensibilité élevée). Ces chiffres valent pour ces données ; des
+  programmes plus récents seront moins bien reconnus.
+* **Centre de décision — règle du témoin unique** (`DecisionCenter`) : sous son palier « quasi certain », l'avis du modèle
+  ne suffit pas à mettre un fichier en quarantaine. Il peut donner l'alerte (lancement mis en pause, décision demandée),
+  et son avis « malveillant » compte comme « suspect » (+50) tant qu'aucun second indice indépendant d'au moins 25 points
+  ne le confirme (règle, YARA, empreinte, signature invalide, nom trompeur… ; le contexte — emplacement à risque, marque du
+  Web — ne compte pas : un logiciel honnête téléchargé l'a aussi). Le total reste alors sous le seuil de quarantaine et la
+  retenue est expliquée. Une boîte dont le contenu est jugé ainsi en hérite. Raison : au palier « malveillant » (0,9922),
+  le programme sain le mieux noté du PC de réglage est à 0,9919 — zéro fausse alerte, mais presque aucune marge. Le palier
+  « quasi certain » (0,9992) est réglé avec une marge : au plus 0,001 % de fausses alertes sur EMBER2024 (1 sur 270 000)
+  et 2 points de score brut au-dessus de ce programme ; il reconnaît encore 54,6 % des malveillants du lot test.
+* **Fil d'attaque** (cerveau « comportement », `Engine/Story/AttackStory.cs` + `Behavior/StoryKeeper.cs`) : chaque indice
+  de comportement — de tous les boucliers, même sous le seuil, et de l'analyse de chaque lancement (règles de la ligne de
+  commande, commande de reconnaissance, programme inconnu jugé suspect) — est rattaché à la **famille** du processus qui l'a
+  produit. La racine d'une famille est le premier processus lancé par un programme de confiance (Explorateur, service,
+  application signée non détournable) : un virus et tout ce qu'il lance forment une seule histoire.
+  Dans une famille, chaque fichier exécuté (programme, script, bibliothèque,
+  paquet) est un acteur, et les commandes qu'il fait exécuter à Windows sont les siennes ; les indices de deux acteurs ne
+  s'additionnent que si celui qui les a lancés est lui-même en cause (programme inconnu, indices révélateurs à lui, script
+  qui télécharge puis lance un programme inconnu). Les programmes indépendants lancés par un même script honnête
+  (installation, banc d'essai) restent des histoires séparées, et ce script n'est jamais arrêté à cause d'eux (défaut vu
+  au labo le 15/12 : le lanceur du test reliait des virus sans rapport et fut arrêté). Chaque indice est rangé
+  dans une étape d'attaque (programme suspect, entrée, exécution, reconnaissance, téléchargement, persistance, contournement
+  des défenses, injection, vol d'identifiants, propagation, contrôle à distance, envoi de données, destruction). Score de
+  l'histoire = étape la plus forte + la moitié de chacune des autres (un indice répété compte une fois ; la reconnaissance
+  compte selon le nombre de questions différentes posées au PC, plafonnée à 45). Garde-fous : une histoire d'une seule
+  étape ou qui ne dépasse pas son plus fort indice n'ajoute rien (son bouclier l'a déjà jugée) ; une histoire faite
+  seulement d'étapes banales (télécharger, s'installer au démarrage, exécuter) n'alerte pas ; l'arrêt de toute la famille
+  exige une étape décisive (identifiants, injection, destruction, contournement, propagation) ou quatre étapes différentes,
+  sinon c'est une pause avec décision de l'utilisateur. Un terminal ouvert à la main n'est jamais fermé et ses commandes de
+  reconnaissance sont celles de l'utilisateur. Indices oubliés après 30 minutes. Le récit des étapes accompagne l'alerte.
+  Vérifié par l'auto-test (`--story-check`) : 6 scénarios de vie normale sans action dans les trois sensibilités, 8
+  enchaînements d'attaque documentés (simulés en texte) vus ; rejeu d'un enregistrement réel des lancements d'un PC
+  (`--story-check --replay`). Limite : non encore mesuré sur de vrais programmes malveillants (labo VM).
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
 * **Réponse** : malveillant → arrêt + quarantaine + coupure réseau ; suspect (comportement) → mise en pause et décision
   de l'utilisateur ; suspect (fichier) → alerte. Mode « surveillance seule » : tout est journalisé, rien n'est bloqué.
+* **Marge des fichiers sains** (`scripts\marge-sains.ps1`) : « zéro fausse alerte » ne suffit pas, un fichier sain noté
+  45 passera le seuil à la prochaine règle qui lui ajoute 5 points. Le script analyse ~55 000 fichiers sains (Program Files,
+  Program Files (x86), System32, `%LOCALAPPDATA%\Programs`) en sensibilité maximale et note pour chacun le score final et
+  le score brut (avant les réductions de confiance : c'est la marge réelle si la même copie arrivait, non signée, dans
+  Téléchargements). Comparé à une mesure précédente sur les fichiers identiques, il échoue si le score final le plus haut
+  monte ou si un fichier de plus atteint un score brut de 80 — à passer avant chaque version qui change les règles ou le
+  modèle. Limite : les règles publiques téléchargées par « Mettre à jour les signatures » arrivent sans ce contrôle.
 
 ## Garde-fous de sûreté
 
@@ -125,4 +175,4 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
 2. Fournisseur AMSI natif (DLL COM) pour *bloquer* (et non seulement détecter) les scripts malveillants.
 3. Corrélation inter-boucliers (ex. : accès aux mots de passe puis connexion sortante = exfiltration certaine).
 4. Moteur d'apprentissage local (modèle ONNX entraîné hors-ligne) pour le classement statique des exécutables.
-5. Analyse ISO/IMG/VHD, RAR/7z ; YARA : expressions régulières et module `pe`.
+5. Analyse ISO/IMG/VHD, RAR/7z ; YARA : module `math`, reste du module `dotnet`.

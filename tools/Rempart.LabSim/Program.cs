@@ -74,6 +74,24 @@ internal static class Program
                 return Bench(args[1]);
             }
 
+            // Labo « vrais virus » (VM isolée) : voir RealSamples.cs et vrais-virus.ps1.
+            if (args.Length >= 3 && args[0] == "vv-extraire")
+            {
+                return RealSamples.Extract(args[1], args[2], Option(args, "--mdp") ?? "infected", int.TryParse(Option(args, "--max"), out int max) ? max : 80);
+            }
+
+            if (args.Length >= 2 && args[0] == "vv-telecharger")
+            {
+                return RealSamples.Download(args[1], int.TryParse(Option(args, "--nombre"), out int n) ? n : 60,
+                    int.TryParse(Option(args, "--par-famille"), out int pf) ? pf : 3,
+                    int.TryParse(Option(args, "--sans-famille"), out int sf) ? sf : 20, Option(args, "--api"), Option(args, "--exclure"));
+            }
+
+            if (args.Length >= 4 && args[0] == "vv-deposer" && int.TryParse(args[2], out int sample))
+            {
+                return RealSamples.Deposit(args[1], sample, args[3]);
+            }
+
             return RunAll();
         }
         catch (Exception ex)
@@ -1114,6 +1132,12 @@ internal static class Program
     {
         using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
         return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+
+    private static string? Option(string[] args, string name)
+    {
+        int i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
     }
 
     private static bool IsVirtualMachine()

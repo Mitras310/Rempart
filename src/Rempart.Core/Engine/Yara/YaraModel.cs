@@ -30,6 +30,14 @@ public sealed class YaraString
     public bool NoCase { get; init; }
     public bool Fullword { get; init; }
     public List<HexVariant> HexVariants { get; } = new();
+
+    /// <summary>Chaîne écrite en expression régulière : l'expression compilée et ses atomes (textes fixes obligatoires).</summary>
+    public System.Text.RegularExpressions.Regex? Regex { get; init; }
+    public List<byte[]> RegexAtoms { get; init; } = new();
+    public int RegexMaxLength { get; init; } = YaraRegex.Span;
+
+    /// <summary>Texte de 1 ou 2 octets (« MZ ») : trop court pour l'automate, cherché directement quand sa règle est examinée.</summary>
+    public bool Short => !IsHex && Regex is null && Text.Length is > 0 and < 3;
 }
 
 public sealed class HexSegment
@@ -61,6 +69,25 @@ public sealed class YaraScanContext
     public required bool?[] RuleResults;
     public required IReadOnlyList<YaraRule> Rules;
     public required Dictionary<string, int> RuleIndex;
+
+    /// <summary>Variables externes « à la THOR » : nom, chemin complet et extension (avec le point) du fichier analysé.</summary>
+    public string FileName = "";
+    public string FilePath = "";
+    public string Extension = "";
+
+    /// <summary>Chaîne en cours dans une boucle « for … of … : ( $ … ) » (-1 hors boucle).</summary>
+    public int CurrentString = -1;
+
+    /// <summary>Variables des boucles « for … i in (a..b) : ( … ) ».</summary>
+    public long[]? Vars;
+
+    private YaraPe? _pe;
+
+    /// <summary>Structure du programme Windows analysé (module « pe »), lue à la première règle qui la demande.</summary>
+    public YaraPe Pe => _pe ??= YaraPe.Parse(Data, DataLength, FileSize, ReadAt);
+
+    /// <summary>Index réel d'une chaîne : -1 désigne la chaîne en cours d'une boucle (« $ », « # », « @ »).</summary>
+    public int Resolve(int stringIndex) => stringIndex >= 0 ? stringIndex : CurrentString;
 
     public void AddMatch(int stringIndex, long offset)
     {
@@ -131,6 +158,102 @@ public abstract class YaraExpr
     public abstract long Eval(YaraScanContext ctx);
 
     protected static bool Defined(long v) => v != YaraScanContext.Undefined;
+}
+
+/// <summary>Expression de texte (variables externes filename / filepath / extension, constantes "…").</summary>
+public abstract class TextExpr : YaraExpr
+{
+    public abstract string? Text(YaraScanContext ctx);
+
+    public override long Eval(YaraScanContext ctx) => YaraScanContext.Undefined;
+}
+
+public sealed class TextConstExpr : TextExpr
+{
+    private readonly string _value;
+
+    public TextConstExpr(string value) => _value = value;
+
+    public override string Text(YaraScanContext ctx) => _value;
+}
+
+public sealed class TextVarExpr : TextExpr
+{
+    private readonly string _name;
+
+    public TextVarExpr(string name) => _name = name;
+
+    public override string Text(YaraScanContext ctx) => _name switch
+    {
+        "filename" => ctx.FileName,
+        "filepath" => ctx.FilePath,
+        _ => ctx.Extension
+    };
+}
+
+/// <summary>Comparaison de textes : ==, !=, contains, icontains, startswith, istartswith, endswith, iendswith, iequals, matches.</summary>
+public sealed class TextCompareExpr : YaraExpr
+{
+    private readonly string _op;
+    private readonly TextExpr _left;
+    private readonly TextExpr? _right;
+    private readonly System.Text.RegularExpressions.Regex? _regex;
+
+    public TextCompareExpr(string op, TextExpr left, TextExpr right)
+    {
+        _op = op;
+        _left = left;
+        _right = right;
+    }
+
+    public TextCompareExpr(TextExpr left, System.Text.RegularExpressions.Regex regex)
+    {
+        _op = "matches";
+        _left = left;
+        _regex = regex;
+    }
+
+    public override long Eval(YaraScanContext ctx)
+    {
+        string? l = _left.Text(ctx);
+        if (l is null)
+        {
+            return 0;
+        }
+
+        if (_regex is not null)
+        {
+            try
+            {
+                return _regex.IsMatch(l) ? 1 : 0;
+            }
+            catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+            {
+                return 0;
+            }
+        }
+
+        string? r = _right!.Text(ctx);
+        if (r is null)
+        {
+            return 0;
+        }
+
+        bool result = _op switch
+        {
+            "==" => string.Equals(l, r, StringComparison.Ordinal),
+            "!=" => !string.Equals(l, r, StringComparison.Ordinal),
+            "iequals" => string.Equals(l, r, StringComparison.OrdinalIgnoreCase),
+            "contains" => l.Contains(r, StringComparison.Ordinal),
+            "icontains" => l.Contains(r, StringComparison.OrdinalIgnoreCase),
+            "startswith" => l.StartsWith(r, StringComparison.Ordinal),
+            "istartswith" => l.StartsWith(r, StringComparison.OrdinalIgnoreCase),
+            "endswith" => l.EndsWith(r, StringComparison.Ordinal),
+            "iendswith" => l.EndsWith(r, StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+        return result ? 1 : 0;
+    }
 }
 
 public sealed class ConstExpr : YaraExpr
@@ -279,7 +402,13 @@ public sealed class StringMatchExpr : YaraExpr
 
     public override long Eval(YaraScanContext ctx)
     {
-        int count = ctx.Counts[_string];
+        int s = ctx.Resolve(_string);
+        if (s < 0)
+        {
+            return 0;
+        }
+
+        int count = ctx.Counts[s];
         if (count == 0)
         {
             return 0;
@@ -290,7 +419,7 @@ public sealed class StringMatchExpr : YaraExpr
             return 1;
         }
 
-        var offsets = ctx.Offsets[_string];
+        var offsets = ctx.Offsets[s];
         int known = Math.Min(count, YaraScanContext.MaxOffsets);
         if (_at is not null)
         {
@@ -331,7 +460,7 @@ public sealed class StringCountExpr : YaraExpr
 
     public StringCountExpr(int stringIndex) => _string = stringIndex;
 
-    public override long Eval(YaraScanContext ctx) => ctx.Counts[_string];
+    public override long Eval(YaraScanContext ctx) => ctx.Resolve(_string) is var s and >= 0 ? ctx.Counts[s] : YaraScanContext.Undefined;
 }
 
 public sealed class StringOffsetExpr : YaraExpr
@@ -347,14 +476,20 @@ public sealed class StringOffsetExpr : YaraExpr
 
     public override long Eval(YaraScanContext ctx)
     {
+        int s = ctx.Resolve(_string);
         long n = _nth.Eval(ctx);
-        int count = Math.Min(ctx.Counts[_string], YaraScanContext.MaxOffsets);
+        if (s < 0)
+        {
+            return YaraScanContext.Undefined;
+        }
+
+        int count = Math.Min(ctx.Counts[s], YaraScanContext.MaxOffsets);
         if (!Defined(n) || n < 1 || n > count)
         {
             return YaraScanContext.Undefined;
         }
 
-        return ctx.Offsets[_string][n - 1];
+        return ctx.Offsets[s][n - 1];
     }
 }
 
@@ -413,6 +548,193 @@ public sealed class OfExpr : YaraExpr
             }
         }
     }
+}
+
+/// <summary>Décompte commun aux quantificateurs : any, all, none, N, N%.</summary>
+internal static class QuantifierRule
+{
+    /// <summary>Vrai, faux, ou null s'il faut encore évaluer des éléments.</summary>
+    public static bool? Early(Quantifier q, long need, int matched, int failed, int total)
+    {
+        switch (q)
+        {
+            case Quantifier.Any:
+                return matched > 0 ? true : failed == total ? false : null;
+            case Quantifier.All:
+                return failed > 0 ? false : matched == total ? total > 0 : null;
+            case Quantifier.None:
+                return matched > 0 ? false : failed == total ? true : null;
+            case Quantifier.Number:
+                return matched >= need ? true : matched + (total - matched - failed) < need ? false : null;
+            default:
+                return matched * 100L >= need * total && matched + failed == total ? true : null;
+        }
+    }
+
+    public static bool Final(Quantifier q, long need, int matched, int total) => q switch
+    {
+        Quantifier.Any => matched > 0,
+        Quantifier.All => matched == total && total > 0,
+        Quantifier.None => matched == 0,
+        Quantifier.Number => matched >= need,
+        _ => matched * 100L >= need * total
+    };
+}
+
+/// <summary>« for any of ($a*) : ( $ at 0 ) » : le corps est évalué pour chaque chaîne de l'ensemble.</summary>
+public sealed class ForOfExpr : YaraExpr
+{
+    private readonly Quantifier _quantifier;
+    private readonly YaraExpr? _number;
+    private readonly int[] _strings;
+    private readonly YaraExpr _body;
+
+    public ForOfExpr(Quantifier quantifier, YaraExpr? number, int[] strings, YaraExpr body)
+    {
+        _quantifier = quantifier;
+        _number = number;
+        _strings = strings;
+        _body = body;
+    }
+
+    public override long Eval(YaraScanContext ctx)
+    {
+        long need = _number?.Eval(ctx) ?? 0;
+        if (_number is not null && !Defined(need))
+        {
+            return 0;
+        }
+
+        int saved = ctx.CurrentString, matched = 0, failed = 0;
+        try
+        {
+            foreach (int s in _strings)
+            {
+                ctx.CurrentString = s;
+                long v = _body.Eval(ctx);
+                if (Defined(v) && v != 0)
+                {
+                    matched++;
+                }
+                else
+                {
+                    failed++;
+                }
+
+                if (QuantifierRule.Early(_quantifier, need, matched, failed, _strings.Length) is bool done)
+                {
+                    return done ? 1 : 0;
+                }
+            }
+        }
+        finally
+        {
+            ctx.CurrentString = saved;
+        }
+
+        return QuantifierRule.Final(_quantifier, need, matched, _strings.Length) ? 1 : 0;
+    }
+}
+
+/// <summary>« for any i in (1..#a) : ( uint8(@a[i] + 4) == 0x90 ) » ou « for all x in (0, 4, 8) : ( … ) ».</summary>
+public sealed class ForInExpr : YaraExpr
+{
+    /// <summary>Au-delà, les éléments restants comptent comme faux (une règle ne doit jamais bloquer l'analyse).</summary>
+    public const int MaxIterations = 100_000;
+
+    private readonly Quantifier _quantifier;
+    private readonly YaraExpr? _number;
+    private readonly int _slot;
+    private readonly YaraExpr? _from;
+    private readonly YaraExpr? _to;
+    private readonly YaraExpr[]? _values;
+    private readonly YaraExpr _body;
+
+    public ForInExpr(Quantifier quantifier, YaraExpr? number, int slot, YaraExpr? from, YaraExpr? to, YaraExpr[]? values, YaraExpr body)
+    {
+        _quantifier = quantifier;
+        _number = number;
+        _slot = slot;
+        _from = from;
+        _to = to;
+        _values = values;
+        _body = body;
+    }
+
+    public override long Eval(YaraScanContext ctx)
+    {
+        long need = _number?.Eval(ctx) ?? 0;
+        if (_number is not null && !Defined(need))
+        {
+            return 0;
+        }
+
+        long first, last;
+        if (_values is null)
+        {
+            first = _from!.Eval(ctx);
+            last = _to!.Eval(ctx);
+            if (!Defined(first) || !Defined(last))
+            {
+                return 0;
+            }
+        }
+        else
+        {
+            first = 0;
+            last = _values.Length - 1;
+        }
+
+        long span = last - first + 1;
+        if (span <= 0)
+        {
+            return QuantifierRule.Final(_quantifier, need, 0, 0) ? 1 : 0;
+        }
+
+        int total = (int)Math.Min(span, int.MaxValue);
+        int evaluated = (int)Math.Min(span, MaxIterations);
+        ctx.Vars ??= new long[YaraParser.MaxLoopVariables];
+        long saved = ctx.Vars[_slot];
+        int matched = 0, failed = 0;
+        try
+        {
+            for (int i = 0; i < evaluated; i++)
+            {
+                long value = _values is null ? first + i : _values[i].Eval(ctx);
+                ctx.Vars[_slot] = value;
+                long v = Defined(value) ? _body.Eval(ctx) : 0;
+                if (Defined(v) && v != 0)
+                {
+                    matched++;
+                }
+                else
+                {
+                    failed++;
+                }
+
+                if (QuantifierRule.Early(_quantifier, need, matched, failed, total) is bool done)
+                {
+                    return done ? 1 : 0;
+                }
+            }
+        }
+        finally
+        {
+            ctx.Vars[_slot] = saved;
+        }
+
+        return QuantifierRule.Final(_quantifier, need, matched, total) ? 1 : 0;
+    }
+}
+
+/// <summary>Variable d'une boucle « for … in ».</summary>
+public sealed class LoopVarExpr : YaraExpr
+{
+    private readonly int _slot;
+
+    public LoopVarExpr(int slot) => _slot = slot;
+
+    public override long Eval(YaraScanContext ctx) => ctx.Vars is { } vars ? vars[_slot] : YaraScanContext.Undefined;
 }
 
 public sealed class ReadIntExpr : YaraExpr

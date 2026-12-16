@@ -688,9 +688,17 @@ public sealed partial class PersistenceShield : ShieldBase
             : entry.FilePath is not null
             ? $"{change.Label} : {entry.ValueName}"
             : $"{change.Label} : « {(entry.ValueName.Length == 0 ? "(par défaut)" : entry.ValueName)} » = {Truncate(entry.Data, 200)}";
+        if (verdict.Score < malicious)
+        {
+            // Inscription sous le seuil : un maillon possible d'un fil d'attaque (au-dessus, elle est annulée et son auteur traité).
+            Engine.Stories.OnAutoStart(writer, verdict.Target, verdict.Score, Truncate(what, 160));
+        }
 
         // Programme de confiance (installateur signé, composant Windows) qui inscrit un logiciel signé : rien à signaler.
-        if (writer is not null && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky)
+        // Sauf services.exe pour un service : il écrit TOUS les services, à la demande de n'importe quel programme (virus compris).
+        bool serviceProxy = writer is not null && change.Kind == PersistenceKind.Service &&
+                            writer.Name.Equals("services.exe", StringComparison.OrdinalIgnoreCase);
+        if (writer is not null && !serviceProxy && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky)
         {
             verdict = verdict with { Score = Math.Min(verdict.Score, suspicious - 1) };
         }
@@ -708,7 +716,8 @@ public sealed partial class PersistenceShield : ShieldBase
             string extra = "";
             if (verdict.Target is not null && File.Exists(verdict.Target) &&
                 verdict.TargetTrust is not (TrustLevel.Microsoft or TrustLevel.Signed) &&
-                (verdict.TargetMalicious || verdict.TargetRisky || PersistenceAnalyzer.IsUserWritable(verdict.Target)) &&
+                (verdict.TargetMalicious || verdict.TargetRisky || PersistenceAnalyzer.IsUserWritable(verdict.Target) ||
+                 PersistenceAnalyzer.IsWindowsFolder(verdict.Target)) &&
                 !Engine.Exclusions.IsBuiltInExcluded(verdict.Target))
             {
                 try

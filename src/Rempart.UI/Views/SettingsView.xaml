@@ -314,9 +314,33 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Margin="0,0,20,0">
                                 <TextBlock Text="Analyser l'intérieur des archives" Style="{StaticResource SettingTitle}" />
-                                <TextBlock Style="{StaticResource Body}" Text="ZIP, documents Office (macros, modèles distants), paquets d'applications." />
+                                <TextBlock Style="{StaticResource Body}" Text="ZIP, images disque (ISO), installateurs (MSI, CAB), documents Office (macros, modèles distants), paquets d'applications." />
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ScanArchives, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Style="{StaticResource Separator}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,20,0">
+                                <TextBlock Text="Détection par apprentissage automatique" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}" Text="Un modèle entraîné sur près de 2 millions de programmes juge chaque programme d'après sa structure, sur ce PC et sans Internet. Chaque alerte donne ses raisons ; seul, il ne met en quarantaine que s'il est quasi certain." />
+                            </StackPanel>
+                            <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ProgramBrain, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Style="{StaticResource Separator}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,20,0">
+                                <TextBlock Text="Fil d'attaque" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}" Text="Relie les petits gestes d'un programme et de tout ce qu'il lance : reconnaissance, téléchargement, inscription au démarrage, accès aux mots de passe… Plusieurs étapes d'une attaque dans la même famille de programmes suffisent à l'arrêter, même quand chacune passait inaperçue." />
+                            </StackPanel>
+                            <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AttackStory, Mode=TwoWay}" />
                         </Grid>
                         <Border Style="{StaticResource Separator}" />
                         <Grid>

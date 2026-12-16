@@ -49,6 +49,19 @@ public static class DemoData
             {
                 new()
                 {
+                    Kind = AlertKind.SuspendedProcess,
+                    Severity = Severity.High,
+                    Title = "facture-2026.exe a été mis en pause",
+                    Detail = $"{StoryNarrative()} (Rempart:Behavior/AttackChain, score 79/100). Autorisez-le si vous lui faites confiance, sinon arrêtez-le.",
+                    Path = @"C:\Users\Vous\Downloads\facture-2026.exe",
+                    ProcessName = "facture-2026.exe",
+                    Pid = 7412,
+                    ThreatName = "Rempart:Behavior/AttackChain",
+                    Score = 79,
+                    CreatedUtc = now.AddMinutes(-1)
+                },
+                new()
+                {
                     Kind = AlertKind.SuspiciousFile,
                     Severity = Severity.Medium,
                     Title = "Fichier suspect : outil-crack-v2.exe",
@@ -152,6 +165,38 @@ public static class DemoData
         EventsProcessed = events,
         ThreatsBlocked = threats
     };
+
+    /// <summary>Récit d'un fil d'attaque, composé par le vrai moteur (même format que dans le service).</summary>
+    private static string StoryNarrative()
+    {
+        var t = new DateTime(2026, 12, 15, 9, 0, 0, DateTimeKind.Utc);
+        var book = new Rempart.Core.Engine.Story.StoryBook(n => n.Pid == 1, () => t);
+        string image = @"C:\Users\Vous\Downloads\facture-2026.exe";
+        book.Launch(1, 0, @"C:\Windows\explorer.exe", t.AddHours(-1), null);
+        book.Launch(7412, 1, image, t, null);
+        var scan = new ScanResult { Kind = FileKind.PE, Trust = TrustLevel.Unsigned, Score = 50 };
+        scan.Findings.Add(new ThreatFinding("ML.PE", "Rempart:AI/Program.Suspicious", ThreatCategory.Heuristic, 50,
+            "Le modèle de détection juge ce programme suspect (confiance 98,1 %) · Aucune signature numérique : on ne sait pas qui l'a fabriqué"));
+        var facts = Rempart.Core.Engine.Story.StoryStages.FromLaunch(t, 7412, image, null, null, scan);
+        int pid = 7413;
+        foreach (string exe in new[] { "whoami", "ipconfig", "systeminfo", "tasklist", "net" })
+        {
+            t = t.AddSeconds(2);
+            string args = exe switch { "ipconfig" => " /all", "net" => " user", _ => "" };
+            book.Launch(pid, 7412, $@"C:\Windows\System32\{exe}.exe", t, exe + args);
+            facts.AddRange(Rempart.Core.Engine.Story.StoryStages.FromLaunch(t, pid++, $@"C:\Windows\System32\{exe}.exe", exe + args, null, null));
+        }
+
+        facts.Add(new Rempart.Core.Engine.Story.StoryFact(t.AddSeconds(5), 7412, "facture-2026.exe", Rempart.Core.Engine.Story.AttackStage.Persistence, 30,
+            "AUTOSTART", "facture-2026.exe s'est inscrit lui-même au démarrage de Windows"));
+        string narrative = "";
+        foreach (var fact in facts)
+        {
+            narrative = book.Add(fact)?.Narrative ?? narrative;
+        }
+
+        return narrative;
+    }
 
     private static ActivityEvent Ev(ActivityKind kind, Severity severity, string title, string? detail, DateTime when,
         ActionTaken action = ActionTaken.None, string? threat = null) => new()

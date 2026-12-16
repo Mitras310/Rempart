@@ -11,6 +11,13 @@ public sealed class ThreatFinding
     public int Score { get; set; }
     public string Description { get; set; } = "";
 
+    /// <summary>
+    /// Témoin unique : cet indice peut donner l'alerte, mais pas faire mettre un fichier en quarantaine sans un autre indice
+    /// indépendant (voir <c>DecisionCenter</c>). Avis du modèle de détection sous son palier « quasi certain », ou contenu
+    /// d'une boîte jugé ainsi.
+    /// </summary>
+    public bool NeedsWitness { get; set; }
+
     public ThreatFinding()
     {
     }
@@ -48,6 +55,19 @@ public sealed class ScanResult
     public double DurationMs { get; set; }
     public DateTime ScannedUtc { get; set; } = DateTime.UtcNow;
     public ActionTaken Action { get; set; }
+
+    /// <summary>
+    /// Score avant les réductions de confiance (signature, emplacement protégé) : marge réelle d'un fichier sain si la même
+    /// copie se trouvait ailleurs (Téléchargements…). Mesures seulement.
+    /// </summary>
+    [JsonIgnore]
+    public int RawScore { get; set; }
+
+    /// <summary>Verdict retenu sous la quarantaine faute d'un second indice indépendant (témoin unique).</summary>
+    public bool AwaitsWitness { get; set; }
+
+    /// <summary>Probabilité « malveillant » donnée par le cerveau (programmes seulement ; null s'il n'a pas jugé le fichier).</summary>
+    public double? BrainProbability { get; set; }
 
     [JsonIgnore]
     public string DisplayPath => InnerPath is null ? Path : $"{Path} » {InnerPath}";

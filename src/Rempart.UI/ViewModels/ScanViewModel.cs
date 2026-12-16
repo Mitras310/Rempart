@@ -247,6 +247,9 @@ public sealed class ScanViewModel : ObservableObject
         }
     }
 
+    /// <summary>Captures (--snapshot) : affiche un résultat de démonstration (null pour le refermer).</summary>
+    internal void ShowDemoResult(ScanResult? result) => SingleResult = result;
+
     public ScanResult? SingleResult
     {
         get => _singleResult;
