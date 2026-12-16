@@ -246,7 +246,45 @@
                         <TextBlock Text="Base de signatures" Style="{StaticResource SectionTitle}" />
                         <TextBlock Text="{Binding SignatureSummary}" Style="{StaticResource Body}" Margin="0,6,0,0" TextWrapping="Wrap" />
                         <TextBlock Style="{StaticResource Body}" Margin="0,8,0,0" TextWrapping="Wrap"
-                                   Text="La mise à jour ne se fait que lorsque vous cliquez : Rempart télécharge les règles YARA publiques signature-base (Nextron Systems, licence DRL 1.1) et la liste noire IP Feodo Tracker (abuse.ch). Rien n'est jamais envoyé depuis votre PC." />
+                                   Text="La mise à jour ne se fait que lorsque vous cliquez. Rempart télécharge les règles YARA publiques signature-base (Nextron Systems, licence DRL 1.1) et YARA Forge (paquet core, YARA HQ), la liste des pilotes vulnérables LOLDrivers, la liste noire IP Feodo Tracker (abuse.ch) et, avec une clé, les empreintes MalwareBazaar (abuse.ch). Rien n'est jamais envoyé depuis votre PC." />
+
+                        <Border Style="{StaticResource Callout}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Règles téléchargées : contrôlées sur ce PC avant d'être adoptées" Style="{StaticResource SettingTitle}" TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource Body}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                           Text="Chaque version de Rempart passe un contrôle sur plus de 55 000 fichiers sains. Les règles téléchargées ici, elles, n'ont pas passé ce contrôle. Avant de les adopter, Rempart les essaie donc sur les fichiers de ce PC : une règle nouvelle qui ferait alerter l'un d'eux reste en observation. Elle peut alerter, jamais mettre en quarantaine, jusqu'à votre décision. Rien ne se décide tout seul, ni au bout d'un délai." />
+                                <TextBlock Text="{Binding RuleHoldText}" Style="{StaticResource Body}" Margin="0,8,0,0" TextWrapping="Wrap" FontWeight="SemiBold" />
+                                <ItemsControl ItemsSource="{Binding HeldFiles}" Margin="0,6,0,0"
+                                              Visibility="{Binding HasHeldFiles, Converter={StaticResource BoolToVis}}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{StaticResource BorderBrush}" Margin="0,8,0,0" Padding="0,10,0,0" BorderThickness="0,1,0,0">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Margin="0,0,16,0">
+                                                        <TextBlock Text="{Binding Name}" Style="{StaticResource SettingTitle}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Folder}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding RulesText}" Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                        <TextBlock Text="{Binding ScoreText}" Style="{StaticResource Caption}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Style="{StaticResource SecondaryButton}" Content="C'est un fichier sain"
+                                                                Command="{Binding DataContext.TrustHeldFileCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                CommandParameter="{Binding}" />
+                                                        <Button Style="{StaticResource DangerSoftButton}" Content="Le traiter comme une menace" Margin="8,0,0,0"
+                                                                Command="{Binding DataContext.ThreatHeldFileCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                CommandParameter="{Binding}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
 
                         <TextBlock Text="Clé abuse.ch (facultative)" Style="{StaticResource SettingTitle}" Margin="0,14,0,6" />
                         <TextBox Style="{StaticResource Input}" Tag="Collez ici votre clé Auth-Key abuse.ch"

@@ -146,9 +146,12 @@ public static class CliTools
     public static int UpdateSignatures(string? outDir, string? abuseChKey)
     {
         Console.OutputEncoding = Encoding.UTF8;
+        // Les signatures du service ne sont jamais remplacées directement : le paquet attend dans son dossier, et le service
+        // l'adopte après le contrôle local sur les fichiers de ce PC (voir RuleHold), à son prochain démarrage.
+        bool forService = outDir is null && RempartPaths.IsElevated();
         string target = outDir is not null
             ? Path.GetFullPath(outDir)
-            : RempartPaths.IsElevated() ? RempartPaths.Signatures : RempartPaths.UserSignatureCache;
+            : forService ? RempartPaths.SignatureStaging : RempartPaths.UserSignatureCache;
         Console.WriteLine($"Mise à jour des signatures dans {target}");
         Console.WriteLine("(simples téléchargements de listes publiques : aucune donnée de ce PC n'est envoyée)");
         Console.WriteLine();
@@ -156,7 +159,44 @@ public static class CliTools
             .GetAwaiter().GetResult();
         Console.WriteLine();
         Console.WriteLine(result.ToString());
+        if (forService)
+        {
+            Console.WriteLine();
+            Console.WriteLine("Le paquet attend le contrôle local : au prochain démarrage du service Rempart, les nouvelles règles sont essayées");
+            Console.WriteLine("sur les fichiers de ce PC avant d'être adoptées (Paramètres > Base de signatures). Le plus simple reste le bouton");
+            Console.WriteLine("« Mettre à jour les signatures » de l'application, qui fait tout de suite les deux.");
+        }
+
         return result.YaraRules > 0 || result.IpAddresses > 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Fichiers que le contrôle local des règles téléchargées examinerait sur ce PC (liste seulement : aucun fichier n'est
+    /// ouvert), avec le temps pour les trouver.
+    /// </summary>
+    public static int RuleGateFiles()
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var byRoot = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int total = 0;
+        foreach (string file in RuleGate.CandidateFiles())
+        {
+            total++;
+            string[] parts = file.Split('\\');
+            string key = parts.Length > 4 && parts[1].Equals("Users", StringComparison.OrdinalIgnoreCase)
+                ? string.Join('\\', parts.Take(Math.Min(parts.Length - 1, parts[3].Equals("AppData", StringComparison.OrdinalIgnoreCase) ? 5 : 4)).Skip(3))
+                : string.Join('\\', parts.Take(Math.Min(parts.Length - 1, 2)));
+            byRoot[key] = byRoot.GetValueOrDefault(key) + 1;
+        }
+
+        Console.WriteLine($"{total:N0} fichiers à contrôler (limite {RuleGate.MaxFiles:N0}), trouvés en {sw.Elapsed.TotalSeconds:N1} s :");
+        foreach (var (root, count) in byRoot.OrderByDescending(r => r.Value).Take(15))
+        {
+            Console.WriteLine($"  {count,8:N0}  {root}");
+        }
+
+        return 0;
     }
 
     /// <summary>
@@ -1198,6 +1238,7 @@ public static class CliTools
         StoryTests.Run(engine, Truth, verbose: false);
         MonitorTests.Run(Truth);
         HardeningTests.Run(engine, options, Truth);
+        RuleHoldTests.Run(Truth);
         FirewallTests.Run(Truth);
         FirewallTests.RunGuards(Truth);
         LaunchTests.RunOffline(Truth);

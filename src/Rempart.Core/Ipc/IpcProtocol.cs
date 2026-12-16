@@ -159,6 +159,8 @@ public static class IpcCommands
     public const string MonitorStartupToggle = "monitor.startupToggle";
     public const string SignaturesUpdate = "signatures.update";
     public const string SignaturesReload = "signatures.reload";
+    /// <summary>Décision sur un fichier qui n'alerte qu'avec des règles téléchargées en observation.</summary>
+    public const string SignaturesHoldDecide = "signatures.holdDecide";
     public const string ThreatsHistory = "threats.history";
     public const string ThreatsUnblock = "threats.unblock";
     public const string SentinelsGet = "sentinels.get";
@@ -266,3 +268,6 @@ public sealed record ThreatsUnblockRequest(List<string> Ids, bool AllowSystemToo
 /// sinon nouvelle clé (stockée chiffrée DPAPI, lisible uniquement par SYSTEM / Administrateurs).
 /// </summary>
 public sealed record SignatureUpdateRequest(string? AbuseChKey);
+
+/// <summary>Trust : faire confiance à CE fichier pour les règles qui l'ont signalé ; sinon le traiter comme une menace.</summary>
+public sealed record RuleHoldDecisionRequest(string Path, string Sha256, bool Trust);

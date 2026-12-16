@@ -111,7 +111,20 @@
   le score brut (avant les réductions de confiance : c'est la marge réelle si la même copie arrivait, non signée, dans
   Téléchargements). Comparé à une mesure précédente sur les fichiers identiques, il échoue si le score final le plus haut
   monte ou si un fichier de plus atteint un score brut de 80 — à passer avant chaque version qui change les règles ou le
-  modèle. Limite : les règles publiques téléchargées par « Mettre à jour les signatures » arrivent sans ce contrôle.
+  modèle.
+* **Contrôle local des règles téléchargées** (`Engine/RuleHold.cs`, `Services/RuleGate.cs`) : les règles publiques
+  téléchargées par « Mettre à jour les signatures » n'ont pas passé ce contrôle. Le paquet est téléchargé à part
+  (`Signatures.nouveau`) ; avant qu'il ne remplace les signatures en service, chaque fichier du PC où une règle YARA peut
+  changer le verdict (profils des utilisateurs puis ProgramData, types surveillés, 60 000 fichiers et 60 minutes au plus)
+  est analysé avec le nouveau paquet, puis avec l'ancien s'il passe la ligne d'alerte. Un fichier qui n'alerte qu'avec le
+  nouveau paquet met en observation les règles nouvelles (ou plus fortes qu'avant) qui ont réagi sur lui : partout, elles
+  peuvent alerter mais pas mettre en quarantaine à elles seules (une preuve indépendante garde la quarantaine), y compris
+  dans les sentinelles et l'examen de la mémoire. Aucune levée automatique ni délai : l'utilisateur décide fichier par
+  fichier dans Paramètres > Base de signatures — confiance (empreinte + règle, la règle reste active pour tout le reste)
+  ou menace (quarantaine). Une règle sort d'observation quand plus aucun fichier n'attend pour elle. La commande
+  `--update-signatures` dépose aussi son paquet dans ce dossier d'attente ; le service le contrôle à son démarrage.
+  État dans `rule-hold.json` (dossier de données). Vérifié par l'auto-test (règle retenue, preuve indépendante, confiance
+  limitée à une empreinte, essai sur un dossier).
 
 ## Garde-fous de sûreté
 

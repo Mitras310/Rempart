@@ -506,7 +506,8 @@ public sealed class BehaviorJudge : IDisposable
             }
 
             var hit = yara.RuleCount == 0 ? null
-                : yara.Scan(bytes, bytes.Length, bytes.Length, null, FileKind.Unknown).FirstOrDefault(f => f.Score >= 70);
+                : yara.Scan(bytes, bytes.Length, bytes.Length, null, FileKind.Unknown)
+                    .FirstOrDefault(f => f.Score >= 70 && !_engine.Scanner.Hold.IsHeld(f.RuleId)); // règle en observation : pas de verdict à elle seule
             if (hit is not null)
             {
                 return $"contient en mémoire du code malveillant connu ({hit.Name})";

@@ -116,6 +116,9 @@ internal static class SentinelAgent
                         case "signatures":
                             host.ReloadSignatures();
                             break;
+                        case "holds":
+                            host.ReloadHolds();
+                            break;
                         case "stop":
                             return 0;
                     }
@@ -156,6 +159,7 @@ internal static class SentinelAgent
 
             var rules = RuleEngine.LoadDefault(RempartPaths.Rules);
             Scanner = new ScanEngine(_signatures, rules, new TrustVerifier(), Exclusions);
+            ReloadHolds();
             ReloadImmune();
             _ = Task.Run(LoadYara);
         }
@@ -192,7 +196,7 @@ internal static class SentinelAgent
                 var c = _context;
                 string text = $"{typeof(ScanEngine).Module.ModuleVersionId}|{Scanner.Rules.Rules.Count + Scanner.Yara.RuleCount}|{_signatures.Count}|" +
                               $"{c.SignatureStamp}|{c.Malicious}|{c.Suspicious}|{c.Archives}|{c.MaxBytes}|{Scanner.Immune.AntibodyCount}|" +
-                              $"{(c.Brain && Scanner.Brain.IsLoaded ? Scanner.Brain.Version : "-")}";
+                              $"{(c.Brain && Scanner.Brain.IsLoaded ? Scanner.Brain.Version : "-")}|{Scanner.Hold.Stamp}";
                 ulong hash = BitConverter.ToUInt64(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
                 return hash == 0 ? 1 : hash;
             }
@@ -202,6 +206,8 @@ internal static class SentinelAgent
         {
             try
             {
+                // Les règles en observation s'appliquent avant que les nouvelles règles n'entrent en service.
+                ReloadHolds();
                 Scanner.Yara = YaraEngine.LoadFromDirectories(RempartPaths.SignatureDirectories());
                 if (!Scanner.Brain.IsLoaded)
                 {
@@ -226,6 +232,19 @@ internal static class SentinelAgent
 
             _yaraReady = false;
             _ = Task.Run(LoadYara);
+        }
+
+        /// <summary>Contrôle local des règles téléchargées : mêmes règles en observation et mêmes confiances que le service.</summary>
+        public void ReloadHolds()
+        {
+            try
+            {
+                Scanner.Hold = RuleHold.Load(RempartPaths.RuleHoldFile);
+            }
+            catch (Exception ex)
+            {
+                _emit(new { t = "log", text = "Contrôle local des règles illisible pour les sentinelles : " + ex.Message });
+            }
         }
 
         /// <summary>Les sentinelles portent aussi les anticorps de la mémoire immunitaire.</summary>

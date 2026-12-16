@@ -229,6 +229,9 @@ internal sealed class SentinelProxy : IDisposable
         }
     }
 
+    /// <summary>Règles en observation ou décision de l'utilisateur : les sentinelles relisent le contrôle local des règles.</summary>
+    public void PushHolds() => Send(new { t = "holds" });
+
     private void Send(object message)
     {
         var agent = _agent;

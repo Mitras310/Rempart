@@ -197,6 +197,9 @@ public sealed class StatusSnapshot
     public bool SignatureUpdateRunning { get; set; }
     public string? SignatureUpdateMessage { get; set; }
     public bool HasAbuseChKey { get; set; }
+
+    /// <summary>Contrôle local des règles téléchargées : dernier contrôle et fichiers qui attendent une décision.</summary>
+    public RuleHoldInfo RuleHold { get; set; } = new();
     public bool DriverConnected { get; set; }
     public string? DriverStatus { get; set; }
     public int QuarantineCount { get; set; }
@@ -204,4 +207,20 @@ public sealed class StatusSnapshot
     public Sensitivity Sensitivity { get; set; }
     public DateTime StartedUtc { get; set; }
     public Dictionary<string, long> EtwCounters { get; set; } = new();
+}
+
+/// <summary>
+/// Contrôle local des règles téléchargées, tel que l'écran « Base de signatures » le montre (voir <c>RuleHold</c>).
+/// </summary>
+public sealed class RuleHoldInfo
+{
+    public DateTime? CheckedUtc { get; set; }
+    public int FilesChecked { get; set; }
+    public bool Complete { get; set; } = true;
+    public int HeldRuleCount { get; set; }
+    public int PendingCount { get; set; }
+    public int TrustedCount { get; set; }
+
+    /// <summary>Les premiers fichiers qui attendent une décision.</summary>
+    public List<Engine.HeldFile> Pending { get; set; } = new();
 }

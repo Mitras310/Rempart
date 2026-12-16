@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -53,6 +55,8 @@ public sealed class SettingsViewModel : ObservableObject
             }
         });
         UpdateSignaturesCommand = new AsyncCommand(UpdateSignaturesAsync, () => shell.IsConnected && !shell.Status.SignatureUpdateRunning);
+        TrustHeldFileCommand = new AsyncCommand(p => DecideHeldFileAsync(p, trust: true), p => p is HeldFileRow && (shell.IsConnected || shell.DemoMode));
+        ThreatHeldFileCommand = new AsyncCommand(p => DecideHeldFileAsync(p, trust: false), p => p is HeldFileRow && (shell.IsConnected || shell.DemoMode));
         shell.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(MainViewModel.Status) or nameof(MainViewModel.IsOnline))
@@ -61,6 +65,9 @@ public sealed class SettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(SignatureUpdateText));
                 OnPropertyChanged(nameof(SignatureUpdateRunning));
                 OnPropertyChanged(nameof(AbuseChKeyText));
+                OnPropertyChanged(nameof(RuleHoldText));
+                OnPropertyChanged(nameof(HeldFiles));
+                OnPropertyChanged(nameof(HasHeldFiles));
                 CommandManager.InvalidateRequerySuggested();
             }
         };
@@ -105,6 +112,65 @@ public sealed class SettingsViewModel : ObservableObject
 
     public string SignatureUpdateText => _shell.Status.SignatureUpdateMessage ?? "";
 
+    /// <summary>Bilan du contrôle local des règles téléchargées (promesse : rien n'est adopté sans être essayé sur ce PC).</summary>
+    public string RuleHoldText
+    {
+        get
+        {
+            var h = _shell.Status.RuleHold;
+            if (h.CheckedUtc is not { } when)
+            {
+                return Loc.T("Aucun paquet téléchargé n'a encore été contrôlé sur ce PC.");
+            }
+
+            string date = when.ToLocalTime().ToString(Loc.IsEnglish ? "MM/dd/yyyy h:mm tt" : "dd/MM/yyyy HH:mm", Loc.Culture);
+            var parts = new List<string> { Loc.F("Dernier contrôle : {0}, {1:N0} fichiers de ce PC vérifiés.", date, h.FilesChecked) };
+            if (!h.Complete)
+            {
+                parts.Add(Loc.T("Contrôle arrêté avant la fin (limite de durée ou de nombre de fichiers)."));
+            }
+
+            parts.Add(h.PendingCount == 0
+                ? Loc.T("Aucune règle en observation.")
+                : Loc.F("{0} fichier(s) attendent votre décision ; {1} règle(s) en observation : elles peuvent alerter, pas mettre en quarantaine.",
+                    h.PendingCount, h.HeldRuleCount));
+            if (h.TrustedCount > 0)
+            {
+                parts.Add(Loc.F("Fichiers approuvés pour une règle précise : {0}.", h.TrustedCount));
+            }
+
+            return string.Join(" ", parts);
+        }
+    }
+
+    public IReadOnlyList<HeldFileRow> HeldFiles => _shell.Status.RuleHold.Pending.Select(f => new HeldFileRow(f)).ToList();
+
+    public bool HasHeldFiles => _shell.Status.RuleHold.Pending.Count > 0;
+
+    public ICommand TrustHeldFileCommand { get; }
+    public ICommand ThreatHeldFileCommand { get; }
+
+    private async Task DecideHeldFileAsync(object? parameter, bool trust)
+    {
+        if (parameter is not HeldFileRow row)
+        {
+            return;
+        }
+
+        if (_shell.DemoMode)
+        {
+            _shell.ShowToast("Mode démonstration", "La décision sur un fichier nécessite le service.", Severity.Low);
+            return;
+        }
+
+        await _shell.Client.RequestAsync<StatusSnapshot>(IpcCommands.SignaturesHoldDecide, new RuleHoldDecisionRequest(row.Path, row.Sha256, trust));
+        _shell.ShowToast(trust ? "Fichier approuvé" : "Fichier mis en quarantaine",
+            trust
+                ? "Ces règles ne comptent plus pour ce fichier précis ; elles restent actives pour tous les autres."
+                : "Le fichier est en quarantaine : vous pouvez le restaurer depuis la page Quarantaine.",
+            Severity.Low);
+    }
+
     public string AbuseChKeyText => Loc.T(_shell.Status.HasAbuseChKey
         ? "Clé abuse.ch enregistrée (chiffrée, lisible uniquement par le service) : les empreintes MalwareBazaar sont incluses."
         : "Facultatif : avec une clé gratuite abuse.ch (auth.abuse.ch), des centaines de milliers d'empreintes MalwareBazaar sont ajoutées.");
@@ -121,7 +187,7 @@ public sealed class SettingsViewModel : ObservableObject
         await _shell.Client.RequestAsync<StatusSnapshot>(IpcCommands.SignaturesUpdate, new SignatureUpdateRequest(key.Length > 0 ? key : null));
         AbuseChKeyInput = "";
         _shell.ShowToast("Mise à jour lancée",
-            "Téléchargement des listes publiques (GitHub signature-base, abuse.ch). Aucune donnée de votre PC n'est envoyée.", Severity.Low);
+            "Téléchargement des listes publiques (GitHub, LOLDrivers, abuse.ch), puis contrôle des nouvelles règles sur ce PC. Aucune donnée de votre PC n'est envoyée.", Severity.Low);
     }
 
     public ICommand SaveCommand { get; }
@@ -544,4 +610,25 @@ public sealed class SettingsViewModel : ObservableObject
             _shell.ShowToast("Ouverture impossible", ex.Message, Severity.Medium);
         }
     }
+}
+
+/// <summary>Un fichier qui n'alerte qu'avec des règles téléchargées en observation.</summary>
+public sealed class HeldFileRow
+{
+    public HeldFileRow(Rempart.Core.Engine.HeldFile f)
+    {
+        Path = f.Path;
+        Sha256 = f.Sha256;
+        Name = System.IO.Path.GetFileName(f.Path);
+        Folder = System.IO.Path.GetDirectoryName(f.Path) ?? "";
+        RulesText = Loc.F("Règles : {0}", string.Join(", ", f.Rules.Select(r => r.StartsWith("YARA.", StringComparison.Ordinal) ? r[5..] : r)));
+        ScoreText = Loc.F("Score : {0} avant, {1} avec les nouvelles règles", f.ScoreBefore, f.ScoreAfter);
+    }
+
+    public string Path { get; }
+    public string Sha256 { get; }
+    public string Name { get; }
+    public string Folder { get; }
+    public string RulesText { get; }
+    public string ScoreText { get; }
 }

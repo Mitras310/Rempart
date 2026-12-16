@@ -45,6 +45,11 @@ if (args.Any(a => a.Equals("--update-signatures", StringComparison.OrdinalIgnore
     return CliTools.UpdateSignatures(ArgValue("--out"), ArgValue("--abusech-key"));
 }
 
+if (args.Any(a => a.Equals("--rule-gate-files", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.RuleGateFiles();
+}
+
 if (args.Any(a => a.Equals("--persistence-audit", StringComparison.OrdinalIgnoreCase)))
 {
     return CliTools.PersistenceAudit();

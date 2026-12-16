@@ -174,6 +174,15 @@ in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 * **No automatic connection:** the bundled rules work offline. The network is used only when you click
   **Settings → Update signatures** (or run `Rempart.Service.exe --update-signatures`). These are plain downloads: no data
   from your PC is sent.
+* **Downloaded rules are checked on your PC before they are adopted.** Every Rempart release must pass the clean-file
+  check (~55,000 clean files, `scripts\marge-sains.ps1`); public rules downloaded by *Update signatures* have not. So
+  Rempart first runs the new package and the current one over the files of this PC where a YARA rule can change a verdict
+  (unsigned files outside the install folders: user profiles and ProgramData). If a file raises an alert only with the
+  new package, the new rules that fired on it are put **under observation**: they stay active and can alert, but never
+  quarantine on their own, until you decide in **Settings → Signature database**: trust that exact file (by its hash, for
+  those rules only; they stay active for every other file) or treat it as a threat. Nothing resolves itself and nothing
+  times out. Limits: the check covers the user folders of the system drive and ProgramData, stops after 60 minutes or
+  60,000 files (the screen says so), and uses the sensitivity set at that time.
 * YARA rules are stored **encrypted** (`signature-base.rybin`, `yara-forge.rybin`): no malware text in clear on disk, so other antivirus
   products don't mistake Rempart's rules for a threat.
 * YARA interpreter: text strings (`ascii`, `wide`, `nocase`, `fullword`, `xor`, `base64`, `base64wide`), hex strings

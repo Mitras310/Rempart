@@ -20,6 +20,12 @@ public static class RempartPaths
     public static string IpBlocklistFile => Path.Combine(Signatures, "ip-blocklist.txt");
     public static string AbuseChKeyFile => Path.Combine(DataRoot, "abusech.key");
 
+    /// <summary>Contrôle local des règles téléchargées : règles en observation et décisions de l'utilisateur.</summary>
+    public static string RuleHoldFile => Path.Combine(DataRoot, "rule-hold.json");
+
+    /// <summary>Paquet téléchargé en attente du contrôle local, avant de remplacer les signatures en service.</summary>
+    public static string SignatureStaging => Path.Combine(DataRoot, "Signatures.nouveau");
+
     public static string InstallDirectory { get; } = AppContext.BaseDirectory.TrimEnd('\\');
 
     /// <summary>Signatures livrées avec Rempart (à côté des binaires).</summary>

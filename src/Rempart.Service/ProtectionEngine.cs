@@ -57,6 +57,7 @@ public sealed class ProtectionEngine : IDisposable
         Trust = new TrustVerifier();
         var rules = RuleEngine.LoadDefault(RempartPaths.Rules, m => _log.LogInformation("{Message}", m));
         Scanner = new ScanEngine(Signatures, rules, Trust, Exclusions);
+        Scanner.Hold = RuleHold.Load(RempartPaths.RuleHoldFile);
         Quarantine = new QuarantineManager(RempartPaths.Quarantine);
         Processes = new ProcessTracker(Trust);
         History = new ThreatHistory(this);
@@ -187,6 +188,7 @@ public sealed class ProtectionEngine : IDisposable
 
         // Les règles YARA (plusieurs milliers) sont compilées en arrière-plan : la protection démarre sans attendre.
         _ = Task.Run(LoadYara);
+        AdoptPendingPackageAtStartup();
 
         NtPathConverter.Refresh();
         Processes.Initialize();
@@ -385,22 +387,18 @@ public sealed class ProtectionEngine : IDisposable
         {
             try
             {
+                // Le paquet est d'abord téléchargé à part : il ne remplace les signatures en service qu'après le contrôle local.
+                string staging = RempartPaths.SignatureStaging;
+                TryDeleteDirectory(staging);
                 using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(15));
-                var result = await SignatureUpdater.UpdateAsync(RempartPaths.Signatures, ReadAbuseChKey(), m =>
+                var result = await SignatureUpdater.UpdateAsync(staging, ReadAbuseChKey(), m =>
                 {
                     _log.LogInformation("{Message}", m);
                     _signatureUpdateMessage = m;
                     NotifyStatusChanged();
                 }, cts.Token).ConfigureAwait(false);
 
-                ReloadSignatures();
-                lock (_statsLock)
-                {
-                    Stats.LastSignatureUpdateUtc = DateTime.UtcNow;
-                }
-
-                SaveStats();
-                _signatureUpdateMessage = "Mise à jour terminée : " + result;
+                AdoptStagedSignatures(staging, "Mise à jour terminée : " + result + ". ");
             }
             catch (Exception ex)
             {
@@ -414,6 +412,268 @@ public sealed class ProtectionEngine : IDisposable
             }
         });
         return true;
+    }
+
+    private readonly object _holdLock = new();
+
+    /// <summary>Contrôle local, puis adoption du paquet en attente.</summary>
+    private void AdoptStagedSignatures(string staging, string prefix)
+    {
+        string gate = CheckDownloadedRules(staging);
+        InstallStagedSignatures(staging);
+        ReloadSignatures();
+        lock (_statsLock)
+        {
+            Stats.LastSignatureUpdateUtc = DateTime.UtcNow;
+        }
+
+        SaveStats();
+        _signatureUpdateMessage = prefix + gate;
+        NotifyStatusChanged();
+    }
+
+    /// <summary>
+    /// Paquet téléchargé en ligne de commande (<c>--update-signatures</c>), ou contrôle interrompu par un redémarrage :
+    /// il attend dans son dossier et n'est adopté qu'après le même contrôle local.
+    /// </summary>
+    private void AdoptPendingPackageAtStartup()
+    {
+        string staging = RempartPaths.SignatureStaging;
+        try
+        {
+            if (!Directory.Exists(staging) || !Directory.EnumerateFileSystemEntries(staging).Any())
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _signatureUpdateRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                AdoptStagedSignatures(staging, "Paquet téléchargé en attente adopté. ");
+            }
+            catch (Exception ex)
+            {
+                _log.LogError(ex, "Paquet de signatures en attente non adopté");
+                _signatureUpdateMessage = "Paquet de signatures en attente non adopté : " + ex.Message;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _signatureUpdateRunning, 0);
+                NotifyStatusChanged();
+            }
+        });
+    }
+
+    /// <summary>
+    /// Contrôle local du paquet téléchargé (promesse publique, voir <see cref="RuleHold"/>) : les fichiers de ce PC où une
+    /// règle YARA peut changer le verdict sont analysés avec le nouveau paquet, puis avec l'ancien s'ils passent la ligne
+    /// d'alerte ; les règles nouvelles qui seules les y font passer sont mises en observation. Rend la phrase de bilan.
+    /// </summary>
+    private string CheckDownloadedRules(string staging)
+    {
+        if (!Directory.Exists(staging) || !Directory.EnumerateFiles(staging, "*.rybin").Any())
+        {
+            return "Aucune règle YARA téléchargée : rien à contrôler.";
+        }
+
+        // Comparer à un moteur vide ferait passer toutes les règles pour nouvelles.
+        if (!SpinWait.SpinUntil(() => YaraReady, TimeSpan.FromMinutes(5)) || Scanner.Yara.RuleCount == 0)
+        {
+            throw new InvalidOperationException("les règles en service ne sont pas chargées : contrôle local impossible, paquet non adopté");
+        }
+
+        _signatureUpdateMessage = "Contrôle des nouvelles règles sur les fichiers de ce PC…";
+        NotifyStatusChanged();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var after = new ScanEngine(Signatures, Scanner.Rules, Trust, new ExclusionManager(RempartPaths.ExclusionsFile))
+        {
+            Yara = YaraEngine.LoadFromDirectories(new[] { staging, RempartPaths.Signatures, RempartPaths.Rules, RempartPaths.BundledSignatures }),
+            Brain = Scanner.Brain,
+            Immune = Scanner.Immune,
+            Hold = Scanner.Hold
+        };
+
+        var o = ScanOptions.FromSettings(Settings, useCache: false);
+        var options = new ScanOptions
+        {
+            MaliciousThreshold = o.MaliciousThreshold, SuspiciousThreshold = o.SuspiciousThreshold, ScanArchives = o.ScanArchives,
+            MaxFileSizeBytes = o.MaxFileSizeBytes, UseCache = false, UseBrain = o.UseBrain, LowPriorityIo = true
+        };
+
+        var current = Scanner.Hold.State;
+        var pending = new HashSet<string>(current.Pending.Select(p => p.Path), StringComparer.OrdinalIgnoreCase);
+        var gate = RuleGate.Run(Scanner, after, options, RuleGate.CandidateFiles(), pending, n =>
+        {
+            _signatureUpdateMessage = $"Contrôle des nouvelles règles sur les fichiers de ce PC : {n:N0} fichiers vérifiés…";
+            NotifyStatusChanged();
+        }, CancellationToken.None);
+
+        var state = new RuleHoldState
+        {
+            CheckedUtc = DateTime.UtcNow, FilesChecked = gate.FilesChecked, Complete = gate.Complete,
+            Pending = current.Pending.Concat(gate.Held).ToList(), Trusted = current.Trusted
+        };
+        ApplyRuleHold(state);
+        int rules = gate.Held.SelectMany(h => h.Rules).Distinct(StringComparer.Ordinal).Count();
+        _log.LogInformation("Contrôle local des règles : {Files} fichiers en {Seconds} s, {Held} fichier(s) retenus, {Rules} règle(s) en observation",
+            gate.FilesChecked, (int)sw.Elapsed.TotalSeconds, gate.Held.Count, rules);
+
+        string limit = gate.Complete ? "" : " (contrôle arrêté avant la fin : limite de durée ou de nombre de fichiers)";
+        if (gate.Held.Count == 0)
+        {
+            return $"Contrôle sur ce PC : {gate.FilesChecked:N0} fichiers vérifiés, aucune règle nouvelle ne les fait alerter{limit}.";
+        }
+
+        Activity.Publish(new ActivityEvent
+        {
+            Kind = ActivityKind.System,
+            Severity = Severity.Medium,
+            Title = "Nouvelles règles en observation",
+            Detail = $"{gate.Held.Count} fichier(s) de ce PC n'alertent qu'avec les nouvelles règles : {rules} règle(s) peuvent alerter, " +
+                     "pas mettre en quarantaine, jusqu'à votre décision (Paramètres > Base de signatures)."
+        });
+        return $"Contrôle sur ce PC : {gate.FilesChecked:N0} fichiers vérifiés ; {gate.Held.Count} fichier(s) n'alertent qu'avec les nouvelles " +
+               $"règles : {rules} règle(s) en observation jusqu'à votre décision{limit}.";
+    }
+
+    /// <summary>Enregistre l'état du contrôle local et l'applique au moteur et aux sentinelles.</summary>
+    private void ApplyRuleHold(RuleHoldState state)
+    {
+        lock (_holdLock)
+        {
+            RuleHold.Save(RempartPaths.RuleHoldFile, state);
+            Scanner.Hold = new RuleHold(state);
+        }
+
+        Sentinels.PushHolds();
+        NotifyStatusChanged();
+    }
+
+    /// <summary>Le paquet contrôlé remplace les signatures en service.</summary>
+    private static void InstallStagedSignatures(string staging)
+    {
+        if (!Directory.Exists(staging))
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(RempartPaths.Signatures);
+        foreach (string file in Directory.GetFiles(staging))
+        {
+            File.Move(file, Path.Combine(RempartPaths.Signatures, Path.GetFileName(file)), overwrite: true);
+        }
+
+        TryDeleteDirectory(staging);
+    }
+
+    private static void TryDeleteDirectory(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Décision de l'utilisateur sur un fichier retenu : confiance (ce fichier, par son empreinte, pour ces règles seulement)
+    /// ou menace (mise en quarantaine). Les règles sortent d'observation quand plus aucun fichier n'attend pour elles.
+    /// </summary>
+    private void DecideHeldFile(RuleHoldDecisionRequest req)
+    {
+        HeldFile? file;
+        lock (_holdLock)
+        {
+            var state = Scanner.Hold.State;
+            file = state.Pending.FirstOrDefault(p => p.Path.Equals(req.Path, StringComparison.OrdinalIgnoreCase) &&
+                                                     p.Sha256.Equals(req.Sha256, StringComparison.OrdinalIgnoreCase));
+            if (file is null)
+            {
+                throw new InvalidOperationException("Ce fichier n'attend plus de décision.");
+            }
+
+            var next = new RuleHoldState
+            {
+                CheckedUtc = state.CheckedUtc, FilesChecked = state.FilesChecked, Complete = state.Complete,
+                Pending = state.Pending.Where(p => !ReferenceEquals(p, file)).ToList(), Trusted = new List<TrustedRuleFile>(state.Trusted)
+            };
+            if (req.Trust)
+            {
+                foreach (string rule in file.Rules)
+                {
+                    next.Trusted.Add(new TrustedRuleFile { Sha256 = file.Sha256, Rule = rule, Path = file.Path, AddedUtc = DateTime.UtcNow });
+                }
+            }
+
+            ApplyRuleHold(next);
+        }
+
+        if (!req.Trust && File.Exists(file.Path))
+        {
+            QuarantineByUser(file.Path);
+        }
+        else
+        {
+            Activity.Publish(new ActivityEvent
+            {
+                Kind = ActivityKind.System,
+                Severity = Severity.Low,
+                Title = req.Trust ? $"Fichier approuvé : {Path.GetFileName(file.Path)}" : $"Fichier introuvable : {Path.GetFileName(file.Path)}",
+                Detail = req.Trust
+                    ? $"Les règles {string.Join(", ", file.Rules.Select(r => r.Replace("YARA.", "")))} ne comptent plus pour ce fichier précis (même empreinte) ; elles restent actives pour tous les autres."
+                    : "Le fichier n'existe plus : aucune mise en quarantaine.",
+                Path = file.Path
+            });
+        }
+    }
+
+    private QuarantineItem QuarantineByUser(string path)
+    {
+        var scan = Scanner.ScanFile(path, ScanOptions.FromSettings(Settings, useCache: false));
+        foreach (var proc in Processes.ByImage(path).Where(p => !Processes.IsCritical(p)))
+        {
+            Response.TerminateTree(proc, "Mise en quarantaine demandée");
+        }
+
+        var item = Quarantine.Quarantine(path, scan.ThreatName ?? "Rempart:User/ManualQuarantine",
+            scan.Category == ThreatCategory.None ? ThreatCategory.Heuristic : scan.Category, scan.Score, "Décision de l'utilisateur", scan.Sha256);
+        Activity.Publish(new ActivityEvent
+        {
+            Kind = ActivityKind.Quarantine,
+            Severity = Severity.Medium,
+            Title = $"Mis en quarantaine : {Path.GetFileName(path)}",
+            Path = path,
+            Action = ActionTaken.Quarantined,
+            ThreatName = item.ThreatName
+        });
+        return item;
+    }
+
+    private RuleHoldInfo GetRuleHoldInfo()
+    {
+        var hold = Scanner.Hold;
+        var s = hold.State;
+        return new RuleHoldInfo
+        {
+            CheckedUtc = s.CheckedUtc, FilesChecked = s.FilesChecked, Complete = s.Complete, HeldRuleCount = hold.HeldRuleCount,
+            PendingCount = s.Pending.Count, TrustedCount = s.Trusted.Count, Pending = s.Pending.Take(30).ToList()
+        };
     }
 
     private void StoreAbuseChKey(string key)
@@ -768,6 +1028,7 @@ public sealed class ProtectionEngine : IDisposable
             SignatureUpdateRunning = Volatile.Read(ref _signatureUpdateRunning) == 1,
             SignatureUpdateMessage = _signatureUpdateMessage,
             HasAbuseChKey = File.Exists(RempartPaths.AbuseChKeyFile),
+            RuleHold = GetRuleHoldInfo(),
             DriverConnected = Driver?.Connected == true,
             DriverStatus = Driver?.StatusText ?? "Pilote noyau non utilisé (mode non élevé)",
             QuarantineCount = Quarantine.Count,
@@ -1066,27 +1327,7 @@ public sealed class ProtectionEngine : IDisposable
             }
 
             case IpcCommands.QuarantineFile:
-            {
-                var req = Require<PathRequest>(data);
-                var scan = Scanner.ScanFile(req.Path, ScanOptions.FromSettings(Settings, useCache: false));
-                foreach (var proc in Processes.ByImage(req.Path).Where(p => !Processes.IsCritical(p)))
-                {
-                    Response.TerminateTree(proc, "Mise en quarantaine demandée");
-                }
-
-                var item = Quarantine.Quarantine(req.Path, scan.ThreatName ?? "Rempart:User/ManualQuarantine",
-                    scan.Category == ThreatCategory.None ? ThreatCategory.Heuristic : scan.Category, scan.Score, "Décision de l'utilisateur", scan.Sha256);
-                Activity.Publish(new ActivityEvent
-                {
-                    Kind = ActivityKind.Quarantine,
-                    Severity = Severity.Medium,
-                    Title = $"Mis en quarantaine : {Path.GetFileName(req.Path)}",
-                    Path = req.Path,
-                    Action = ActionTaken.Quarantined,
-                    ThreatName = item.ThreatName
-                });
-                return item;
-            }
+                return QuarantineByUser(Require<PathRequest>(data).Path);
 
             case IpcCommands.ExclusionsList:
                 return Exclusions.List();
@@ -1287,6 +1528,10 @@ public sealed class ProtectionEngine : IDisposable
 
             case IpcCommands.SignaturesReload:
                 ReloadSignatures();
+                return GetStatus();
+
+            case IpcCommands.SignaturesHoldDecide:
+                DecideHeldFile(Require<RuleHoldDecisionRequest>(data));
                 return GetStatus();
 
             default:

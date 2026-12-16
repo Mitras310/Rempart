@@ -66,6 +66,9 @@ public sealed class ScanResult
     /// <summary>Verdict retenu sous la quarantaine faute d'un second indice indépendant (témoin unique).</summary>
     public bool AwaitsWitness { get; set; }
 
+    /// <summary>Verdict retenu sous la quarantaine parce qu'il ne tient qu'à des règles téléchargées en observation.</summary>
+    public bool RuleHeld { get; set; }
+
     /// <summary>Probabilité « malveillant » donnée par le cerveau (programmes seulement ; null s'il n'a pas jugé le fichier).</summary>
     public double? BrainProbability { get; set; }
 

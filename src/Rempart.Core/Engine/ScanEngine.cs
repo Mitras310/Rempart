@@ -122,6 +122,22 @@ public sealed class ScanEngine
         }
     }
 
+    private RuleHold _hold = RuleHold.None;
+
+    /// <summary>
+    /// Contrôle local des règles téléchargées : règles en observation (alerte, jamais quarantaine à elles seules) et
+    /// fichiers auxquels l'utilisateur a fait confiance pour une règle précise.
+    /// </summary>
+    public RuleHold Hold
+    {
+        get => _hold;
+        set
+        {
+            _hold = value;
+            ClearCache();
+        }
+    }
+
     public TrustVerifier Trust { get; }
     public ExclusionManager Exclusions { get; }
     public long FilesScanned => Interlocked.Read(ref _filesScanned);
@@ -936,6 +952,14 @@ public sealed class ScanEngine
                 "Signature numérique invalide : " + (trust.Detail ?? "fichier altéré")));
         }
 
+        // Contrôle local des règles téléchargées : une règle à laquelle l'utilisateur a fait confiance pour CE fichier ne compte
+        // pas pour lui (elle reste active pour tous les autres).
+        var hold = Hold;
+        if (!hold.IsEmpty && result.Sha256 is { Length: > 0 } sha)
+        {
+            findings.RemoveAll(f => RuleHold.IsYaraRule(f.RuleId) && hold.IsTrusted(sha, f.RuleId));
+        }
+
         // Centre de décision : un témoin unique (avis du modèle de détection…) alerte, mais ne fait pas mettre en quarantaine
         // sans un second indice indépendant.
         bool lone = DecisionCenter.IsLoneWitness(findings);
@@ -953,9 +977,15 @@ public sealed class ScanEngine
         int definitive = findings.Where(IsDefinitive).Select(f => f.Score).DefaultIfEmpty(0).Max();
         // Règles YARA : la plus forte compte entièrement, chaque règle supplémentaire n'ajoute que 10 points (20 au plus) —
         // plusieurs règles « avertissement » qui se recoupent ne doivent pas suffire, à elles seules, à mettre un fichier en quarantaine.
-        var yaraScores = findings.Where(f => IsYara(f) && !IsDefinitive(f)).Select(f => f.Score).OrderByDescending(s => s).ToList();
-        int yara = yaraScores.Count == 0 ? 0 : yaraScores[0] + Math.Min(20, 10 * (yaraScores.Count - 1));
-        int heuristic = findings.Where(f => !IsDefinitive(f) && !IsYara(f)).Sum(f => f.Score) + yara;
+        int HeuristicOf(IEnumerable<ThreatFinding> source)
+        {
+            var list = source.Where(f => !IsDefinitive(f)).ToList();
+            var yaraScores = list.Where(IsYara).Select(f => f.Score).OrderByDescending(s => s).ToList();
+            int yara = yaraScores.Count == 0 ? 0 : yaraScores[0] + Math.Min(20, 10 * (yaraScores.Count - 1));
+            return list.Where(f => !IsYara(f)).Sum(f => f.Score) + yara;
+        }
+
+        int heuristic = HeuristicOf(findings);
         if (lone)
         {
             int kept = DecisionCenter.CapBelowQuarantine(definitive, heuristic, options.MaliciousThreshold);
@@ -965,6 +995,25 @@ public sealed class ScanEngine
             }
 
             heuristic = kept;
+        }
+
+        // Règles en observation : elles peuvent porter un fichier jusqu'à l'alerte, pas jusqu'à la quarantaine. Si le verdict
+        // « malveillant » ne tient qu'à elles, le total reste sous le seuil de quarantaine et la raison est dite.
+        if (hold.HeldRuleCount > 0 && definitive + heuristic >= options.MaliciousThreshold &&
+            findings.Any(f => RuleHold.IsYaraRule(f.RuleId) && hold.IsHeld(f.RuleId)) &&
+            definitive + HeuristicOf(findings.Where(f => !(RuleHold.IsYaraRule(f.RuleId) && hold.IsHeld(f.RuleId)))) < options.MaliciousThreshold)
+        {
+            heuristic = DecisionCenter.CapBelowQuarantine(definitive, heuristic, options.MaliciousThreshold);
+            result.RuleHeld = true;
+            for (int i = 0; i < findings.Count; i++)
+            {
+                var f = findings[i];
+                if (RuleHold.IsYaraRule(f.RuleId) && hold.IsHeld(f.RuleId) && !f.Description.Contains(RuleHold.Note, StringComparison.Ordinal))
+                {
+                    findings[i] = new ThreatFinding(f.RuleId, f.Name, f.Category, f.Score,
+                        (f.Description.Length > 0 ? f.Description + " · " : "") + RuleHold.Note) { NeedsWitness = f.NeedsWitness };
+                }
+            }
         }
 
         result.RawScore = Math.Min(100, definitive + heuristic);

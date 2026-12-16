@@ -429,6 +429,23 @@ public static class SnapshotRenderer
             Pump();
         }
 
+        // Contrôle local des règles téléchargées (Paramètres > Base de signatures), en français puis en anglais.
+        if (Wanted("rulehold"))
+        {
+            string start = Loc.Language, other = Loc.IsEnglish ? "fr" : "en";
+            vm.CurrentPageKey = "settings";
+            Pump();
+            ScrollTo(window, fe => fe is System.Windows.Controls.TextBlock tb &&
+                                   System.Windows.Data.BindingOperations.GetBinding(tb, System.Windows.Controls.TextBlock.TextProperty)?.Path?.Path == "SignatureSummary");
+            Pump();
+            Render(window, Path.Combine(directory, $"rulehold-settings-{start}.png"));
+            Loc.SetLanguage(other, save: false);
+            Pump();
+            Render(window, Path.Combine(directory, $"rulehold-settings-{other}.png"));
+            Loc.SetLanguage(start, save: false);
+            Pump();
+        }
+
         if (Wanted("langswitch"))
         {
             string start = Loc.Language, other = Loc.IsEnglish ? "fr" : "en";

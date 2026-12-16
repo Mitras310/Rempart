@@ -121,6 +121,17 @@ l'événement, programme, famille de menace, certitude, action effectuée et bou
 * **Aucune connexion automatique** : la base livrée fonctionne hors-ligne ; le réseau n'est utilisé que lorsque vous cliquez
   sur **Paramètres → Mettre à jour les signatures** (ou `Rempart.Service.exe --update-signatures`). Ce sont de simples
   téléchargements : aucune donnée du PC n'est envoyée.
+* **Les règles téléchargées sont contrôlées sur votre PC avant d'être adoptées.** Chaque version de Rempart doit passer le
+  contrôle des fichiers sains (~55 000 fichiers, `scripts\marge-sains.ps1`) ; les règles publiques téléchargées par
+  « Mettre à jour les signatures », elles, ne l'ont pas passé. Rempart essaie donc d'abord le nouveau paquet et l'ancien
+  sur les fichiers de ce PC où une règle YARA peut changer un verdict (fichiers non signés hors des dossiers
+  d'installation : profils des utilisateurs et ProgramData). Si un fichier n'alerte qu'avec le nouveau paquet, les règles
+  nouvelles qui ont réagi sur lui sont mises **en observation** : elles restent actives et peuvent alerter, mais jamais
+  mettre en quarantaine à elles seules, jusqu'à votre décision dans **Paramètres → Base de signatures** : faire confiance
+  à CE fichier (par son empreinte, pour ces règles seulement ; elles restent actives pour tous les autres) ou le traiter
+  comme une menace. Rien ne se décide tout seul, ni au bout d'un délai. Limites : le contrôle couvre les dossiers des
+  utilisateurs du disque système et ProgramData, s'arrête après 60 minutes ou 60 000 fichiers (l'écran le dit) et
+  utilise la sensibilité réglée à ce moment.
 * Les règles YARA sont stockées **chiffrées** (`signature-base.rybin`) : aucun texte de malware en clair sur le disque, ce qui
   évite que d'autres antivirus prennent la base de Rempart pour une menace.
 * Interpréteur YARA : chaînes texte (`ascii`, `wide`, `nocase`, `fullword`) et hexadécimales (jokers, sauts, alternatives),

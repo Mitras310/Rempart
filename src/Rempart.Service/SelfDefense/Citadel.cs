@@ -691,6 +691,7 @@ public sealed class Citadel : IDisposable
                 IpcCommands.AlertResolve => IpcProtocol.FromElement<AlertResolveRequest>(data)?.Action is "allow" or "exclude",
                 IpcCommands.SentinelsSet => IpcProtocol.FromElement<SentinelSettings>(data) is { Enabled: false },
                 IpcCommands.NetworkUnblockApp or IpcCommands.NetworkUnblockIp => true,
+                IpcCommands.SignaturesHoldDecide => IpcProtocol.FromElement<RuleHoldDecisionRequest>(data) is not { Trust: false },
                 IpcCommands.FirewallSet => IpcProtocol.FromElement<FirewallConfig>(data) is { } nextConfig && FirewallConfig.Weakens(_engine.Network.Firewall.Config, nextConfig),
                 IpcCommands.FirewallMode => IpcProtocol.FromElement<FirewallModeRequest>(data) is { } mode && mode.Mode < _engine.Network.Firewall.Config.Mode,
                 IpcCommands.FirewallAnswer => IpcProtocol.FromElement<FirewallAnswerRequest>(data)?.Policy is not (AppNetPolicy.Block or AppNetPolicy.Default),
