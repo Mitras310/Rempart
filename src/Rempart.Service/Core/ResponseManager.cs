@@ -415,12 +415,35 @@ public sealed class ResponseManager
 
             if (!proc.Suspended && !ProcessNative.IsAlive(proc.Pid))
             {
-                // Le programme a déjà pris fin : aucune décision à demander, mais le lancement suspect reste consigné
-                // (sinon il disparaîtrait du journal sans laisser de trace).
+                // Le programme a déjà pris fin : plus rien à mettre en pause. Si l'enquête concluait à la pause (pistes
+                // concordantes sur un fichier fraîchement arrivé), c'est son FICHIER qui est mis de côté à la place, en
+                // quarantaine restaurable : la décision reste à l'utilisateur, sans laisser le fichier prêt à être relancé
+                // (vu au labo le 17/12 : programme refermé aussitôt lancé, seulement consigné). Sinon, le lancement reste consigné.
+                bool isolated = false;
+                if (proc.Case is { } file && Detective.Judge(file, malicious, suspicious).Ruling >= Ruling.Pause)
+                {
+                    isolated = QuarantineImage(proc, !ProcessTracker.IsAbusable(proc.ImagePath), threatName, category, score, shield);
+                    isolated |= QuarantineSubject(proc, subjectPath ?? file.SubjectPath, threatName, category, score, shield);
+                }
+
+                if (isolated)
+                {
+                    proc.Handled = true;
+                    shield.CountThreat();
+                    _engine.RecordThreat();
+                }
+
+                var ended = isolated ? ActionTaken.Quarantined : ActionTaken.Logged;
                 Publish(ActivityKind.Detection, Severity.High, $"Lancement suspect (programme déjà terminé) : {proc.Name}",
-                    reason + " Le programme s'est terminé avant d'avoir pu être mis en pause.", proc.ImagePath, proc.Name, proc.Pid,
-                    shield.Id, ActionTaken.Logged, threatName, score);
-                return ActionTaken.Logged;
+                    reason + " Le programme s'est terminé avant d'avoir pu être mis en pause." +
+                    (isolated ? " Son fichier a été mis en quarantaine en attendant votre décision (vous pouvez le restaurer)." : ""),
+                    proc.ImagePath, proc.Name, proc.Pid, shield.Id, ended, threatName, score);
+                if (isolated)
+                {
+                    _engine.BroadcastDetection(threatName, proc.Name, "Mis en quarantaine (programme déjà terminé)");
+                }
+
+                return ended;
             }
 
             if (!proc.Suspended)
