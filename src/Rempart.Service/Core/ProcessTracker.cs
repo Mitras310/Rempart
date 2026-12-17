@@ -268,7 +268,33 @@ public sealed class ProcessTracker
         }
 
         return CriticalNames.Contains(rec.Name) && rec.ImagePath.StartsWith(_windowsDir, StringComparison.OrdinalIgnoreCase) &&
-               IsMicrosoftSigned(rec);
+               IsMicrosoftSigned(rec) || IsInstallerService(rec);
+    }
+
+    /// <summary>
+    /// Service Windows Installer (« msiexec.exe /V », lancé par services.exe) : un seul processus sert TOUTES les installations
+    /// de la machine (il ouvre chaque programme client, écrit les clés et les fichiers de chaque paquet). Le geler bloquerait
+    /// toutes les installations suivantes : ce sont les installations qu'il sert (paquet, actions personnalisées, programmes
+    /// déposés) qui sont jugées et arrêtées, jamais lui.
+    /// </summary>
+    public bool IsInstallerService(ProcessRecord rec)
+    {
+        if (!rec.Name.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) ||
+            !rec.ImagePath.StartsWith(_windowsDir, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Ligne de commande réduite à « msiexec.exe /V » (rien d'autre : « msiexec /i paquet.msi /V » reste un client), ou parent
+        // services.exe quand le parent est encore connu.
+        string command = (rec.CommandLine ?? "").Trim();
+        int end = command.StartsWith('"') ? command.IndexOf('"', 1) + 1 : command.IndexOf(' ');
+        string rest = end > 0 && end < command.Length ? command[end..].Trim() : "";
+        var parent = Get(rec.ParentPid);
+        bool service = rest.Equals("/V", StringComparison.OrdinalIgnoreCase) ||
+                       parent is not null && parent.Name.Equals("services.exe", StringComparison.OrdinalIgnoreCase) &&
+                       parent.ImagePath.StartsWith(_windowsDir, StringComparison.OrdinalIgnoreCase);
+        return service && IsMicrosoftSigned(rec);
     }
 
     public List<ProcessRecord> Descendants(int pid)

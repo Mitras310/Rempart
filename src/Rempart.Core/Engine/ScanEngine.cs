@@ -365,7 +365,8 @@ public sealed class ScanEngine
                 byte[] text = new byte[fs.Length];
                 fs.ReadExactly(text);
                 scriptText = ScriptAnalyzer.DecodeText(text);
-                findings.AddRange(ScriptAnalyzer.Analyze(scriptText, ext));
+                // Lu dans son vrai langage : un fichier de commandes Batch nommé « .ps1 » est mesuré comme du Batch.
+                findings.AddRange(ScriptAnalyzer.Analyze(scriptText, Scripts.ScriptUnfolder.EffectiveExtension(scriptText, ext)));
 
                 // Cerveau « scripts » : mêmes garde-fous que YARA (inutile là où une heuristique ne peut pas changer le verdict).
                 if (options.UseScriptBrain && ScriptBrainEnabled && YaraCanChangeVerdict(null, GetLocationTrust(full), options))
@@ -839,7 +840,7 @@ public sealed class ScanEngine
             if (data.Length <= MaxScriptBytes)
             {
                 bufferText = ScriptAnalyzer.DecodeText(data);
-                findings.AddRange(ScriptAnalyzer.Analyze(bufferText, ext.Length == 0 ? ".ps1" : ext));
+                findings.AddRange(ScriptAnalyzer.Analyze(bufferText, Scripts.ScriptUnfolder.EffectiveExtension(bufferText, ext.Length == 0 ? ".ps1" : ext)));
 
                 // Script sorti d'une archive (zip joint à un courriel...) : déplié et jugé comme un fichier. Pas pour un contenu
                 // en cours d'exécution (AMSI le montre déjà déplié).

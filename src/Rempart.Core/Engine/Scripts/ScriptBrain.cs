@@ -15,7 +15,9 @@ public enum ScriptCapability
     Hide = 16,
     Persist = 32,
     SelfCopy = 64,
-    InMemory = 128
+    InMemory = 128,
+    Unpack = 256,
+    Decode = 512
 }
 
 /// <summary>Avis du cerveau des scripts sur un fichier (constat éventuel, dépliage, capacités).</summary>
@@ -59,7 +61,8 @@ public static class ScriptBrain
             A("win32{~}_process", "create"), A("start-{~}process"), A("diagnostics.{~}process]::start"), A("invoke-{~}item"),
             A("cmd.exe /{~}c"), A("cmd /{~}c"), A("cmd /{~}k"), A("power{~}shell -"), A("power{~}shell.exe -"), A("power{~}shell \""),
             A("mshta{~} "), A("mshta{~}.exe"), A("rundll{~}32"), A("regsvr{~}32")
-        }),
+        }, new Regex(@"(?:^|[&|(]\s*)@?start\s+(?:/[a-z]+\s+)*(?:""[^""\r\n]*""\s+)?[^\s/&|=(]",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(1))),
         new(ScriptCapability.Download, new[]
         {
             A("xml{~}http", ".open"), A("winhttp{~}request"), A("net.{~}webclient"), A("download{~}string"), A("download{~}file"),
@@ -81,7 +84,7 @@ public static class ScriptBrain
         new(ScriptCapability.Hide, new[]
         {
             A("-windowstyle{~} hidden"), A("-w{~} hidden"), A("-win{~} hidden"), A("createno{~}window"), A("-window{~} hidden")
-        }, new Regex(@"\.run\s*\(?[^\r\n,]{1,4000},\s*0\s*(?:[,)]|$)|\s-w(?:i(?:n(?:d(?:o(?:w(?:s(?:t(?:y(?:le?)?)?)?)?)?)?)?)?)?\s+(?:h|1)\b",
+        }, new Regex(@"\.run\s*\(?[^\r\n,]{1,4000},\s*0\s*(?:[,)]|$)|\.run\s*\(?\s*""[^""\r\n]{0,4000}""\s*,\s*0\s*(?:[,)]|$)|(?:^|[&|(]\s*)@?start\s+(?:/[a-z]+\s+)*/min\b|\s-w(?:i(?:n(?:d(?:o(?:w(?:s(?:t(?:y(?:le?)?)?)?)?)?)?)?)?)?\s+(?:h|1)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(1))),
         new(ScriptCapability.Persist, new[]
         {
@@ -98,6 +101,17 @@ public static class ScriptBrain
             A("reflection.{~}assembly]::load"), A("assembly]::{~}load("), A("getdelegatefor{~}functionpointer"), A("virtual{~}alloc"),
             A(".entrypoint.{~}invoke"), A("[appdomain]::currentdomain.{~}load(")
         }),
+        new(ScriptCapability.Unpack, new[]
+        {
+            A("tar{~} -x"), A("tar{~} -zx"), A("tar{~}.exe -x"), A("tar{~} x"), A("tar{~}.exe x"), A("expand-{~}archive"),
+            A("extractto{~}directory"), A("extrac{~}32"), A("copy{~}here"), A("unzip{~} ")
+        }, new Regex(@"\b7z[ar]?(?:\.exe)?\s+[ex]\s|\bexpand(?:\.exe)?\s+[^\r\n]{0,200}\s-f:",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))),
+        new(ScriptCapability.Decode, new[]
+        {
+            A("bin.{~}base64"), A("frombase64{~}string"), A("cert{~}util", "-decode"), A("atob{~}("), A("base64{~}decode"),
+            A("base64{~}_decode"), A("decode{~}base64")
+        }),
     };
 
     private static readonly (ScriptCapability Capability, string French)[] Labels =
@@ -109,8 +123,42 @@ public static class ScriptBrain
         (ScriptCapability.InMemory, "charge un programme directement en mémoire"),
         (ScriptCapability.Hide, "travaille sans fenêtre"),
         (ScriptCapability.Persist, "s'inscrit au démarrage de Windows"),
-        (ScriptCapability.SelfCopy, "se recopie")
+        (ScriptCapability.SelfCopy, "se recopie"),
+        (ScriptCapability.Unpack, "décompresse une archive"),
+        (ScriptCapability.Decode, "décode un contenu encodé")
     };
+
+    /// <summary>Dossiers de l'utilisateur où un script dépose ce qu'il apporte (là où un programme s'installe sans droits).</summary>
+    private static readonly string[] UserFolders =
+    {
+        "%appdata%", "%localappdata%", "%temp%", "%tmp%", "%public%", "%programdata%", "%userprofile%", "shell folders", "$env:appdata",
+        "$env:localappdata", "$env:temp", "$env:tmp", "$env:public", "$env:programdata", "$env:userprofile", "gettemppath", "getfolderpath",
+        "expandenvironmentstrings", "specialfolders", "\\appdata\\", "\\users\\public\\", "\\programdata\\"
+    };
+
+    /// <summary>Le script vise-t-il un dossier de l'utilisateur (AppData, Temp, Public…) ?</summary>
+    internal static bool TargetsUserFolder(string lowerText) => UserFolders.Any(f => lowerText.Contains(f, StringComparison.Ordinal));
+
+    /// <summary>Plus longue suite de caractères Base64 du texte (gros contenu encodé transporté par le script).</summary>
+    internal static int LongestBase64Run(string text)
+    {
+        int best = 0;
+        int run = 0;
+        foreach (char c in text)
+        {
+            if (c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '+' or '/' or '=')
+            {
+                run++;
+            }
+            else
+            {
+                best = Math.Max(best, run);
+                run = 0;
+            }
+        }
+
+        return Math.Max(best, run);
+    }
 
     private static readonly HashSet<string> WeakTechniques = new(StringComparer.Ordinal)
     {
@@ -201,21 +249,29 @@ public static class ScriptBrain
         // Un JScript qui n'utilise aucun objet de Windows Script Host, même une fois déplié, ne peut rien faire sur Windows
         // (bibliothèque web minifiée sans marque reconnaissable) : seuls ses programmes cachés sont jugés.
         bool host = language != ScriptLanguage.JScript || ran || ScriptUnfolder.HasWshObjects(text) || ScriptUnfolder.HasWshObjects(revealedText);
+        var context = new Context(Math.Max(LongestBase64Run(text), unfold.Steps > 0 ? LongestBase64Run(unfold.Normalized) : 0),
+            TargetsUserFolder(raw) || TargetsUserFolder(revealedText));
         return new ScriptOpinion
         {
             Unfold = unfold,
             Capabilities = all,
             Hidden = hidden,
             Emulation = emulation,
-            Finding = Judge(unfold, language, all, hidden, host, emulation)
+            Finding = Judge(unfold, language, all, hidden, host, emulation, context)
         };
     }
 
     /// <summary>Repères du faux PC du bac à sable : les retrouver dans ce que le script envoie, c'est le voir décrire le PC.</summary>
     private static readonly string[] FakePcMarks = { "desktop-7q2m4kd", "7q2m4kd", "1784342095", "optiplex", "windows 11 pro", "3c:7c:3f:12:9a:4e" };
 
+    /// <summary>Repères du texte entier : plus gros contenu Base64 transporté, dossier de l'utilisateur visé.</summary>
+    private readonly record struct Context(int Base64Run, bool UserFolder);
+
+    /// <summary>Contenu encodé assez gros pour être un programme ou un script complet (et non une icône ou une clé).</summary>
+    private const int CarriedPayloadChars = 4000;
+
     private static ThreatFinding? Judge(UnfoldResult unfold, ScriptLanguage lang, ScriptCapability all, ScriptCapability hidden, bool host,
-        EmulationEvidence? emulation)
+        EmulationEvidence? emulation, Context context)
     {
         bool wsh = lang == ScriptLanguage.VBScript || (lang == ScriptLanguage.JScript && host);
         bool ps = lang is ScriptLanguage.PowerShell or ScriptLanguage.Unknown;
@@ -331,6 +387,30 @@ public static class ScriptBrain
         if (wsh && unfold.Padding && acts)
         {
             Consider(45, "Rempart:Script/Padded", "script gonflé de code inutile", ThreatCategory.Script);
+        }
+
+        // Script qui transporte un gros contenu encodé, le décode, l'enregistre ou le charge, puis l'exécute : le contenu
+        // peut être chiffré (illisible pour l'analyse), le geste, lui, est celui d'un déposeur.
+        if ((wsh || ps || batch) && context.Base64Run >= CarriedPayloadChars && all.HasFlag(ScriptCapability.Decode) &&
+            (all & (ScriptCapability.WriteFile | ScriptCapability.InMemory)) != 0 &&
+            (all & (ScriptCapability.Launch | ScriptCapability.InMemory | ScriptCapability.DynamicCode)) != 0)
+        {
+            Consider(75, "Rempart:Script/Dropper", "transporte un gros contenu encodé, le décode puis l'enregistre ou l'exécute", ThreatCategory.Dropper);
+        }
+
+        // Télécharge une archive, la décompresse puis lance ce qu'elle contient, dans un dossier de l'utilisateur ou sans
+        // fenêtre : déposeur en clair (procédé des fausses vérifications et des faux correctifs). PowerShell seulement s'il
+        // se cache ou s'inscrit au démarrage (les scripts d'installation ordinaires téléchargent et décompressent aussi).
+        bool covert = (all & (ScriptCapability.Hide | ScriptCapability.Persist | ScriptCapability.SelfCopy)) != 0;
+        if (all.HasFlag(ScriptCapability.Download | ScriptCapability.Unpack | ScriptCapability.Launch) &&
+            ((wsh || batch) && (covert || context.UserFolder) || ps && covert))
+        {
+            Consider(70, "Rempart:Script/Downloader", "télécharge une archive, la décompresse puis lance son contenu", ThreatCategory.Downloader);
+        }
+
+        if (batch && all.HasFlag(ScriptCapability.Launch | ScriptCapability.Download) && (covert || context.UserFolder))
+        {
+            Consider(50, "Rempart:Script/Downloader", "télécharge puis lance", ThreatCategory.Downloader);
         }
 
         if (score == 0)

@@ -76,22 +76,75 @@ public static partial class ScriptUnfolder
     public const string TCarets = "caractères d'échappement insérés dans les commandes";
     public const string TPadding = "rembourrage (code inutile en masse)";
     public const string TFormat = "texte réordonné";
+    public const string TStride = "texte gardé un caractère sur plusieurs";
 
     private static string U(string masked) => masked.Replace("{~}", "", StringComparison.Ordinal);
 
     // ------------------------------------------------------------------ Langage
 
-    public static ScriptLanguage Detect(string text, string extension) => extension.ToLowerInvariant() switch
+    public static ScriptLanguage Detect(string text, string extension)
     {
-        ".ps1" or ".psm1" or ".psd1" => ScriptLanguage.PowerShell,
-        ".vbs" or ".vbe" => ScriptLanguage.VBScript,
-        ".bat" or ".cmd" => ScriptLanguage.Batch,
-        ".mjs" or ".cjs" => ScriptLanguage.WebScript,
-        ".js" or ".jse" => LooksLikeWebScript(text) ? ScriptLanguage.WebScript : ScriptLanguage.JScript,
-        ".hta" or ".wsf" or ".wsh" or ".sct" => ScriptLanguage.JScript,
-        ".html" or ".htm" or ".svg" => ScriptLanguage.WebScript,
-        _ => Guess(text, ScriptLanguage.Unknown)
+        var language = extension.ToLowerInvariant() switch
+        {
+            ".ps1" or ".psm1" or ".psd1" => ScriptLanguage.PowerShell,
+            ".vbs" or ".vbe" => ScriptLanguage.VBScript,
+            ".bat" or ".cmd" => ScriptLanguage.Batch,
+            ".mjs" or ".cjs" => ScriptLanguage.WebScript,
+            ".js" or ".jse" => LooksLikeWebScript(text) ? ScriptLanguage.WebScript : ScriptLanguage.JScript,
+            ".hta" or ".wsf" or ".wsh" or ".sct" => ScriptLanguage.JScript,
+            ".html" or ".htm" or ".svg" => ScriptLanguage.WebScript,
+            _ => Guess(text, ScriptLanguage.Unknown)
+        };
+
+        // Le contenu l'emporte sur le nom quand il est sans équivoque : un fichier de commandes Batch nommé « .ps1 » (mauvais
+        // type annoncé, fichier à renommer) reste un fichier de commandes Batch, et c'est comme tel qu'il faut le lire.
+        return language is ScriptLanguage.PowerShell or ScriptLanguage.Unknown && LooksLikeBatch(text) ? ScriptLanguage.Batch : language;
+    }
+
+    /// <summary>Extension sous laquelle lire un script : celle de son vrai langage quand le contenu contredit le nom.</summary>
+    public static string EffectiveExtension(string text, string extension)
+    {
+        string ext = extension.ToLowerInvariant();
+        return ext is ".ps1" or ".psm1" or ".psd1" or "" or ".txt" && LooksLikeBatch(text) ? ".bat" : ext;
+    }
+
+    private static readonly string[] BatchMarkers =
+    {
+        "exit /b", "goto :", "if errorlevel", "%~dp0", "%~f0", "%~nx0", "%~n0", "setlocal", "cd /d ", "if not exist ", "if exist ",
+        "@echo", "enabledelayedexpansion", " nul", "^|", "\r\nset ", "\nset ", "\r\n:", "\n:", "%errorlevel%"
     };
+
+    [GeneratedRegex(@"%%[a-z]\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BatchLoopVariable();
+
+    /// <summary>
+    /// Fichier de commandes Batch reconnaissable : « @echo off » sur sa première ligne utile, ou au moins trois tournures propres
+    /// à Batch (« exit /b », « %%a », « if errorlevel »…) dans un texte où PowerShell n'a presque pas de variables.
+    /// </summary>
+    public static bool LooksLikeBatch(string text)
+    {
+        string head = text.Length > 64_000 ? text[..64_000] : text;
+        string first = "";
+        foreach (string line in head.Split('\n', 64))
+        {
+            string t = line.Trim().TrimStart('﻿');
+            if (t.Length > 0)
+            {
+                first = t.ToLowerInvariant();
+                break;
+            }
+        }
+
+        if (first.StartsWith("@echo off", StringComparison.Ordinal) || first.StartsWith("@echo on", StringComparison.Ordinal) ||
+            first is "echo off" or "@setlocal" || first.StartsWith("@setlocal ", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        string lower = head.ToLowerInvariant();
+        int markers = BatchMarkers.Count(m => lower.Contains(m, StringComparison.Ordinal)) + (BatchLoopVariable().IsMatch(head) ? 2 : 0);
+        return markers >= 3 && Count(lower, "$") < 4;
+    }
 
     /// <summary>
     /// Objets de Windows Script Host, en mot entier (« pwsh.exe » n'est pas « WSH. ») ; GetObject et CreateObject seulement avec
@@ -273,6 +326,7 @@ public static partial class ScriptUnfolder
         public int FragmentVariables;
         public int BatchExpansions;
         public int Carets;
+        public int Strides;
         public readonly HashSet<string> Seen = new(StringComparer.Ordinal);
 
         public bool OutOfTime => Clock.Elapsed > TotalBudget;
@@ -323,6 +377,11 @@ public static partial class ScriptUnfolder
             if (Carets >= 12)
             {
                 t.Add(TCarets);
+            }
+
+            if (Strides > 0)
+            {
+                t.Add(TStride);
             }
 
             if (Result.Padding)
@@ -399,9 +458,18 @@ public static partial class ScriptUnfolder
             _ => JsTransforms.Value
         };
 
+        // Fonctions maison qui ne gardent qu'un caractère sur N de leur argument : leurs appels sont décodés à chaque tour.
+        var strides = language == ScriptLanguage.PowerShell ? FindStrideDecoders(code) : null;
+        string Step(string c)
+        {
+            c = Apply(Strided(c, ctx, strides), ctx, transforms);
+            string again = Strided(c, ctx, strides);
+            return ReferenceEquals(again, c) ? c : Apply(again, ctx, transforms);
+        }
+
         try
         {
-            code = Apply(code, ctx, transforms);
+            code = Step(code);
             for (int round = 0; round < 3 && !ctx.Exhausted && !run.OutOfTime; round++)
             {
                 string next = Propagate(code, ctx, language);
@@ -410,7 +478,7 @@ public static partial class ScriptUnfolder
                     break;
                 }
 
-                code = Apply(next, ctx, transforms);
+                code = Step(next);
             }
         }
         catch (RegexMatchTimeoutException)
@@ -1804,6 +1872,206 @@ public static partial class ScriptUnfolder
         }
     }
 
+    // ------------------------------------------------------------------ Décodeurs « un caractère sur N »
+
+    /// <summary>Fonction PowerShell maison qui garde un caractère sur <see cref="Step"/> de son argument, à partir de <see cref="Start"/>.</summary>
+    internal readonly record struct StrideDecoder(string Name, int Start, int Step);
+
+    [GeneratedRegex(@"\bfunction\s+(?<name>[\w-]{1,64})\s*(?:\((?<params>[^()]{0,300})\))?\s*\{", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PsFunctionHead();
+
+    [GeneratedRegex(@"\$(?<p>[\w:]{1,64})", RegexOptions.CultureInvariant)]
+    private static partial Regex PsVariableName();
+
+    [GeneratedRegex(@"\bparam\s*\(\s*(?:\[[^\]]{1,60}\]\s*)*\$(?<p>\w{1,64})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex PsParamBlock();
+
+    private const int MaxStrideDecoders = 8;
+
+    /// <summary>
+    /// Fonctions PowerShell qui reconstituent un texte en ne gardant qu'un caractère sur N de leur argument (« $r += $s[$i] ;
+    /// $i += 5 », « $s.Substring($i, 1) ») : procédé des chargeurs GuLoader et Remcos, où chaque mot utile est noyé dans des
+    /// lettres parasites. Le départ et le pas sont lus dans la fonction (nombres, ou variable qui en reçoit un).
+    /// </summary>
+    internal static List<StrideDecoder> FindStrideDecoders(string code)
+    {
+        var found = new List<StrideDecoder>();
+        try
+        {
+            foreach (Match head in PsFunctionHead().Matches(code.Length > 4_000_000 ? code[..4_000_000] : code))
+            {
+                if (found.Count >= MaxStrideDecoders)
+                {
+                    break;
+                }
+
+                string? body = Braced(code, head.Index + head.Length - 1, 6000);
+                if (body is null)
+                {
+                    continue;
+                }
+
+                var parameter = PsVariableName().Match(head.Groups["params"].Value);
+                string? name = parameter.Success ? parameter.Groups["p"].Value : PsParamBlock().Match(body) is { Success: true } block ? block.Groups["p"].Value : null;
+                if (name is not null && StrideOf(body, name) is { } stride)
+                {
+                    found.Add(new StrideDecoder(head.Groups["name"].Value, stride.Start, stride.Step));
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // texte trop tortueux : pas de décodeur reconnu
+        }
+
+        return found;
+    }
+
+    /// <summary>Contenu entre l'accolade ouvrante à <paramref name="open"/> et sa fermante (au plus <paramref name="max"/> caractères).</summary>
+    private static string? Braced(string code, int open, int max)
+    {
+        if (open < 0 || open >= code.Length || code[open] != '{')
+        {
+            return null;
+        }
+
+        int depth = 0;
+        for (int i = open; i < code.Length && i - open <= max; i++)
+        {
+            if (code[i] == '{')
+            {
+                depth++;
+            }
+            else if (code[i] == '}' && --depth == 0)
+            {
+                return code[(open + 1)..i];
+            }
+        }
+
+        return null;
+    }
+
+    private static (int Start, int Step)? StrideOf(string body, string parameter)
+    {
+        string p = Regex.Escape(parameter);
+        // Le caractère lu à la position de l'index, ajouté au résultat.
+        var read = Regex.Match(body, @"(?:\+=|\+)\s*(?:\[char\]\s*)?\$" + p + @"\s*(?:\[\s*\$(?<i>\w{1,64})\s*\]|\.\s*(?:substring|chars)\s*\(\s*\$(?<i>\w{1,64})\s*(?:,\s*1\s*)?\))",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+        if (!read.Success)
+        {
+            return null;
+        }
+
+        string i = Regex.Escape(read.Groups["i"].Value);
+        int? Number(string? variableOrNumber)
+        {
+            if (variableOrNumber is null)
+            {
+                return null;
+            }
+
+            if (int.TryParse(variableOrNumber, NumberStyles.None, CultureInfo.InvariantCulture, out int n))
+            {
+                return n;
+            }
+
+            var assigned = Regex.Match(body, @"\$" + Regex.Escape(variableOrNumber) + @"\s*=\s*(?<n>\d{1,4})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+            return assigned.Success ? int.Parse(assigned.Groups["n"].Value, CultureInfo.InvariantCulture) : null;
+        }
+
+        var step = Regex.Match(body, @"\$" + i + @"\s*(?:\+=|=\s*\$" + i + @"\s*\+)\s*(?:(?<n>\d{1,3})\b|\$(?<v>\w{1,64}))",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+        var start = Regex.Match(body, @"\$" + i + @"\s*=\s*(?:(?<n>\d{1,4})\b|\$(?<v>(?!" + i + @"\b)\w{1,64})\s*(?:[;})\r\n]|$))",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+        int? by = step.Success ? Number(step.Groups["n"].Success ? step.Groups["n"].Value : step.Groups["v"].Value) : null;
+        int? from = start.Success ? Number(start.Groups["n"].Success ? start.Groups["n"].Value : start.Groups["v"].Value) : null;
+        return by is >= 2 and <= 64 && from is >= 0 and <= 4096 ? (from.Value, by.Value) : null;
+    }
+
+    /// <summary>Texte gardé : un caractère sur <paramref name="step"/> à partir de <paramref name="start"/>.</summary>
+    internal static string StrideDecode(string value, int start, int step)
+    {
+        var sb = new StringBuilder(value.Length / Math.Max(1, step) + 1);
+        for (int i = start; i < value.Length; i += step)
+        {
+            sb.Append(value[i]);
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>Appels des décodeurs sur une chaîne (« Nom 'xx' », « Nom('xx') », « Nom -Param 'xx' ») remplacés par le texte décodé.</summary>
+    private static string Strided(string code, Ctx ctx, List<StrideDecoder>? decoders)
+    {
+        if (decoders is not { Count: > 0 })
+        {
+            return code;
+        }
+
+        foreach (var d in decoders)
+        {
+            if (ctx.Exhausted || ctx.Run.OutOfTime)
+            {
+                break;
+            }
+
+            var call = new Regex(@"(?<![\w$\-])" + Regex.Escape(d.Name) + @"(?:\s+(?:-\w{1,64}\s+)?\x01(?<a>\d+)\x02|\s*\(\s*\x01(?<a>\d+)\x02\s*\))",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+            code = call.Replace(code, m =>
+            {
+                string value = ctx.Get(m, "a");
+                string decoded = StrideDecode(value, d.Start, d.Step);
+                if (decoded.Length == 0 || decoded.Count(c => c >= ' ' && c < 0x7F || c is '\t' or '\r' or '\n') < decoded.Length * 0.9)
+                {
+                    return m.Value;
+                }
+
+                ctx.Run.Strides++;
+                return ctx.New(decoded) ?? m.Value;
+            });
+        }
+
+        return code;
+    }
+
+    /// <summary>
+    /// Définitions des décodeurs « un caractère sur N » d'un bloc de code PowerShell, en clair : un bloc suivant du même
+    /// programme (journal des blocs de script) appelle souvent la fonction sans la redéfinir.
+    /// </summary>
+    public static string? StrideDecoderSource(string text)
+    {
+        if (text.Length < 40 || !text.Contains("function", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder();
+        try
+        {
+            foreach (Match head in PsFunctionHead().Matches(text.Length > 4_000_000 ? text[..4_000_000] : text))
+            {
+                string? body = Braced(text, head.Index + head.Length - 1, 6000);
+                if (body is null)
+                {
+                    continue;
+                }
+
+                var parameter = PsVariableName().Match(head.Groups["params"].Value);
+                string? name = parameter.Success ? parameter.Groups["p"].Value : PsParamBlock().Match(body) is { Success: true } block ? block.Groups["p"].Value : null;
+                if (name is not null && StrideOf(body, name) is not null && sb.Length < 16_000)
+                {
+                    sb.Append(text, head.Index, head.Length).Append(body).Append("}\n");
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
+
+        return sb.Length == 0 ? null : sb.ToString();
+    }
+
     // ------------------------------------------------------------------ Batch
 
     private static readonly HashSet<string> EnvironmentNames = new(StringComparer.OrdinalIgnoreCase)
@@ -1876,6 +2144,21 @@ public static partial class ScriptUnfolder
             }
         }
 
+        // PowerShell écrit dans le fichier (« powershell -w hidden "…" ») : c'est là que les chargeurs Batch cachent leur vrai
+        // travail. Il est lu comme du PowerShell, comme l'est tout le fichier quand PowerShell relit le batch lui-même (%~f0).
+        if (depth < MaxDepth && text.Contains(U("shell"), StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (string inline in InlinePowerShell(result).Take(4))
+            {
+                AddLayer(run, inline, ScriptLanguage.PowerShell, "PowerShell écrit dans le fichier", depth);
+            }
+
+            if (SelfReadByPowerShell(text))
+            {
+                AddLayer(run, text, ScriptLanguage.PowerShell, "fichier relu par PowerShell", depth);
+            }
+        }
+
         // Charge utile en Base64 dans le fichier (certutil -decode, PowerShell -enc écrit à la main...).
         string flat = text.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
         int found = 0;
@@ -1888,6 +2171,89 @@ public static partial class ScriptUnfolder
         }
 
         return result;
+    }
+
+    private static readonly Regex PowerShellCallRegex = new(U(@"(?:^|[\s&|(""'])(?:power{~}shell|pwsh)(?:\.exe)?(?=[\s""'])(?<rest>[^\r\n]{12,})"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline, RegexBudget);
+
+    private static Regex PowerShellCall() => PowerShellCallRegex;
+
+    /// <summary>Options de PowerShell suivies d'une valeur (la valeur n'est pas la commande).</summary>
+    private static readonly string[] ValuedOptions =
+    {
+        "-w", "-wi", "-win", "-wind", "-windo", "-window", "-windows", "-windowst", "-windowsty", "-windowstyl", "-windowstyle",
+        "-ep", "-ex", "-exe", "-exec", "-execu", "-execut", "-executi", "-executio", "-execution", "-executionp", "-executionpo",
+        "-executionpol", "-executionpoli", "-executionpolic", "-executionpolicy", "-v", "-ve", "-version", "-inputformat", "-if",
+        "-outputformat", "-of", "-o", "-configurationname", "-psconsolefile", "-workingdirectory", "-wd"
+    };
+
+    /// <summary>
+    /// Scripts PowerShell écrits sur la ligne de commande de « powershell » dans un fichier batch : options sautées, script
+    /// entre guillemets rétabli (« \" » et « "" » redeviennent des guillemets). Commande encodée et fichier à lancer exclus.
+    /// </summary>
+    internal static IEnumerable<string> InlinePowerShell(string batch)
+    {
+        foreach (Match m in PowerShellCall().Matches(batch.Length > 2_000_000 ? batch[..2_000_000] : batch))
+        {
+            string rest = m.Groups["rest"].Value.Trim();
+            bool skip = false;
+            while (rest.Length > 1 && rest[0] is '-' or '/')
+            {
+                int space = rest.IndexOfAny(new[] { ' ', '\t' });
+                string option = (space < 0 ? rest : rest[..space]).ToLowerInvariant().Replace('/', '-');
+                rest = space < 0 ? "" : rest[(space + 1)..].TrimStart();
+                if (option.Length >= 2 && "-command".StartsWith(option, StringComparison.Ordinal) && option != "-")
+                {
+                    break; // la suite est le script
+                }
+
+                if ((option.Length >= 2 && "-encodedcommand".StartsWith(option, StringComparison.Ordinal) && option.StartsWith("-e", StringComparison.Ordinal) &&
+                     !option.StartsWith("-ex", StringComparison.Ordinal)) || option is "-f" or "-fi" or "-fil" or "-file")
+                {
+                    skip = true; // commande encodée (lue ailleurs) ou script dans un fichier
+                    break;
+                }
+
+                if (ValuedOptions.Contains(option))
+                {
+                    int next = rest.IndexOfAny(new[] { ' ', '\t' });
+                    rest = next < 0 ? "" : rest[(next + 1)..].TrimStart();
+                }
+            }
+
+            if (skip || rest.Length < 30)
+            {
+                continue;
+            }
+
+            if (rest[0] == '"')
+            {
+                int end = rest.LastIndexOf('"');
+                rest = end > 0 ? rest[1..end] : rest[1..];
+            }
+
+            string script = rest.Replace("\\\"", "\"", StringComparison.Ordinal).Replace("\"\"", "\"", StringComparison.Ordinal).Trim();
+            if (script.Length >= 30)
+            {
+                yield return script;
+            }
+        }
+    }
+
+    /// <summary>Batch dont PowerShell relit le propre fichier (« gc '%~f0' », ReadAllText de %~dpnx0…) pour en exécuter des lignes.</summary>
+    private static bool SelfReadByPowerShell(string text)
+    {
+        foreach (Match m in PowerShellCall().Matches(text.Length > 2_000_000 ? text[..2_000_000] : text))
+        {
+            string rest = m.Groups["rest"].Value;
+            if (rest.Contains("%~f0", StringComparison.OrdinalIgnoreCase) || rest.Contains("%~dpnx0", StringComparison.OrdinalIgnoreCase) ||
+                rest.Contains("%~dpf0", StringComparison.OrdinalIgnoreCase) || rest.Contains("%0", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string ExpandBatch(string line, Dictionary<string, string> vars, char marker, Run run)

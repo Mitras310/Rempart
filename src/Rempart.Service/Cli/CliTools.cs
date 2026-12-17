@@ -175,6 +175,109 @@ public static class CliTools
     /// Ce que le cerveau « scripts » voit dans un script : langage, procédés de camouflage, capacités (en clair / cachées),
     /// couches décodées et commandes retrouvées (extraits courts), puis le verdict complet. Le script n'est jamais exécuté.
     /// </summary>
+    /// <summary>
+    /// Ce que Rempart comprend d'un fichier, en texte (outil du labo pour les fichiers ratés : le fichier, lui, ne sort jamais
+    /// de la VM). Script : dépliage et bac à sable. Boîte (installateur, archive, image disque) : fichiers trouvés, commandes
+    /// des actions personnalisées, verdict de chaque programme ou script. Programme : avis du modèle de détection. Puis le
+    /// verdict complet et ses constats.
+    /// </summary>
+    public static int Inspect(string? path)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        if (path is null || !File.Exists(path))
+        {
+            Console.Error.WriteLine("Usage : --inspect <fichier>");
+            return 2;
+        }
+
+        static string Short(string s, int max = 200)
+        {
+            string flat = new(s.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+            return flat.Length <= max ? flat : flat[..max] + $"… ({flat.Length} caractères)";
+        }
+
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        var info = new FileInfo(path);
+        Console.WriteLine($"Fichier : {Path.GetFileName(path)} · {info.Length:N0} octets");
+        if (Rempart.Core.Engine.ScriptAnalyzer.IsScriptExtension(ext) && info.Length <= 8 * 1024 * 1024)
+        {
+            return ScriptExplain(path);
+        }
+
+        var engine = CreateEngine(quiet: true);
+        var options = new ScanOptions { UseCache = false };
+        byte[] head = new byte[Math.Min(info.Length, 64 * 1024 * 1024)];
+        using (var fs = File.OpenRead(path))
+        {
+            fs.ReadExactly(head);
+            fs.Position = 0;
+            try
+            {
+                using var box = Rempart.Core.Engine.Containers.ContainerReader.Open(fs);
+                if (box is not null)
+                {
+                    Console.WriteLine($"Boîte : {box.Format}");
+                    int shown = 0;
+                    foreach (var entry in box.Entries)
+                    {
+                        if (++shown > 150)
+                        {
+                            Console.WriteLine("  … (suite non montrée)");
+                            break;
+                        }
+
+                        string verdict = "";
+                        if (entry.Length <= 64L * 1024 * 1024)
+                        {
+                            try
+                            {
+                                var inner = engine.ScanBuffer(entry.Read(), entry.FullName, options, path, 1);
+                                var top = inner.Findings.OrderByDescending(f => f.Score).FirstOrDefault();
+                                verdict = $" → {inner.Verdict} ({inner.Score}/100){(top is null ? "" : " " + Short(top.RuleId + " " + top.Description, 160))}";
+                            }
+                            catch (Exception ex) when (ex is not OutOfMemoryException)
+                            {
+                                verdict = " → illisible : " + ex.Message;
+                            }
+                        }
+
+                        Console.WriteLine($"  {entry.Length,10:N0} {Short(entry.FullName, 120)}{verdict}");
+                    }
+
+                    if (box is Rempart.Core.Engine.Containers.ICommandContainer commands)
+                    {
+                        foreach (var command in commands.Commands.Take(40))
+                        {
+                            Console.WriteLine($"  Commande ({command.Origin}) : {Short(command.CommandLine)}");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Console.WriteLine("Boîte illisible : " + ex.Message);
+            }
+        }
+
+        if (head.Length > 2 && head[0] == (byte)'M' && head[1] == (byte)'Z' && engine.Brain.Evaluate(head) is { } brain)
+        {
+            Console.WriteLine($"Modèle de détection : probabilité {brain.Probability:P1} ({brain.Level})");
+            foreach (var reason in brain.Reasons.Take(6))
+            {
+                Console.WriteLine($"  · {Short(reason.Text, 160)} ({reason.Weight:+0.00;-0.00})");
+            }
+        }
+
+        var r = engine.ScanFile(path, options);
+        Console.WriteLine($"Verdict complet : {r.Verdict} ({r.Score}/100) {r.ThreatName}");
+        foreach (var f in r.Findings.OrderByDescending(f => f.Score).Take(16))
+        {
+            Console.WriteLine($"  · [{f.Score,3}] {f.RuleId} {Short(f.Description)}");
+        }
+
+        return 0;
+    }
+
     public static int ScriptExplain(string? path)
     {
         Console.OutputEncoding = Encoding.UTF8;

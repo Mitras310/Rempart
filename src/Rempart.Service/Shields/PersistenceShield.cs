@@ -680,6 +680,15 @@ public sealed partial class PersistenceShield : ShieldBase
         var verdict = PersistenceAnalyzer.Evaluate(change, Engine.Scanner, options, exclusions);
         var (malicious, suspicious) = Engine.Settings.Thresholds;
 
+        // Programme sans signature, arrivé d'Internet il y a moins d'un jour (marque du Web, ou déposé par une archive, un
+        // installateur ou un script venus d'Internet), qui s'inscrit au démarrage depuis un dossier de l'utilisateur : c'est le
+        // moment le plus typique d'une infection. Signalé (jamais retiré sur ce seul motif).
+        if (verdict.Score < suspicious && verdict.Target is { } fresh && verdict.TargetTrust is not (TrustLevel.Microsoft or TrustLevel.Signed) &&
+            PersistenceAnalyzer.IsUserWritable(fresh) && FreshFromInternet(fresh) is { } arrival)
+        {
+            verdict = verdict with { Score = suspicious, Reason = $"{verdict.Reason} ; {arrival}" };
+        }
+
         int writerPid = entry.FilePath is null && entry.Task is null ? FindWriter(entry.SubKey, entry.ValueName) : 0;
         var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
         string who = writer is not null ? $" par {writer.Name} (PID {writer.Pid})" : "";
@@ -772,6 +781,33 @@ public sealed partial class PersistenceShield : ShieldBase
         Publish(ActivityKind.System, Severity.Low, $"{(previous is null ? "Nouveau" : "Modifié")} au démarrage de Windows : {DisplayName(entry)}",
             $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.None, verdict.Score);
         return false;
+    }
+
+    /// <summary>Provenance récente d'un programme inscrit au démarrage, s'il vient d'arriver d'Internet (sinon null).</summary>
+    private string? FreshFromInternet(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            var now = DateTime.UtcNow;
+            if (Engine.Settings.VigilanceBrain && Engine.Vigilance.Recall(path, now) is { } lineage &&
+                now - lineage.Utc <= Rempart.Core.Engine.Investigation.Vigilance.FreshLineage)
+            {
+                return "programme " + lineage.Clue + " il y a moins d'un jour";
+            }
+
+            return Rempart.Core.Engine.ScanEngine.HasInternetZone(path) && now - File.GetCreationTimeUtc(path) <= TimeSpan.FromDays(1)
+                ? "programme venu d'Internet (marque du Web) il y a moins d'un jour"
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     private static PersistenceChange? ToChange(Entry entry, Entry? previous) => ToChangeStatic(entry, previous);

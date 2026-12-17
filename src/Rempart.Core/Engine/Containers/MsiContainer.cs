@@ -47,10 +47,25 @@ internal sealed class MsiContainer(CompoundFile cfb) : IContainer, ICommandConta
 
             var fileNames = tables?.FileNames() ?? new Dictionary<string, string>(StringComparer.Ordinal);
             var scripts = tables?.CustomActions() ?? [];
+            var propertyScripts = new List<Script>();
             _commands.Clear();
             if (tables is not null)
             {
                 _commands.AddRange(tables.Commands(fileNames));
+                // Valeurs données aux propriétés (actions « fixer une propriété », table Property) : lignes de commande que des
+                // lanceurs génériques exécuteront (WiX QuietExec…) et scripts PowerShell écrits dans l'installateur (Advanced
+                // Installer), lus comme le reste.
+                foreach (var (action, text) in tables.PropertyTexts(fileNames))
+                {
+                    if (LooksLikeCommand(text) && _commands.Count < 400)
+                    {
+                        _commands.Add(new ContainerCommand(action, ImageOf(text), text));
+                    }
+                    else if (LooksLikePowerShell(text) && propertyScripts.Count < 32)
+                    {
+                        propertyScripts.Add(new Script(action, ".ps1", false, "", text));
+                    }
+                }
             }
 
             var scriptBinaries = scripts.Where(s => s.FromBinary).ToDictionary(s => s.Source, s => s.Extension, StringComparer.Ordinal);
@@ -95,7 +110,7 @@ internal sealed class MsiContainer(CompoundFile cfb) : IContainer, ICommandConta
                 yield return new ContainerEntry(display, data.Length, () => data);
             }
 
-            foreach (var script in scripts.Where(s => !s.FromBinary && s.Text.Length > 0))
+            foreach (var script in scripts.Where(s => !s.FromBinary && s.Text.Length > 0).Concat(propertyScripts))
             {
                 byte[] text = Encoding.UTF8.GetBytes(script.Text);
                 yield return new ContainerEntry("CustomAction/" + script.Action + script.Extension, text.Length, () => text);
@@ -149,6 +164,53 @@ internal sealed class MsiContainer(CompoundFile cfb) : IContainer, ICommandConta
 
     private static char Mime(int x) =>
         x < 10 ? (char)('0' + x) : x < 36 ? (char)('A' + x - 10) : x < 62 ? (char)('a' + x - 36) : x == 62 ? '.' : '_';
+
+    private static readonly HashSet<string> Launchers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cmd.exe", "cmd", "power" + "shell.exe", "power" + "shell", "pwsh.exe", "pwsh", "mshta.exe", "mshta", "wscript.exe", "cscript.exe",
+        "rundll32.exe", "rundll32", "regsvr32.exe", "regsvr32", "certutil.exe", "bitsadmin.exe", "curl.exe", "curl", "msiexec.exe", "schtasks.exe",
+        "reg.exe", "conhost.exe", "forfiles.exe", "wmic.exe", "explorer.exe", "msbuild.exe", "installutil.exe"
+    };
+
+    /// <summary>Ligne de commande : un programme (chemin en « .exe » ou lanceur connu) suivi de ses arguments.</summary>
+    internal static bool LooksLikeCommand(string text)
+    {
+        if (text.Length < 8 || text.Length > 32768 || text.Contains('\n'))
+        {
+            return false;
+        }
+
+        string image = Path.GetFileName(ImageOf(text.Trim()).Trim('"'));
+        return Launchers.Contains(image) || image.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && text.Trim().Length > image.Length + 2;
+    }
+
+    /// <summary>Script PowerShell (plusieurs instructions avec des variables ou des commandes « Verbe-Nom »).</summary>
+    internal static bool LooksLikePowerShell(string text)
+    {
+        if (text.Length < 40)
+        {
+            return false;
+        }
+
+        int dollars = text.Count(c => c == '$');
+        int verbs = System.Text.RegularExpressions.Regex.Matches(text,
+            @"\b(?:Get|Set|New|Remove|Add|Invoke|Start|Stop|Out|Write|Copy|Move|Test|Import|Expand|Register|Join|Split|ConvertTo|ConvertFrom)-[A-Z][a-z]+",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Count;
+        return dollars >= 3 || verbs >= 2 || dollars >= 1 && verbs >= 1;
+    }
+
+    /// <summary>Programme lancé : premier élément de la ligne (entre guillemets ou jusqu'à l'espace).</summary>
+    internal static string ImageOf(string line)
+    {
+        if (line.StartsWith('"'))
+        {
+            int end = line.IndexOf('"', 1);
+            return end > 1 ? line[1..end] : line.Trim('"');
+        }
+
+        int space = line.IndexOf(' ');
+        return space > 0 ? line[..space] : line;
+    }
 
     /// <summary>Action personnalisée qui exécute un script : texte écrit dans la table, ou flux de la table Binary.</summary>
     internal sealed record Script(string Action, string Extension, bool FromBinary, string Source, string Text);
@@ -416,18 +478,42 @@ internal sealed class MsiContainer(CompoundFile cfb) : IContainer, ICommandConta
 
         private static string Quote(string path) => "\"" + path + "\"";
 
-        /// <summary>Programme lancé : premier élément de la ligne (entre guillemets ou jusqu'à l'espace).</summary>
-        private static string ImageOf(string line)
+
+        /// <summary>
+        /// Textes donnés aux propriétés : cible des actions « fixer une propriété » (type 51) et valeurs de la table Property,
+        /// variables remplacées et crochets échappés rétablis. Seuls les textes assez longs pour être une commande ou un script.
+        /// </summary>
+        public List<(string Action, string Text)> PropertyTexts(Dictionary<string, string> fileNames)
         {
-            if (line.StartsWith('"'))
+            var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+            var texts = new List<(string, string)>();
+            foreach (var row in Rows("Property"))
             {
-                int end = line.IndexOf('"', 1);
-                return end > 1 ? line[1..end] : line.Trim('"');
+                if (row.TryGetValue("Property", out string? key) && row.TryGetValue("Value", out string? value))
+                {
+                    properties[key] = value;
+                    if (value.Length >= 24 && texts.Count < 256)
+                    {
+                        texts.Add((key, value));
+                    }
+                }
             }
 
-            int space = line.IndexOf(' ');
-            return space > 0 ? line[..space] : line;
+            foreach (var row in Rows("CustomAction"))
+            {
+                if (row.TryGetValue("Type", out string? typeText) && int.TryParse(typeText, out int type) && (type & 0x3F) == 51 &&
+                    row.GetValueOrDefault("Target") is { Length: >= 24 } target && texts.Count < 512)
+                {
+                    texts.Add((row.GetValueOrDefault("Action") ?? row.GetValueOrDefault("Source") ?? "", target));
+                }
+            }
+
+            return texts.Select(t => (t.Item1, Unescape(Expand(t.Item2, properties, fileNames)))).Where(t => t.Item2.Length >= 24).ToList();
         }
+
+        /// <summary>Crochets échappés d'un texte d'installateur (« [\[] », « [\]] ») et séparateur de liste « [~] ».</summary>
+        private static string Unescape(string text) =>
+            text.Replace("[\\[]", "[", StringComparison.Ordinal).Replace("[\\]]", "]", StringComparison.Ordinal).Replace("[~]", " ", StringComparison.Ordinal);
 
         /// <summary>Actions personnalisées qui lancent un script JScript (type de base 5) ou VBScript (6).</summary>
         public List<Script> CustomActions()

@@ -59,6 +59,11 @@ if (args.Any(a => a.Equals("--script-explain", StringComparison.OrdinalIgnoreCas
     return CliTools.ScriptExplain(ArgValue("--script-explain"));
 }
 
+if (args.Any(a => a.Equals("--inspect", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.Inspect(ArgValue("--inspect"));
+}
+
 if (args.Any(a => a.Equals("--rule-gate-files", StringComparison.OrdinalIgnoreCase)))
 {
     return CliTools.RuleGateFiles();

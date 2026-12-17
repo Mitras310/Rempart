@@ -139,6 +139,22 @@
   programme qui en est né garde son dossier d'enquête ouvert même sans indice, pour qu'un comportement s'y ajoute. Le chemin
   parle aussi : pièce jointe d'un e-mail (15, comme Internet), clé USB ou disque externe (10, contexte). La provenance ne
   condamne jamais seule. Seuls les fichiers et les programmes sont observés ; rien ne quitte le PC.
+* **Lecture des scripts — ajouts du 17/12** (`Engine/Scripts/ScriptUnfolder.cs`, `ScriptBrain.cs`) : un script est lu dans
+  son vrai langage (un fichier de commandes Batch nommé « .ps1 » est lu comme du Batch) ; le PowerShell écrit sur la ligne
+  de commande d'un fichier Batch, ou le fichier entier quand PowerShell le relit (`%~f0`), est déplié comme du PowerShell ;
+  les fonctions PowerShell qui ne gardent qu'un caractère sur N de leur argument (chargeurs GuLoader, Remcos) sont
+  reconnues (départ et pas lus dans la fonction) et leurs appels décodés. Trois jugements nouveaux : télécharger une
+  archive, la décompresser puis lancer son contenu (Batch et Windows Script Host vers un dossier de l'utilisateur ou sans
+  fenêtre, PowerShell seulement s'il se cache ou s'inscrit au démarrage : 70) ; transporter un gros contenu encodé
+  (4 000 caractères Base64 au moins), le décoder puis l'enregistrer ou l'exécuter (75, même si le contenu est chiffré) ;
+  Batch qui télécharge puis lance vers un dossier de l'utilisateur ou sans fenêtre (50).
+* **Installateurs .msi** (`Engine/Containers/MsiContainer.cs`) : en plus des actions personnalisées qui lancent un
+  programme ou un script, les textes donnés aux propriétés (actions « fixer une propriété », table Property) sont lus :
+  une ligne de commande (lanceurs génériques comme WiX QuietExec) est jugée comme un lancement par msiexec, un script
+  PowerShell (Advanced Installer) comme un script. Le service Windows Installer (`msiexec.exe /V`) sert toutes les
+  installations : il n'est jamais mis en pause ni arrêté (le geler bloquait les installations suivantes) ; ce qu'il
+  inscrit au démarrage est rattaché au programme inscrit. Un programme sans signature arrivé d'Internet depuis moins d'un
+  jour (marque du Web ou lignée Vigilance) qui s'inscrit au démarrage depuis un dossier de l'utilisateur est signalé.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
@@ -211,6 +227,9 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   dossier perd sa généalogie. 7-Zip, lancé depuis le menu de l'Explorateur, ne nomme pas l'archive sur sa ligne de
   commande : Vigilance retient alors la plus récente archive venue d'Internet du dossier d'extraction. Les scripts Python ou
   AutoIt sont suivis et analysés par les règles, pas encore dépliés ni lus comme les scripts Windows.
+* **Scripts** : le décodeur « un caractère sur N » ne reconnaît que les fonctions dont le départ et le pas sont des nombres
+  écrits dans la fonction ; un contenu chiffré transporté par un script est jugé sur le geste (décoder, enregistrer,
+  lancer), jamais lu.
 * **Bac à sable des scripts** : seul JavaScript (JScript) est exécuté ; VBScript et PowerShell sont dépliés, pas exécutés. Un
   script qui attend longtemps, vérifie qu'il est dans une vraie machine ou exige une réponse précise de son serveur peut ne
   rien montrer dans le temps imparti : il reste jugé par le dépliage, les règles et le comportement au lancement.

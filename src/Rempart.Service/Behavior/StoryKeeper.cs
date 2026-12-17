@@ -124,18 +124,20 @@ public sealed class StoryKeeper : IDisposable
         }
 
         int weight = Math.Clamp(score, 10, 100);
-        if (writer is not null && writer.Pid > 4 && !_engine.Processes.IsTrustedForBehavior(writer))
+        // Le service Windows Installer écrit les inscriptions de TOUS les paquets : le maillon revient au programme inscrit.
+        bool installer = writer is not null && _engine.Processes.IsInstallerService(writer);
+        if (writer is not null && writer.Pid > 4 && !installer && !_engine.Processes.IsTrustedForBehavior(writer))
         {
             AddFact(writer, AttackStage.Persistence, weight, "AUTOSTART|" + (target ?? what), $"{writer.Name} : {what}");
             return;
         }
 
-        if (writer is null && target is not null && File.Exists(target))
+        if ((writer is null || installer) && target is not null && File.Exists(target))
         {
             foreach (var self in _engine.Processes.ByImage(target).Where(p => !_engine.Processes.IsTrustedForBehavior(p)).Take(4))
             {
                 AddFact(self, AttackStage.Persistence, Math.Max(weight, 30), "AUTOSTART|" + target,
-                    $"{self.Name} s'est inscrit lui-même au démarrage de Windows");
+                    installer ? $"{self.Name} a été inscrit au démarrage de Windows par l'installateur" : $"{self.Name} s'est inscrit lui-même au démarrage de Windows");
             }
         }
     }

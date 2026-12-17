@@ -524,6 +524,7 @@ function Write-Report {
     $r.Add('')
 
     $r.Add("DÉTAIL DE CHAQUE FICHIER : dossier details\ (un fichier par virus : événements de $measured, processus fermés).")
+    $r.Add("Pour chaque fichier raté : details\NNN-analyse.txt (ce que Rempart en a compris, en texte ; le fichier reste dans la VM).")
     $r.Add('Déroulement complet : journal.txt.')
     [IO.File]::WriteAllLines((Join-Path $script:Out 'RAPPORT.txt'), $r, (New-Object Text.UTF8Encoding($true)))
     Sync-Mirror
@@ -1106,6 +1107,23 @@ if ($script:State.Phase -eq 'lancement') {
         Save-State
         Write-Report
     }
+    # Ce que Rempart a compris de chaque fichier qu'il n'a vu ni à l'arrivée ni au lancement : son analyse détaillée, en texte
+    # (le fichier lui-même ne sort jamais de la VM), pour comprendre chaque raté au passage suivant.
+    $service = Join-Path $env:ProgramFiles 'Rempart\Rempart.Service.exe'
+    $missed = @($samples | Where-Object { ($_.Arrivee -eq 'RIEN VU' -or $_.Lance -eq 'RIEN VU') -and $_.Chemin -and (Test-Path -LiteralPath $_.Chemin) })
+    if ($missed.Count -and (Test-Path $service)) {
+        Write-Line "Analyse détaillée des $($missed.Count) fichier(s) ratés (texte seulement)…"
+        foreach ($s in $missed) {
+            $o = Join-Path $script:Out ('details\{0:000}-analyse.txt' -f [int]$s.N)
+            if (Test-Path $o) { continue }
+            try {
+                $p = Start-Process -FilePath $service -ArgumentList @('--inspect', "`"$($s.Chemin)`"") -NoNewWindow -PassThru `
+                    -RedirectStandardOutput $o -RedirectStandardError ($o + '.err')
+                if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch { } }
+            } catch { Add-Detail $s "Analyse détaillée impossible : $($_.Exception.Message)" }
+        }
+    }
+
     foreach ($s in $samples) {
         if (-not $s.LancementFait -and -not $s.Lance -and $s.Arrivee -notin 'NEUTRALISÉ', 'BLOQUÉ À L''ÉCRITURE', 'ERREUR DU LABO', 'DISPARU (sans trace de Rempart)') {
             $s.Lance = 'NON LANÇABLE ICI'
