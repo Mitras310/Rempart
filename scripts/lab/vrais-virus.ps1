@@ -21,7 +21,8 @@
   aucun réglage de Defender. Lancé par 3-mesurer-defender-seul.cmd, en repartant de l'instantané habituel avec le MÊME lot
   (retéléchargé à l'identique par 0b-retelecharger-meme-lot.cmd).
   -SansCerveaux rejoue le même lot avec Rempart dont les trois cerveaux sont éteints (modèle de détection, Dépliage des
-  scripts et Fil d'attaque, coupés à la main dans Paramètres) : ce que les cerveaux apportent, et rien d'autre. Lancé par 4-tester-sans-cerveaux.cmd.
+  scripts et Fil d'attaque, coupés à la main dans Paramètres) : ce que les cerveaux apportent, et rien d'autre. Plus de
+  lanceur dans le paquet (une série = 2 tests : Rempart avec ses cerveaux, puis Defender seul) ; l'option reste possible.
 #>
 param(
     [string]$Archive = '',
@@ -728,7 +729,7 @@ if ($Mesurer -eq 'Rempart') {
         $blocking.Add("un cerveau de Rempart est encore allumé : Rempart > Paramètres, éteins $brainNames")
     }
     elseif (-not $SansCerveaux -and -not ($brainOn -and $scriptOn -and $storyOn) -and -not $EssaiSurCePC) {
-        $blocking.Add("un cerveau de Rempart est éteint : Rempart > Paramètres, rallume $brainNames (pour la comparaison sans cerveaux : 4-tester-sans-cerveaux.cmd)")
+        $blocking.Add("un cerveau de Rempart est éteint : Rempart > Paramètres, rallume $brainNames")
     }
 }
 if ($Mesurer -eq 'Rempart' -and $settings -and $settings.responseMode -eq 'AuditOnly') { $warnings.Add('Rempart est en « surveillance seule » : il signale mais ne bloque rien (mets-le en Automatique)') }

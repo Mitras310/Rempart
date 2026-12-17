@@ -40,6 +40,9 @@ public sealed class ProcessRecord
     /// <summary>Verdict calculé par le pilote noyau AVANT le démarrage (score et menace), 0 / null s'il n'y en a pas eu.</summary>
     public int PreLaunchScore { get; set; }
     public string? PreLaunchThreat { get; set; }
+
+    /// <summary>Dossier d'enquête ouvert au lancement : rouvert si un comportement vient confirmer (ou non) les soupçons.</summary>
+    public Rempart.Core.Engine.Investigation.CaseFile? Case { get; set; }
 }
 
 /// <summary>Table des processus vivants (ETW en temps réel, ou sondage en mode dégradé) enrichie de la confiance Authenticode.</summary>

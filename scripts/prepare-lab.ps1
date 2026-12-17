@@ -560,8 +560,7 @@ New-Item -ItemType Directory -Force "$Out\VRAIS-VIRUS" | Out-Null
 foreach ($entry in @(
         @{ Name = '1-verifier-isolement.cmd'; Note = 'verifie que la VM est isolee et prete (ne lance rien)'; Args = ",'-VerifSeule'" },
         @{ Name = '2-tester-vrais-virus.cmd'; Note = 'test sur de VRAIS virus (VM isolee uniquement)'; Args = '' },
-        @{ Name = '3-mesurer-defender-seul.cmd'; Note = 'comparaison : meme lot, Microsoft Defender seul (Rempart desinstalle)'; Args = ",'-Mesurer','Defender'" },
-        @{ Name = '4-tester-sans-cerveaux.cmd'; Note = 'comparaison : meme lot, Rempart avec ses trois cerveaux eteints'; Args = ",'-SansCerveaux'" })) {
+        @{ Name = '3-mesurer-defender-seul.cmd'; Note = 'comparaison : meme lot, Microsoft Defender seul (Rempart desinstalle)'; Args = ",'-Mesurer','Defender'" })) {
     @(
         '@echo off'
         "rem Rempart - $($entry.Note), en administrateur."
@@ -573,6 +572,8 @@ foreach ($entry in @(
         "powershell -NoProfile -Command `"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\RempartLab\vrais-virus.ps1'$($entry.Args)`""
     ) | Set-Content -Path (Join-Path "$Out\VRAIS-VIRUS" $entry.Name) -Encoding ASCII
 }
+# Une serie = 2 tests (Rempart avec ses cerveaux, puis Defender seul) : l'ancien lanceur 'sans cerveaux' ne doit pas trainer.
+Remove-Item "$Out\VRAIS-VIRUS\4-tester-sans-cerveaux.cmd" -Force -ErrorAction SilentlyContinue
 
 # Telechargement des echantillons (reseau BRANCHE, avant l'instantane et l'isolement) : banc d'essai, sans droits admin.
 @(
@@ -602,7 +603,7 @@ foreach ($dir in @((Join-Path $labRoot 'archives-vrais-virus'), (Join-Path $labR
     Set-Content -Path "$Out\VRAIS-VIRUS\deja-testes.txt" -Encoding ASCII
 Write-Host "==> $($tested.Count) echantillons deja testes exclus du prochain lot" -ForegroundColor Cyan
 
-# MEME lot pour les comparaisons (Defender seul, Rempart sans cerveaux) : celui du dernier test COMPLET avec Rempart et ses
+# MEME lot pour la comparaison (Defender seul) : celui du dernier test COMPLET avec Rempart et ses
 # cerveaux (dossier vrais-virus-<date> de sortie-vrais-virus). Retelecharge a l'identique par 0b-retelecharger-meme-lot.cmd,
 # en repartant de l'instantane habituel : pas besoin d'un instantane par lot.
 $lastRun = Get-ChildItem (Join-Path $labRoot 'sortie-vrais-virus') -Directory -Filter 'vrais-virus-2*' -ErrorAction SilentlyContinue |
@@ -628,7 +629,7 @@ if ($lastRun) {
         'echo.'
         'pause'
     ) | Set-Content -Path "$Out\VRAIS-VIRUS\0b-retelecharger-meme-lot.cmd" -Encoding ASCII
-    Write-Host "==> Meme lot pour les comparaisons (Defender seul, sans cerveaux) : $($lastRun.Name), $sameCount echantillons" -ForegroundColor Cyan
+    Write-Host "==> Meme lot pour la comparaison (Defender seul) : $($lastRun.Name), $sameCount echantillons" -ForegroundColor Cyan
 }
 else {
     Write-Host "==> Aucun test complet avec Rempart dans sortie-vrais-virus : pas encore de meme lot pour les comparaisons" -ForegroundColor Yellow
@@ -681,7 +682,7 @@ C. LANCER LE TEST
     (reglage normal).
 13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il doit dire "Tout est pret".
 14. Double-clic sur C:\RempartLab\VRAIS-VIRUS\2-tester-vrais-virus.cmd, puis tape OUI.
-    Duree : environ 1 h 30 pour 80 virus. Ne reponds a AUCUNE alerte de Rempart et ne touche a rien.
+    Duree : environ 45 minutes pour 60 virus. Ne reponds a AUCUNE alerte de Rempart et ne touche a rien.
     Si la VM redemarre toute seule (un virus peut le faire) : relance 2-tester-vrais-virus.cmd, il reprend ou il en etait.
 
 D. SORTIR LES RESULTATS, PUIS NETTOYER
@@ -705,15 +706,8 @@ E. COMPARAISON HONNETE AVEC MICROSOFT DEFENDER (meme lot, memes conditions)
 25. Double-clic sur C:\RempartLab\VRAIS-VIRUS\3-mesurer-defender-seul.cmd, puis tape OUI. Ne reponds a aucune alerte.
 26. Sors les resultats et nettoie exactement comme aux etapes 15 a 17, puis dis a Claude que c'est fini.
 
-F. CE QUE LES CERVEAUX APPORTENT (meme lot, Rempart avec ses trois cerveaux eteints)
-   Le MEME lot, le meme deroulement, le meme Rempart, mais ses trois cerveaux coupes : la difference avec le test C est
-   exactement ce que les cerveaux ajoutent (ou ce qu'ils derangent).
-27. Refais les etapes 19 a 22 (instantane habituel, installation, 0b-retelecharger-meme-lot.cmd, isolement).
-28. Securite Windows : protection en temps reel Desactive (comme a l'etape 11).
-29. Rempart > Parametres : ETEINS "Detection par apprentissage automatique", "Depliage des scripts" ET
-    "Fil d'attaque". Mode Automatique, sentinelles au repos, comme a l'etape 12.
-30. Double-clic sur C:\RempartLab\VRAIS-VIRUS\4-tester-sans-cerveaux.cmd, puis tape OUI. Ne reponds a aucune alerte.
-31. Sors les resultats et nettoie exactement comme aux etapes 15 a 17, puis dis a Claude que c'est fini.
+UNE SERIE = 2 TESTS : d'abord C (Rempart avec ses cerveaux, etapes 1 a 18), puis E (Defender seul, etapes 19 a 26),
+sur le meme lot. Le lot suivant sera NEUF (jamais un virus deja teste).
 
 JAMAIS : lancer ce test sur ton vrai PC (il refuse) ; rebrancher le reseau ou un dossier partage pendant le test (il se met
 en pause) ; demarrer la VM infectee sans restaurer l'instantane.

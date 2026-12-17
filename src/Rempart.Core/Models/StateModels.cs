@@ -200,6 +200,10 @@ public sealed class StatusSnapshot
 
     /// <summary>Contrôle local des règles téléchargées : dernier contrôle et fichiers qui attendent une décision.</summary>
     public RuleHoldInfo RuleHold { get; set; } = new();
+
+    /// <summary>Mémoire du PC (cerveau 6) : programmes habituels retenus, et début de l'apprentissage (null si éteinte).</summary>
+    public int MemoryProgramCount { get; set; }
+    public DateTime? MemoryStartedUtc { get; set; }
     public bool DriverConnected { get; set; }
     public string? DriverStatus { get; set; }
     public int QuarantineCount { get; set; }
@@ -223,4 +227,7 @@ public sealed class RuleHoldInfo
 
     /// <summary>Les premiers fichiers qui attendent une décision.</summary>
     public List<Engine.HeldFile> Pending { get; set; } = new();
+
+    /// <summary>Les dernières confiances accordées (fichier + règle), pour pouvoir revenir sur une réponse.</summary>
+    public List<Engine.TrustedRuleFile> Trusted { get; set; } = new();
 }

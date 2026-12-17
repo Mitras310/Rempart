@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.Logging;
+using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Models;
 using Rempart.Service.Native;
 using Rempart.Service.Shields;
@@ -67,6 +68,33 @@ public sealed class ResponseManager
         }
     }
 
+    /// <summary>
+    /// Quarantaine du fichier en cause désigné par une enquête, quand ce n'est pas l'image du processus arrêté. Jamais un
+    /// fichier de Windows, ni un fichier signé par Microsoft.
+    /// </summary>
+    private bool QuarantineSubject(ProcessRecord proc, string? subjectPath, string threatName, ThreatCategory category, int score, ShieldBase shield)
+    {
+        if (string.IsNullOrEmpty(subjectPath) || subjectPath.Equals(proc.ImagePath, StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(subjectPath) ||
+            subjectPath.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase) ||
+            _engine.Trust.Verify(subjectPath).Level == TrustLevel.Microsoft)
+        {
+            return false;
+        }
+
+        try
+        {
+            Thread.Sleep(300); // le temps que Windows libère le fichier chargé par le processus arrêté
+            _engine.Quarantine.Quarantine(subjectPath, threatName, category, score, shield.Name, null);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Quarantaine du fichier en cause impossible : {Path}", subjectPath);
+            return false;
+        }
+    }
+
     /// <summary>Fichier détecté (temps réel, analyse, lancement). Malveillant → quarantaine ; suspect → alerte.</summary>
     public ActionTaken HandleFileThreat(ScanResult result, ShieldBase? shield, string source)
     {
@@ -75,6 +103,7 @@ public sealed class ResponseManager
             return ActionTaken.None;
         }
 
+        _engine.Memory.Forget(result.Sha256); // signalé : jamais « habituel » pour la mémoire du PC
         string fileName = Path.GetFileName(result.Path);
         if (result.Verdict == Verdict.Suspicious)
         {
@@ -154,8 +183,11 @@ public sealed class ResponseManager
     /// score ≥ seuil suspect → suspension et demande de décision (ou simple alerte).
     /// </summary>
     /// <param name="storyFact">Faux quand l'indice a déjà été décomposé pour le fil d'attaque (analyse d'un lancement).</param>
+    /// <param name="subjectPath">Fichier en cause désigné par l'enquête quand ce n'est pas l'image (bibliothèque lancée par
+    /// rundll32, script lu par un interpréteur) : mis en quarantaine avec l'arrêt.</param>
     public ActionTaken HandleProcessThreat(ProcessRecord proc, int score, string threatName, ThreatCategory category, string reason,
-        ShieldBase shield, bool quarantineImage, bool suspendOnSuspicious, bool blockNetwork = false, bool storyFact = true)
+        ShieldBase shield, bool quarantineImage, bool suspendOnSuspicious, bool blockNetwork = false, bool storyFact = true,
+        string? subjectPath = null)
     {
         if (storyFact)
         {
@@ -167,19 +199,54 @@ public sealed class ResponseManager
             return ActionTaken.None;
         }
 
+        bool allowedBefore;
         lock (proc.Sync)
         {
             if (proc.AllowedThreats.Contains(threatName))
             {
                 return ActionTaken.Allowed; // déjà autorisé par l'utilisateur pour ce programme en cours
             }
+
+            allowedBefore = proc.AllowedThreats.Count > 0;
         }
 
         var (malicious, suspicious) = _engine.Settings.Thresholds;
+
+        // Le détective rouvre le dossier ouvert au lancement : un comportement observé ensuite est un témoin de plus, d'un
+        // autre angle. Un fichier déjà soupçonné (contenu, provenance) qui passe aux actes est arrêté ; jamais si l'utilisateur
+        // a déjà laissé ce programme continuer (sa décision est respectée, le comportement reste jugé seul).
+        if (storyFact && !allowedBefore && proc.Case is { } opened && score >= Detective.LineMinimum && score < malicious)
+        {
+            // Les faits s'accumulent dans le dossier (deux comportements différents se renforcent un peu), dans une limite.
+            var augmented = opened.With(Lens.Behaviour, score, reason);
+            if (augmented.Clues.Count <= 40)
+            {
+                proc.Case = augmented;
+            }
+
+            var reopened = Detective.Judge(augmented, malicious, suspicious);
+            if (reopened.Ruling == Ruling.Stop)
+            {
+                score = malicious;
+                reason = reopened.Report;
+                quarantineImage = !ProcessTracker.IsAbusable(proc.ImagePath);
+                subjectPath ??= opened.SubjectPath;
+            }
+            else if (reopened.Ruling == Ruling.Pause && !suspendOnSuspicious)
+            {
+                score = Math.Max(score, suspicious);
+                suspendOnSuspicious = true;
+                reason = reopened.Report;
+            }
+        }
+
         if (score < suspicious)
         {
             return ActionTaken.None;
         }
+
+        // Signalé : la mémoire du PC l'oublie, il ne sera jamais « habituel ».
+        _engine.Memory.Forget(proc.ImageSha256);
 
         if (_engine.Processes.IsUserTrusted(proc, _engine.Exclusions))
         {
@@ -302,6 +369,12 @@ public sealed class ResponseManager
                 {
                     _log.LogWarning(ex, "Quarantaine de l'image impossible : {Path}", proc.ImagePath);
                 }
+            }
+
+            // Fichier en cause désigné par l'enquête (bibliothèque, script) : c'est lui le coupable, pas l'outil de Windows.
+            if (QuarantineSubject(proc, subjectPath, threatName, category, score, shield))
+            {
+                action = ActionTaken.Quarantined;
             }
 
             _engine.Alerts.RemoveForPid(proc.Pid);

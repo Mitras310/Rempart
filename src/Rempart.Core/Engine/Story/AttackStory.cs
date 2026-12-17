@@ -687,6 +687,10 @@ public static class StoryStages
         ("Sftp.", AttackStage.Exfiltration), ("Pscp.", AttackStage.Exfiltration), ("Psftp.", AttackStage.Exfiltration),
         ("Ftp.", AttackStage.Exfiltration), ("Tftp.", AttackStage.Exfiltration),
         ("Encoded", AttackStage.Execution), ("Inventory", AttackStage.Discovery),
+        // Outil de Windows qui exécute une bibliothèque ou du code désigné : c'est l'exécution, pas une livraison.
+        ("UserDll", AttackStage.Execution), ("LoadDll", AttackStage.Execution), ("LoadCode", AttackStage.Execution),
+        ("ProcessCreate", AttackStage.Execution), ("WriteAndRun", AttackStage.Execution), ("Wmic.Xsl", AttackStage.Execution),
+        ("Cmstp.", AttackStage.Execution), ("Certoc.", AttackStage.Execution),
         (".Download", AttackStage.Delivery), ("Bitsadmin", AttackStage.Delivery),
         ("RemoteControlPort", AttackStage.Control), ("Netcat", AttackStage.Control), ("Beacon", AttackStage.Control),
         (U("Command{~}Stager"), AttackStage.Control), ("Finger.", AttackStage.Control),

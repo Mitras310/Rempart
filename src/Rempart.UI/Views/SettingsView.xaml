@@ -60,6 +60,17 @@
             <GradientStop Color="#FFE35CFF" Offset="0.8333" />
             <GradientStop Color="#FFFF5C5C" Offset="1" />
         </LinearGradientBrush>
+
+        <!-- Règle téléchargée : son nom, puis ce qu'elle recherche selon sa propre description (texte de son auteur). -->
+        <DataTemplate x:Key="RuleLineTemplate">
+            <StackPanel Margin="0,2,0,0">
+                <TextBlock Style="{StaticResource Body}" TextWrapping="Wrap">
+                    <Run Text="Règle" /><Run Text=" " /><Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" />
+                </TextBlock>
+                <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="12,0,0,0"
+                           Visibility="{Binding HasDescription, Converter={StaticResource BoolToVis}}" />
+            </StackPanel>
+        </DataTemplate>
     </UserControl.Resources>
 
     <Grid>
@@ -267,8 +278,8 @@
                                                     <StackPanel Margin="0,0,16,0">
                                                         <TextBlock Text="{Binding Name}" Style="{StaticResource SettingTitle}" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock Text="{Binding Folder}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Text="{Binding RulesText}" Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,2,0,0" />
-                                                        <TextBlock Text="{Binding ScoreText}" Style="{StaticResource Caption}" />
+                                                        <ItemsControl ItemsSource="{Binding Rules}" ItemTemplate="{StaticResource RuleLineTemplate}" Margin="0,4,0,0" />
+                                                        <TextBlock Text="{Binding ScoreText}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                         <Button Style="{StaticResource SecondaryButton}" Content="C'est un fichier sain"
@@ -283,6 +294,36 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+
+                                <!-- Fichiers approuvés : la réponse peut être reprise (la question est reposée). -->
+                                <StackPanel Margin="0,14,0,0" Visibility="{Binding HasTrustedFiles, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="Fichiers que vous avez approuvés" Style="{StaticResource SettingTitle}" />
+                                    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                               Text="Chacun seulement pour les règles indiquées, et tant que le fichier reste identique. Vous pouvez revenir sur votre réponse : la question vous sera reposée." />
+                                    <ItemsControl ItemsSource="{Binding TrustedFiles}" Margin="0,2,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="{StaticResource BorderBrush}" Margin="0,8,0,0" Padding="0,10,0,0" BorderThickness="0,1,0,0">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Margin="0,0,16,0">
+                                                            <TextBlock Text="{Binding Name}" Style="{StaticResource SettingTitle}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Folder}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                                                            <ItemsControl ItemsSource="{Binding Rules}" ItemTemplate="{StaticResource RuleLineTemplate}" Margin="0,4,0,0" />
+                                                            <TextBlock Text="{Binding DateText}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="Reposer la question" VerticalAlignment="Center"
+                                                                Command="{Binding DataContext.RevokeTrustCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                CommandParameter="{Binding}" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -391,6 +432,23 @@
                                 <TextBlock Style="{StaticResource Body}" Text="Relie les petits gestes d'un programme et de tout ce qu'il lance : reconnaissance, téléchargement, inscription au démarrage, accès aux mots de passe… Plusieurs étapes d'une attaque dans la même famille de programmes suffisent à l'arrêter, même quand chacune passait inaperçue." />
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AttackStory, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Style="{StaticResource Separator}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,20,0">
+                                <TextBlock Text="Mémoire du PC" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}" Text="Retient, sur ce PC seulement, les programmes que vous utilisez chaque jour et qui les lance. Un programme habituel n'est pas traité comme une livraison du jour ; ce qui n'a jamais été vu ici pèse un peu plus dans l'enquête, jamais assez pour agir seul. Une menace signalée est aussitôt oubliée. Rien ne quitte votre PC." />
+                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                    <TextBlock Text="{Binding MemoryText}" Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="520" />
+                                    <Button Style="{StaticResource LinkButton}" Content="Effacer la mémoire" Margin="12,0,0,0" VerticalAlignment="Center"
+                                            Command="{Binding ClearMemoryCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding MemoryBrain, Mode=TwoWay}" />
                         </Grid>
                         <Border Style="{StaticResource Separator}" />
                         <Grid>

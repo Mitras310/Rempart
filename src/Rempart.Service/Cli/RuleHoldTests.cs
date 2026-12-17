@@ -137,6 +137,27 @@ internal static class RuleHoldTests
         var stronger = RuleHold.RulesToHold(R(30, ("YARA.Modifiee", 30), ("YARA.Stable", 20)), R(60, ("YARA.Modifiee", 60), ("YARA.Stable", 20)), 50);
         truth("Contrôle local : règle modifiée qui réagit plus fort", stronger.SequenceEqual(new[] { "YARA.Modifiee" }), "retenue ; la règle inchangée ne l'est pas");
 
+        truth("Contrôle local : ce que la règle recherche", RuleHold.RuleDescription("Detects packed installers — règle YARA SUSP_X.") == "Detects packed installers" &&
+                                                            RuleHold.RuleDescription("Règle YARA SUSP_X (forge.yar).") == "" && RuleHold.RuleDescription(null) == "",
+            "sa propre description, sans le nom ajouté par le moteur ; rien si la règle n'en a pas");
+
+        string sha = new string('c', 64);
+        var approved = new HeldFile
+        {
+            Path = @"C:\essai\photo.exe", Sha256 = sha, Rules = { "YARA.A", "YARA.B" }, ScoreBefore = 15, ScoreAfter = 65,
+            Descriptions = { ["YARA.A"] = "Detects A" }
+        };
+        var trustedState = new RuleHoldState { Trusted = RuleHold.TrustFor(approved).ToList() };
+        trustedState.Trusted.Add(new TrustedRuleFile { Sha256 = new string('d', 64), Rule = "YARA.A", Path = @"C:\essai\autre.exe" });
+        var revoked = RuleHold.Revoke(trustedState, sha.ToUpperInvariant());
+        var back = revoked?.Pending.SingleOrDefault();
+        truth("Contrôle local : reprendre une réponse repose la question",
+            back is not null && back.Path == approved.Path && back.Rules.SequenceEqual(approved.Rules) && back.ScoreAfter == 65 &&
+            back.Descriptions.GetValueOrDefault("YARA.A") == "Detects A" && revoked!.Trusted.Count == 1 && revoked.Trusted[0].Path.EndsWith("autre.exe") &&
+            new RuleHold(revoked).IsHeld("YARA.B") && !new RuleHold(revoked).IsTrusted(sha, "YARA.A") && new RuleHold(revoked).IsTrusted(new string('d', 64), "YARA.A"),
+            "ses règles de nouveau en observation ; les autres fichiers approuvés ne bougent pas");
+        truth("Contrôle local : reprendre une réponse inexistante", RuleHold.Revoke(new RuleHoldState(), sha) is null, "rien à reprendre");
+
         string before = Hold(new[] { "YARA.A" }).Stamp;
         truth("Contrôle local : les sentinelles voient chaque décision", before != Hold(Array.Empty<string>(), (new string('b', 64), "YARA.A")).Stamp &&
                                                                        before == Hold(new[] { "YARA.A" }).Stamp, "empreinte de l'état");

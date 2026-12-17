@@ -111,6 +111,57 @@ public sealed class RuleHold
         return rules;
     }
 
+    /// <summary>
+    /// Ce que la règle recherche, d'après sa propre description (champ « description » de la règle YARA), sans le nom de la
+    /// règle que le moteur y ajoute ; vide si la règle n'en a pas.
+    /// </summary>
+    public static string RuleDescription(string? findingDescription)
+    {
+        string text = (findingDescription ?? "").Trim();
+        int cut = text.LastIndexOf(" — règle YARA ", StringComparison.Ordinal);
+        if (cut >= 0)
+        {
+            return text[..cut].Trim();
+        }
+
+        return text.StartsWith("Règle YARA ", StringComparison.Ordinal) ? "" : text.TrimEnd('.');
+    }
+
+    /// <summary>
+    /// Reprendre une réponse « c'est un fichier sain » : les confiances accordées à ce fichier (même empreinte) sont retirées
+    /// et le fichier attend de nouveau une décision, ses règles de nouveau en observation. Rend null si rien n'était approuvé.
+    /// </summary>
+    public static RuleHoldState? Revoke(RuleHoldState state, string sha256)
+    {
+        var taken = state.Trusted.Where(t => t.Sha256.Equals(sha256, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (taken.Count == 0)
+        {
+            return null;
+        }
+
+        var first = taken[0];
+        var back = new HeldFile
+        {
+            Path = first.Path, Sha256 = first.Sha256, Rules = taken.Select(t => t.Rule).Distinct(StringComparer.Ordinal).ToList(),
+            ScoreBefore = first.ScoreBefore, ScoreAfter = first.ScoreAfter, FoundUtc = DateTime.UtcNow,
+            Descriptions = taken.Where(t => t.Description.Length > 0).GroupBy(t => t.Rule, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().Description, StringComparer.Ordinal)
+        };
+        return new RuleHoldState
+        {
+            CheckedUtc = state.CheckedUtc, FilesChecked = state.FilesChecked, Complete = state.Complete,
+            Pending = state.Pending.Where(p => !p.Sha256.Equals(sha256, StringComparison.OrdinalIgnoreCase)).Append(back).ToList(),
+            Trusted = state.Trusted.Where(t => !taken.Contains(t)).ToList()
+        };
+    }
+
+    /// <summary>Confiances accordées pour un fichier retenu : une par règle, avec ce qu'il faut pour reposer la question.</summary>
+    public static IEnumerable<TrustedRuleFile> TrustFor(HeldFile file) => file.Rules.Select(rule => new TrustedRuleFile
+    {
+        Sha256 = file.Sha256, Rule = rule, Path = file.Path, AddedUtc = DateTime.UtcNow, ScoreBefore = file.ScoreBefore,
+        ScoreAfter = file.ScoreAfter, Description = file.Descriptions.GetValueOrDefault(rule) ?? ""
+    });
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public static RuleHoldState LoadState(string path)
@@ -171,6 +222,9 @@ public sealed class HeldFile
     public int ScoreBefore { get; set; }
     public int ScoreAfter { get; set; }
     public DateTime FoundUtc { get; set; }
+
+    /// <summary>Ce que recherche chaque règle (sa propre description), par identifiant ; absente si la règle n'en a pas.</summary>
+    public Dictionary<string, string> Descriptions { get; set; } = new(StringComparer.Ordinal);
 }
 
 public sealed class TrustedRuleFile
@@ -179,4 +233,9 @@ public sealed class TrustedRuleFile
     public string Rule { get; set; } = "";
     public string Path { get; set; } = "";
     public DateTime AddedUtc { get; set; }
+
+    /// <summary>Gardés pour reposer la question si l'utilisateur reprend sa réponse.</summary>
+    public string Description { get; set; } = "";
+    public int ScoreBefore { get; set; }
+    public int ScoreAfter { get; set; }
 }

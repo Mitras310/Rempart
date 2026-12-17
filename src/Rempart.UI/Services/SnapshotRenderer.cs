@@ -508,16 +508,23 @@ public static class SnapshotRenderer
         {
             vm.SimulateBlocks(("powershell.exe", "Vol de mots de passe"), ("rundll32.exe", "Vol de mots de passe"), ("InjectView.exe", "Injection de code"),
                 ("svchost.exe", "Injection de code"));
+            // Rapport d'enquête du détective, composé par le vrai code du moteur (même texte que le service enverrait).
+            var enquetes = DemoInvestigations();
             vm.Alerts.Add(new Rempart.Core.Models.PendingAlert
             {
                 Kind = Rempart.Core.Models.AlertKind.SuspendedProcess,
                 Severity = Rempart.Core.Models.Severity.High,
-                Title = "Programme mis en pause : setup-crack.exe",
-                Detail = "Programme non signé lancé depuis le dossier Téléchargements, qui tente d'ouvrir la mémoire d'autres programmes.",
+                Title = "setup-crack.exe a été mis en pause",
+                Detail = $"{enquetes[0]} (Rempart:AI/Program.Malicious, score 75/100). Autorisez-le si vous lui faites confiance, sinon arrêtez-le.",
                 Path = @"C:\Users\Vous\Downloads\setup-crack.exe",
                 ProcessName = "setup-crack.exe",
-                Score = 74
+                Score = 75
             });
+            string other = Loc.IsEnglish ? "fr" : "en", start = Loc.Language;
+            Loc.SetLanguage(other, save: false);
+            File.WriteAllLines(Path.Combine(directory, $"situation-enquetes-{other}.txt"),
+                enquetes.Select(r => Loc.T($"{r} (Rempart:AI/Program.Malicious, score 75/100). Autorisez-le si vous lui faites confiance, sinon arrêtez-le.")));
+            Loc.SetLanguage(start, save: false);
             vm.Quarantine.Set(vm.Quarantine.Rows.Select(r => r.Item).Append(new Rempart.Core.Models.QuarantineItem
             {
                 Id = "q-new", OriginalPath = @"C:\Users\Vous\AppData\Local\Temp\svchost.exe", ThreatName = "Rempart:Behavior/CodeInjection", Score = 95,
@@ -561,6 +568,26 @@ public static class SnapshotRenderer
         }
 
         window.Close();
+    }
+
+    /// <summary>Trois enquêtes de démonstration : pause (témoin unique + provenance), arrêt (bibliothèque par rundll32), alibi.</summary>
+    private static List<string> DemoInvestigations()
+    {
+        static Rempart.Core.Engine.Investigation.CaseFile Downloaded(Rempart.Core.Engine.Investigation.CaseFile f) => f
+            .Add(Rempart.Core.Engine.Investigation.Lens.Origin, 15, "venu d'Internet (marque du Web)")
+            .Add(Rempart.Core.Engine.Investigation.Lens.Origin, 5, "rangé dans un dossier à risque (Téléchargements ou Temp)")
+            .Add(Rempart.Core.Engine.Investigation.Lens.Origin, 5, "sans signature numérique : on ne sait pas qui l'a fabriqué")
+            .Add(Rempart.Core.Engine.Investigation.Lens.Origin, 5, "arrivé il y a moins de 24 heures");
+        const string Brain = "Le modèle de détection reconnaît l'allure d'un programme malveillant (confiance 99,6 %)";
+        var pause = Downloaded(new Rempart.Core.Engine.Investigation.CaseFile("setup-crack.exe", @"C:\Users\Vous\Downloads\setup-crack.exe", running: true)
+            .Add(Rempart.Core.Engine.Investigation.Lens.Content, 50, Brain));
+        var stop = Downloaded(new Rempart.Core.Engine.Investigation.CaseFile("a1b2.dll", @"C:\Users\Vous\Downloads\a1b2.dll", running: true)
+            .Add(Rempart.Core.Engine.Investigation.Lens.Content, 50, "Le modèle de détection juge ce programme suspect (confiance 98 %)")
+            .Add(Rempart.Core.Engine.Investigation.Lens.Execution, 45, "Rundll32 charge une bibliothèque d'un dossier ordinaire (a1b2.dll)."));
+        var alibi = Downloaded(new Rempart.Core.Engine.Investigation.CaseFile("outil.exe", @"C:\Users\Vous\Downloads\outil.exe", running: true)
+            .Add(Rempart.Core.Engine.Investigation.Lens.Content, 50, Brain))
+            .Excuse(Rempart.Core.Engine.Investigation.AlibiStrength.Strong, "signé par un éditeur reconnu (Exemple SARL)");
+        return new[] { pause, stop, alibi }.Select(f => Rempart.Core.Engine.Investigation.Detective.Judge(f, 80, 50).Report).ToList();
     }
 
     /// <summary>Fait défiler la page jusqu'au premier élément voulu (le laisse à ~140 px du haut).</summary>

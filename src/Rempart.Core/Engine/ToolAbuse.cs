@@ -1232,6 +1232,9 @@ public static partial class ToolAbuse
         id.StartsWith("Persistence.", StringComparison.Ordinal) ? ThreatCategory.Persistence
         : id.StartsWith("Security.", StringComparison.Ordinal) || id.StartsWith("Boot.", StringComparison.Ordinal) || id.Contains("Proxy", StringComparison.Ordinal) ||
           id.Contains("Disguised", StringComparison.Ordinal) ? ThreatCategory.Evasion
+        // Outil de Windows qui exécute une bibliothèque désignée (exécution par procuration) : pas un téléchargeur.
+        : id.Contains("UserDll", StringComparison.Ordinal) || id.Contains("LoadDll", StringComparison.Ordinal) || id.Contains("LoadCode", StringComparison.Ordinal) ||
+          id.StartsWith("Certoc.", StringComparison.Ordinal) || id.StartsWith("Cmstp.", StringComparison.Ordinal) ? ThreatCategory.Evasion
         : id.Contains("Remote", StringComparison.Ordinal) || id.Contains("Share", StringComparison.Ordinal) ? ThreatCategory.Trojan
         : ThreatCategory.Downloader;
 

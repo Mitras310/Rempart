@@ -189,7 +189,10 @@ public static class RuleGate
                         result.Held.Add(new HeldFile
                         {
                             Path = path, Sha256 = withNew.Sha256, Rules = rules, ScoreBefore = withOld.Score, ScoreAfter = withNew.Score,
-                            FoundUtc = DateTime.UtcNow
+                            FoundUtc = DateTime.UtcNow,
+                            Descriptions = withNew.Findings.Where(f => rules.Contains(f.RuleId))
+                                .Select(f => (f.RuleId, Text: RuleHold.RuleDescription(f.Description))).Where(d => d.Text.Length > 0)
+                                .GroupBy(d => d.RuleId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Text, StringComparer.Ordinal)
                         });
                     }
                 }

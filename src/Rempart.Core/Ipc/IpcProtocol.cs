@@ -161,6 +161,10 @@ public static class IpcCommands
     public const string SignaturesReload = "signatures.reload";
     /// <summary>Décision sur un fichier qui n'alerte qu'avec des règles téléchargées en observation.</summary>
     public const string SignaturesHoldDecide = "signatures.holdDecide";
+    /// <summary>Reprendre une réponse « c'est un fichier sain » : la question est reposée (renforce la protection).</summary>
+    public const string SignaturesHoldRevoke = "signatures.holdRevoke";
+    /// <summary>Efface la mémoire du PC (cerveau 6) : l'apprentissage recommence (rend la protection plus stricte, pas moins).</summary>
+    public const string MemoryClear = "memory.clear";
     public const string ThreatsHistory = "threats.history";
     public const string ThreatsUnblock = "threats.unblock";
     public const string SentinelsGet = "sentinels.get";
@@ -271,3 +275,5 @@ public sealed record SignatureUpdateRequest(string? AbuseChKey);
 
 /// <summary>Trust : faire confiance à CE fichier pour les règles qui l'ont signalé ; sinon le traiter comme une menace.</summary>
 public sealed record RuleHoldDecisionRequest(string Path, string Sha256, bool Trust);
+
+public sealed record RuleHoldRevokeRequest(string Path, string Sha256);

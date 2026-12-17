@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Rempart.Core.Engine;
+using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Engine.Rules;
 using Rempart.Core.Engine.Yara;
 using Rempart.Core.Native;
@@ -58,6 +59,7 @@ public sealed class ProtectionEngine : IDisposable
         var rules = RuleEngine.LoadDefault(RempartPaths.Rules, m => _log.LogInformation("{Message}", m));
         Scanner = new ScanEngine(Signatures, rules, Trust, Exclusions);
         Scanner.Hold = RuleHold.Load(RempartPaths.RuleHoldFile);
+        Memory = PcMemory.Load(RempartPaths.PcMemoryFile, DateTime.UtcNow);
         Quarantine = new QuarantineManager(RempartPaths.Quarantine);
         Processes = new ProcessTracker(Trust);
         History = new ThreatHistory(this);
@@ -134,6 +136,9 @@ public sealed class ProtectionEngine : IDisposable
 
     /// <summary>Fil d'attaque : relie les indices de tous les boucliers par famille de processus.</summary>
     public Behavior.StoryKeeper Stories { get; }
+
+    /// <summary>Cerveau 6, mémoire du PC : programmes habituels et qui les lance (sur ce PC seulement).</summary>
+    public PcMemory Memory { get; }
 
     /// <summary>Colonie de sentinelles qui patrouille dans le PC en arrière-plan (dans son propre programme, RempartSentinelles.exe).</summary>
     internal SentinelProxy Sentinels { get; }
@@ -615,10 +620,7 @@ public sealed class ProtectionEngine : IDisposable
             };
             if (req.Trust)
             {
-                foreach (string rule in file.Rules)
-                {
-                    next.Trusted.Add(new TrustedRuleFile { Sha256 = file.Sha256, Rule = rule, Path = file.Path, AddedUtc = DateTime.UtcNow });
-                }
+                next.Trusted.AddRange(RuleHold.TrustFor(file));
             }
 
             ApplyRuleHold(next);
@@ -641,6 +643,28 @@ public sealed class ProtectionEngine : IDisposable
                 Path = file.Path
             });
         }
+    }
+
+    /// <summary>
+    /// L'utilisateur reprend sa réponse « c'est un fichier sain » : les règles comptent de nouveau pour ce fichier, en
+    /// observation, et la question est reposée. Renforce la protection : aucun code n'est demandé.
+    /// </summary>
+    private void RevokeHeldTrust(RuleHoldRevokeRequest req)
+    {
+        lock (_holdLock)
+        {
+            var next = RuleHold.Revoke(Scanner.Hold.State, req.Sha256) ?? throw new InvalidOperationException("Ce fichier n'est plus approuvé.");
+            ApplyRuleHold(next);
+        }
+
+        Activity.Publish(new ActivityEvent
+        {
+            Kind = ActivityKind.System,
+            Severity = Severity.Low,
+            Title = $"Réponse reprise : {Path.GetFileName(req.Path)}",
+            Detail = "Ce fichier attend de nouveau votre décision ; ses règles sont de nouveau en observation.",
+            Path = req.Path
+        });
     }
 
     private QuarantineItem QuarantineByUser(string path)
@@ -672,7 +696,8 @@ public sealed class ProtectionEngine : IDisposable
         return new RuleHoldInfo
         {
             CheckedUtc = s.CheckedUtc, FilesChecked = s.FilesChecked, Complete = s.Complete, HeldRuleCount = hold.HeldRuleCount,
-            PendingCount = s.Pending.Count, TrustedCount = s.Trusted.Count, Pending = s.Pending.Take(30).ToList()
+            PendingCount = s.Pending.Count, TrustedCount = s.Trusted.Count, Pending = s.Pending.Take(30).ToList(),
+            Trusted = s.Trusted.OrderByDescending(t => t.AddedUtc).Take(60).ToList()
         };
     }
 
@@ -728,6 +753,7 @@ public sealed class ProtectionEngine : IDisposable
         }
 
         _log.LogInformation("Arrêt de la protection");
+        SaveMemory();
         Citadel.Dispose();
         Monitor.Dispose();
         // D'abord le pilote : il suspend ses protections (fichiers, autodéfense) avant que le service ne disparaisse.
@@ -912,8 +938,30 @@ public sealed class ProtectionEngine : IDisposable
         NotifyStatusChanged();
     }
 
+    private DateTime _memorySavedUtc = DateTime.UtcNow;
+
+    /// <summary>Enregistre la mémoire du PC si elle a appris quelque chose (au plus toutes les 10 minutes, et à l'arrêt).</summary>
+    private void SaveMemory(bool force = true)
+    {
+        if (!Memory.IsDirty || !force && DateTime.UtcNow - _memorySavedUtc < TimeSpan.FromMinutes(10))
+        {
+            return;
+        }
+
+        try
+        {
+            Memory.Save(RempartPaths.PcMemoryFile);
+            _memorySavedUtc = DateTime.UtcNow;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.LogDebug(ex, "Enregistrement de la mémoire du PC impossible");
+        }
+    }
+
     private void SaveStats()
     {
+        SaveMemory(force: false);
         try
         {
             Statistics copy;
@@ -1029,6 +1077,8 @@ public sealed class ProtectionEngine : IDisposable
             SignatureUpdateMessage = _signatureUpdateMessage,
             HasAbuseChKey = File.Exists(RempartPaths.AbuseChKeyFile),
             RuleHold = GetRuleHoldInfo(),
+            MemoryProgramCount = Memory.ProgramCount,
+            MemoryStartedUtc = Settings.MemoryBrain ? Memory.StartedUtc : null,
             DriverConnected = Driver?.Connected == true,
             DriverStatus = Driver?.StatusText ?? "Pilote noyau non utilisé (mode non élevé)",
             QuarantineCount = Quarantine.Count,
@@ -1530,6 +1580,18 @@ public sealed class ProtectionEngine : IDisposable
                 ReloadSignatures();
                 return GetStatus();
 
+            case IpcCommands.MemoryClear:
+                Memory.Clear(DateTime.UtcNow);
+                SaveMemory();
+                Activity.Publish(new ActivityEvent
+                {
+                    Kind = ActivityKind.System, Severity = Severity.Low, Title = "Mémoire du PC effacée",
+                    Detail = "Rempart réapprend à partir de maintenant ce qui est habituel sur ce PC."
+                });
+                return GetStatus();
+            case IpcCommands.SignaturesHoldRevoke:
+                RevokeHeldTrust(Require<RuleHoldRevokeRequest>(data));
+                return GetStatus();
             case IpcCommands.SignaturesHoldDecide:
                 DecideHeldFile(Require<RuleHoldDecisionRequest>(data));
                 return GetStatus();

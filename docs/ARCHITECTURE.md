@@ -101,6 +101,30 @@
   Vérifié par l'auto-test (`--story-check`) : 6 scénarios de vie normale sans action dans les trois sensibilités, 8
   enchaînements d'attaque documentés (simulés en texte) vus ; rejeu d'un enregistrement réel des lancements d'un PC
   (`--story-check --replay`). Limite : non encore mesuré sur de vrais programmes malveillants (labo VM).
+* **Centre de décision — le détective** (`Engine/Investigation/Detective.cs`, `Shields/ProcessShield.Investigation.cs`) :
+  à chaque lancement, un dossier est ouvert sur le VRAI fichier en cause — le programme, la bibliothèque que rundll32 /
+  regsvr32 exécute (analysée à ce moment-là), ou le script qu'un interpréteur lit. Les indices y sont rangés par angle,
+  chacun une piste indépendante : contenu (règles, modèle), lancement (outil détourné, chaîne de scripts, PowerShell caché
+  qui contourne la stratégie d'exécution), comportement (ajouté si le programme passe aux actes ensuite), provenance (marque
+  du Web, dossier à risque, signature absente, arrivée de moins de 24 h, lancé par un fichier venu d'Internet ; plafonnée à
+  25 points). Deux indices du même angle se recoupent : le plus fort compte, les autres ajoutent au plus 20 points. Une piste
+  « dure » (contenu, lancement, comportement) compte à partir de 25 points ; la provenance n'est qu'un contexte et ne
+  condamne jamais seule. Les alibis sont vérifiés avant de conclure : signé Microsoft ou approuvé par l'utilisateur (absolu :
+  rien n'est retenu), éditeur reconnu ou dossier d'installation (fort : la décision s'arrête à l'alerte), présent depuis
+  30 jours ou habituel sur ce PC (faible : la provenance ne compte plus). Conclusion proportionnée : deux pistes dures
+  indépendantes et 80 points → arrêt et quarantaine (du fichier en cause aussi, jamais d'un fichier de Windows ou signé
+  Microsoft) ; une piste dure confirmée par une provenance Internet (marque du Web ou lignée), pendant l'exécution, et 65
+  points → pause et question ; sinon rien de plus que les boucliers. Le détective ne fait qu'aggraver une décision, jamais
+  la relâcher, et ne rouvre jamais le dossier d'un programme que l'utilisateur a laissé continuer. Le rapport d'enquête
+  (pistes, alibi, conclusion) accompagne l'alerte. Réglé sur le lot de vrais virus du 17/12 : son effet ne pourra être
+  mesuré honnêtement que sur un lot NEUF.
+* **Mémoire du PC** (cerveau 6, `Engine/Investigation/PcMemory.cs`, désactivable) : retient, sur ce PC seulement, les
+  programmes lancés sans aucun indice (par empreinte) et quel programme en lance quel autre. Un programme lancé au moins
+  5 fois sur 5 jours différents est « habituel » : alibi faible pour le détective. Après 7 jours d'apprentissage, ce qui
+  n'a jamais été vu ici pèse un peu (5 points de provenance, ou 15 points de lancement qui ne font que renforcer une piste
+  existante) — jamais assez pour agir seul. Un programme signalé est aussitôt oublié ; plafonds de 20 000 programmes et
+  10 000 couples (les plus anciens s'effacent). Fichier `pc-memory.json` du dossier de données, effaçable depuis les
+  Paramètres.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).

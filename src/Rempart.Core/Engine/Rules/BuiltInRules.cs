@@ -180,7 +180,9 @@ public static class BuiltInRules
             AllOf("RANSOM.EXTENSION", "Rempart:Ransom/EncryptedFiles", ThreatCategory.Ransomware, 85, ScriptLike,
                 "Écrit des fichiers illisibles sous une extension de rançongiciel connue.", true,
                 G(".n{~}extbytes(", "w{~}riteallbytes", "c{~}reateencryptor", "t{~}ransformfinalblock"),
-                G(".a{~}kira", ".l{~}ockbit", ".l{~}ocked\"", ".e{~}ncrypted\"", ".c{~}onti", "_r{~}eadme.txt", "r{~}ead_me.txt", "h{~}ow_to_decrypt", "r{~}estore-my-files")),
+                // Extensions écrites comme telles, guillemet fermant compris : « env.CONTINuous_integration » n'est pas « .conti ».
+                G(".a{~}kira\"", ".a{~}kira'", ".l{~}ockbit\"", ".l{~}ockbit'", ".l{~}ocked\"", ".l{~}ocked'", ".e{~}ncrypted\"", ".e{~}ncrypted'",
+                    ".c{~}onti\"", ".c{~}onti'", "_r{~}eadme.txt", "r{~}ead_me.txt", "h{~}ow_to_decrypt", "r{~}estore-my-files")),
 
             AnyOf("RANSOM.RECOVERY", "Rempart:Ransom/RecoveryDisable", ThreatCategory.Ransomware, 70, AnyKind,
                 "Désactivation de la récupération Windows (empêche la restauration après chiffrement).", 1, true,

@@ -49,6 +49,12 @@ public sealed class AppSettings
     /// </summary>
     public bool ScriptBrain { get; set; } = true;
 
+    /// <summary>
+    /// Cerveau « mémoire du PC » : retient, sur ce PC seulement, les programmes utilisés chaque jour et qui les lance. Un
+    /// programme habituel n'est pas une livraison du jour ; une nouveauté jamais vue pèse un peu dans l'enquête.
+    /// </summary>
+    public bool MemoryBrain { get; set; } = true;
+
     public int MaxFileSizeMB { get; set; } = 200;
 
     public bool Notifications { get; set; } = true;

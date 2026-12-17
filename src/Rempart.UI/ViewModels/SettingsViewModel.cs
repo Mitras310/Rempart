@@ -34,6 +34,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _programBrain = true;
     private bool _attackStory = true;
     private bool _scriptBrain = true;
+    private bool _memoryBrain = true;
     private bool _scanRemovable;
     private bool _autoBlockNetwork;
     private bool _notifications;
@@ -58,6 +59,8 @@ public sealed class SettingsViewModel : ObservableObject
         UpdateSignaturesCommand = new AsyncCommand(UpdateSignaturesAsync, () => shell.IsConnected && !shell.Status.SignatureUpdateRunning);
         TrustHeldFileCommand = new AsyncCommand(p => DecideHeldFileAsync(p, trust: true), p => p is HeldFileRow && (shell.IsConnected || shell.DemoMode));
         ThreatHeldFileCommand = new AsyncCommand(p => DecideHeldFileAsync(p, trust: false), p => p is HeldFileRow && (shell.IsConnected || shell.DemoMode));
+        RevokeTrustCommand = new AsyncCommand(RevokeTrustAsync, p => p is TrustedFileRow && (shell.IsConnected || shell.DemoMode));
+        ClearMemoryCommand = new AsyncCommand(ClearMemoryAsync, () => shell.IsConnected || shell.DemoMode);
         shell.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(MainViewModel.Status) or nameof(MainViewModel.IsOnline))
@@ -69,6 +72,9 @@ public sealed class SettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(RuleHoldText));
                 OnPropertyChanged(nameof(HeldFiles));
                 OnPropertyChanged(nameof(HasHeldFiles));
+                OnPropertyChanged(nameof(TrustedFiles));
+                OnPropertyChanged(nameof(HasTrustedFiles));
+                OnPropertyChanged(nameof(MemoryText));
                 CommandManager.InvalidateRequerySuggested();
             }
         };
@@ -148,8 +154,35 @@ public sealed class SettingsViewModel : ObservableObject
 
     public bool HasHeldFiles => _shell.Status.RuleHold.Pending.Count > 0;
 
+    /// <summary>Fichiers approuvés (une ligne par fichier, ses règles dessous), les plus récents d'abord.</summary>
+    public IReadOnlyList<TrustedFileRow> TrustedFiles => _shell.Status.RuleHold.Trusted
+        .Where(t => t.Sha256.Length > 0)
+        .GroupBy(t => t.Sha256, StringComparer.OrdinalIgnoreCase)
+        .Select(g => new TrustedFileRow(g.ToList()))
+        .ToList();
+
+    public bool HasTrustedFiles => _shell.Status.RuleHold.Trusted.Count > 0;
+
     public ICommand TrustHeldFileCommand { get; }
     public ICommand ThreatHeldFileCommand { get; }
+    public ICommand RevokeTrustCommand { get; }
+
+    private async Task RevokeTrustAsync(object? parameter)
+    {
+        if (parameter is not TrustedFileRow row)
+        {
+            return;
+        }
+
+        if (_shell.DemoMode)
+        {
+            _shell.ShowToast("Mode démonstration", "La décision sur un fichier nécessite le service.", Severity.Low);
+            return;
+        }
+
+        await _shell.Client.RequestAsync<StatusSnapshot>(IpcCommands.SignaturesHoldRevoke, new RuleHoldRevokeRequest(row.Path, row.Sha256));
+        _shell.ShowToast("Réponse reprise", "Ce fichier attend de nouveau votre décision ; ses règles sont de nouveau en observation.", Severity.Low);
+    }
 
     private async Task DecideHeldFileAsync(object? parameter, bool trust)
     {
@@ -322,6 +355,51 @@ public sealed class SettingsViewModel : ObservableObject
                 MarkDirty();
             }
         }
+    }
+
+    public bool MemoryBrain
+    {
+        get => _memoryBrain;
+        set
+        {
+            if (Set(ref _memoryBrain, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    /// <summary>Ce que la mémoire du PC a appris, et depuis quand.</summary>
+    public string MemoryText
+    {
+        get
+        {
+            var s = _shell.Status;
+            if (!_shell.IsOnline || s.MemoryStartedUtc is not { } since)
+            {
+                return "";
+            }
+
+            string date = since.ToLocalTime().ToString(Loc.IsEnglish ? "MM/dd/yyyy" : "dd/MM/yyyy", Loc.Culture);
+            int days = Math.Max(0, (int)(DateTime.UtcNow - since).TotalDays);
+            return days < 7
+                ? Loc.F("{0:N0} programmes habituels retenus depuis le {1} ; « jamais vu ici » comptera après 7 jours d'apprentissage.", s.MemoryProgramCount, date)
+                : Loc.F("{0:N0} programmes habituels retenus depuis le {1}.", s.MemoryProgramCount, date);
+        }
+    }
+
+    public ICommand ClearMemoryCommand { get; }
+
+    private async Task ClearMemoryAsync()
+    {
+        if (_shell.DemoMode)
+        {
+            _shell.ShowToast("Mode démonstration", "Effacer la mémoire nécessite le service.", Severity.Low);
+            return;
+        }
+
+        await _shell.Client.RequestAsync<StatusSnapshot>(IpcCommands.MemoryClear, null);
+        _shell.ShowToast("Mémoire du PC effacée", "Rempart réapprend à partir de maintenant ce qui est habituel sur ce PC.", Severity.Low);
     }
 
     public bool ProgramBrain
@@ -521,6 +599,7 @@ public sealed class SettingsViewModel : ObservableObject
             ProgramBrain = settings.ProgramBrain;
             AttackStory = settings.AttackStory;
             ScriptBrain = settings.ScriptBrain;
+            MemoryBrain = settings.MemoryBrain;
             ScanRemovableDrives = settings.ScanRemovableDrives;
             AutoBlockNetworkOnThreat = settings.AutoBlockNetworkOnThreat;
             Notifications = settings.Notifications;
@@ -547,6 +626,7 @@ public sealed class SettingsViewModel : ObservableObject
         settings.ProgramBrain = ProgramBrain;
         settings.AttackStory = AttackStory;
         settings.ScriptBrain = ScriptBrain;
+        settings.MemoryBrain = MemoryBrain;
         settings.ScanRemovableDrives = ScanRemovableDrives;
         settings.AutoBlockNetworkOnThreat = AutoBlockNetworkOnThreat;
         settings.Notifications = Notifications;
@@ -627,6 +707,15 @@ public sealed class SettingsViewModel : ObservableObject
     }
 }
 
+/// <summary>Une règle téléchargée, avec ce qu'elle recherche selon sa propre description (texte de son auteur, non traduit).</summary>
+public sealed record DownloadedRuleLine(string Name, string Description)
+{
+    public bool HasDescription => Description.Length > 0;
+
+    public static DownloadedRuleLine Of(string ruleId, string? description) =>
+        new(ruleId.StartsWith("YARA.", StringComparison.Ordinal) ? ruleId[5..] : ruleId, description ?? "");
+}
+
 /// <summary>Un fichier qui n'alerte qu'avec des règles téléchargées en observation.</summary>
 public sealed class HeldFileRow
 {
@@ -636,7 +725,7 @@ public sealed class HeldFileRow
         Sha256 = f.Sha256;
         Name = System.IO.Path.GetFileName(f.Path);
         Folder = System.IO.Path.GetDirectoryName(f.Path) ?? "";
-        RulesText = Loc.F("Règles : {0}", string.Join(", ", f.Rules.Select(r => r.StartsWith("YARA.", StringComparison.Ordinal) ? r[5..] : r)));
+        Rules = f.Rules.Select(r => DownloadedRuleLine.Of(r, f.Descriptions.GetValueOrDefault(r))).ToList();
         ScoreText = Loc.F("Score : {0} avant, {1} avec les nouvelles règles", f.ScoreBefore, f.ScoreAfter);
     }
 
@@ -644,6 +733,29 @@ public sealed class HeldFileRow
     public string Sha256 { get; }
     public string Name { get; }
     public string Folder { get; }
-    public string RulesText { get; }
+    public IReadOnlyList<DownloadedRuleLine> Rules { get; }
     public string ScoreText { get; }
+}
+
+/// <summary>Un fichier approuvé pour une ou plusieurs règles précises : la réponse peut être reprise.</summary>
+public sealed class TrustedFileRow
+{
+    public TrustedFileRow(IReadOnlyList<Rempart.Core.Engine.TrustedRuleFile> pairs)
+    {
+        var first = pairs[0];
+        Path = first.Path;
+        Sha256 = first.Sha256;
+        Name = System.IO.Path.GetFileName(first.Path);
+        Folder = System.IO.Path.GetDirectoryName(first.Path) ?? "";
+        Rules = pairs.Select(p => DownloadedRuleLine.Of(p.Rule, p.Description)).ToList();
+        DateTime added = pairs.Max(p => p.AddedUtc).ToLocalTime();
+        DateText = Loc.F("Approuvé le {0}", added.ToString(Loc.IsEnglish ? "MM/dd/yyyy h:mm tt" : "dd/MM/yyyy HH:mm", Loc.Culture));
+    }
+
+    public string Path { get; }
+    public string Sha256 { get; }
+    public string Name { get; }
+    public string Folder { get; }
+    public IReadOnlyList<DownloadedRuleLine> Rules { get; }
+    public string DateText { get; }
 }

@@ -181,7 +181,7 @@ public static class Loc
     /// fixes au moins), la phrase doit leur correspondre en entier, et chaque modèle est rangé sous son plus long mot fixe :
     /// la plupart des textes (noms, nombres, chemins) sont écartés sans calcul.
     /// </summary>
-    private sealed record Composed(System.Text.RegularExpressions.Regex Regex, string English, int Groups, int Weight);
+    private sealed record Composed(System.Text.RegularExpressions.Regex Strict, System.Text.RegularExpressions.Regex Loose, string English, int Groups, int Weight);
 
     private static readonly char[] WordBreaks = { ' ', '\n' };
     private static Dictionary<string, List<Composed>>? _byWord;
@@ -227,8 +227,8 @@ public static class Loc
     {
         foreach (var c in candidates)
         {
-            var m = c.Regex.Match(text);
-            if (!m.Success)
+            var m = c.Strict.Match(text);
+            if (!m.Success && !(m = c.Loose.Match(text)).Success)
             {
                 continue;
             }
@@ -309,27 +309,35 @@ public static class Loc
             }
 
             // Modèle → expression : texte fixe échappé, trous capturés (un trou répété doit reprendre la même valeur).
-            var sb = new System.Text.StringBuilder("^");
-            var seen = new HashSet<int>();
-            int max = -1, at = 0;
-            foreach (System.Text.RegularExpressions.Match h in holes)
+            // Deux versions : la stricte exige des parenthèses équilibrées dans chaque valeur, pour que « {0} ({1}, score…) »
+            // ne coupe pas « … (confiance 99,6 %) · … » à la première parenthèse ; la souple sert si la stricte échoue.
+            System.Text.RegularExpressions.Regex Build(bool balanced)
             {
-                sb.Append(System.Text.RegularExpressions.Regex.Escape(french[at..h.Index]));
-                int n = int.Parse(h.Groups[1].Value, CultureInfo.InvariantCulture);
-                sb.Append(seen.Add(n) ? $"(?<p{n}>.+?)" : $"\\k<p{n}>");
-                max = Math.Max(max, n);
-                at = h.Index + h.Length;
+                var sb = new System.Text.StringBuilder("^");
+                var seen = new HashSet<int>();
+                int at = 0;
+                foreach (System.Text.RegularExpressions.Match h in holes)
+                {
+                    sb.Append(System.Text.RegularExpressions.Regex.Escape(french[at..h.Index]));
+                    int n = int.Parse(h.Groups[1].Value, CultureInfo.InvariantCulture);
+                    sb.Append(!seen.Add(n) ? $"\\k<p{n}>"
+                        : balanced ? $"(?<p{n}>(?:[^()]|\\((?<d{n}>)|\\)(?<-d{n}>))+?)(?(d{n})(?!))"
+                        : $"(?<p{n}>.+?)");
+                    at = h.Index + h.Length;
+                }
+
+                sb.Append(System.Text.RegularExpressions.Regex.Escape(french[at..])).Append('$');
+                return new System.Text.RegularExpressions.Regex(sb.ToString(),
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Singleline);
             }
 
-            sb.Append(System.Text.RegularExpressions.Regex.Escape(french[at..])).Append('$');
-            var regex = new System.Text.RegularExpressions.Regex(sb.ToString(),
-                System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Singleline);
+            int max = holes.Max(h => int.Parse(h.Groups[1].Value, CultureInfo.InvariantCulture));
             if (!byWord.TryGetValue(anchor, out var list))
             {
                 byWord[anchor] = list = new List<Composed>();
             }
 
-            list.Add(new Composed(regex, english, max + 1, hole.Replace(french, "").Length));
+            list.Add(new Composed(Build(balanced: true), Build(balanced: false), english, max + 1, hole.Replace(french, "").Length));
         }
 
         // Le modèle le plus précis d'abord : « Retenue le {0} · {1} » avant « Retenue le {0} ».

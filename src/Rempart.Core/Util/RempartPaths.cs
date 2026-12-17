@@ -23,6 +23,9 @@ public static class RempartPaths
     /// <summary>Contrôle local des règles téléchargées : règles en observation et décisions de l'utilisateur.</summary>
     public static string RuleHoldFile => Path.Combine(DataRoot, "rule-hold.json");
 
+    /// <summary>Mémoire du PC : programmes habituels et qui les lance (cerveau 6, sur ce PC seulement).</summary>
+    public static string PcMemoryFile => Path.Combine(DataRoot, "pc-memory.json");
+
     /// <summary>Paquet téléchargé en attente du contrôle local, avant de remplacer les signatures en service.</summary>
     public static string SignatureStaging => Path.Combine(DataRoot, "Signatures.nouveau");
 

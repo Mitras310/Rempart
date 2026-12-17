@@ -2,6 +2,7 @@
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Extensions.Logging;
 using Rempart.Core.Engine;
+using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
 using Rempart.Service.Core;
@@ -17,7 +18,7 @@ namespace Rempart.Service.Shields;
 /// • détection de l'injection de code (création de threads distants) ;
 /// • autodéfense (tentative d'arrêt du service Rempart).
 /// </summary>
-public sealed class ProcessShield : ShieldBase
+public sealed partial class ProcessShield : ShieldBase
 {
     private const string Owner = "process";
     private readonly BlockingCollection<Action> _work = new(new ConcurrentQueue<Action>(), 10_000);
@@ -1364,6 +1365,7 @@ public sealed class ProcessShield : ShieldBase
             if (File.Exists(rec.ImagePath))
             {
                 image = Engine.Scanner.ScanFile(rec.ImagePath, Engine.CurrentScanOptions());
+                rec.ImageSha256 ??= image.Sha256?.ToLowerInvariant();
             }
 
             // Confiance établie MAINTENANT : un programme peut ensuite renommer son propre fichier et mettre un fichier signé à sa place.
@@ -1400,7 +1402,30 @@ public sealed class ProcessShield : ShieldBase
                 return;
             }
 
-            if (total < suspicious)
+            // Enquête : relie ce que les boucliers savent séparément du VRAI fichier en cause (programme, bibliothèque lancée
+            // par rundll32, script lu par un interpréteur) — contenu, provenance, façon d'être lancé — et vérifie ses alibis.
+            CaseFile? file = null;
+            try
+            {
+                file = OpenCase(rec, image, cmd);
+            }
+            catch (Exception ex)
+            {
+                Log.LogDebug(ex, "Enquête impossible : {Image}", rec.ImagePath);
+            }
+
+            var conclusion = file is null ? Conclusion.Nothing : Detective.Judge(file, malicious, suspicious);
+            rec.Case = file is { Clues.Count: > 0 } ? file : null; // rouvert si un comportement s'ajoute
+
+            // Comportement (ligne de commande) suspect → pause + décision ; image seulement suspecte → alerte sans pause.
+            bool existingStops = total >= malicious;
+            bool suspendOnSuspicious = cmd.Score >= suspicious;
+            bool existingPauses = !existingStops && total >= suspicious && suspendOnSuspicious;
+            if (file is not null && Escalates(conclusion, existingStops, existingPauses))
+            {
+                keepSuspended = ApplyConclusion(rec, file, conclusion, total, image) == ActionTaken.Suspended;
+            }
+            else if (total < suspicious)
             {
                 PublishTrace(cmd, rec.ImagePath, rec.Pid, rec.CommandLine, parentImage, image);
             }
@@ -1411,12 +1436,23 @@ public sealed class ProcessShield : ShieldBase
                 var category = cmd.Score >= imageScore ? cmd.Category : image?.Category ?? ThreatCategory.Heuristic;
                 string reason = cmd.Findings.Concat(image?.Findings ?? new List<ThreatFinding>())
                     .OrderByDescending(f => f.Score).FirstOrDefault()?.Description ?? "Lancement suspect";
+                // Même décision que l'enquête : son rapport sert d'explication.
+                if (conclusion.Ruling == Ruling.Stop && existingStops || conclusion.Ruling == Ruling.Pause && existingPauses)
+                {
+                    reason = conclusion.Report;
+                }
+
                 bool quarantine = image is { Verdict: not Verdict.Clean } && !ProcessTracker.IsAbusable(rec.ImagePath);
-                // Comportement (ligne de commande) suspect → pause + décision ; image seulement suspecte → alerte sans pause.
-                bool suspendOnSuspicious = cmd.Score >= suspicious;
                 var action = Engine.Response.HandleProcessThreat(rec, total, threat, category, reason, this, quarantine, suspendOnSuspicious,
                     storyFact: false);
                 keepSuspended = action == ActionTaken.Suspended;
+            }
+
+            // Mémoire du PC : le couple « parent lance enfant » est retenu pour tout lancement laissé tranquille ; le programme
+            // lui-même seulement s'il n'a montré aucun indice (on n'apprend pas l'habitude d'un intrus).
+            if (Engine.Settings.MemoryBrain && !rec.Handled && !keepSuspended && total < suspicious && conclusion.Ruling < Ruling.Alert)
+            {
+                Engine.Memory.Learn(total < Detective.LineMinimum ? rec.ImageSha256 : null, rec.ImagePath, parentImage, DateTime.UtcNow);
             }
         }
         finally

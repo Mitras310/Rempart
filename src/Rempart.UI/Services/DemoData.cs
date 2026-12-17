@@ -24,17 +24,36 @@ public static class DemoData
             QuarantineCount = 3,
             RuleHold = new RuleHoldInfo
             {
-                CheckedUtc = now.AddMinutes(-12), FilesChecked = 38_412, Complete = true, HeldRuleCount = 1, PendingCount = 1,
+                CheckedUtc = now.AddMinutes(-12), FilesChecked = 38_412, Complete = true, HeldRuleCount = 1, PendingCount = 1, TrustedCount = 2,
                 Pending =
                 {
                     new Rempart.Core.Engine.HeldFile
                     {
                         Path = @"C:\Users\Demo\AppData\Local\Programs\Atelier Photo\atelier-photo.exe",
                         Sha256 = "0f3c5a9e2b7d41c8a6e9f0b1d2c3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1",
-                        Rules = { "YARA.SUSP_Packed_Installer_Demo" }, ScoreBefore = 15, ScoreAfter = 65, FoundUtc = now.AddMinutes(-12)
+                        Rules = { "YARA.SUSP_Packed_Installer_Demo" }, ScoreBefore = 15, ScoreAfter = 65, FoundUtc = now.AddMinutes(-12),
+                        Descriptions = { ["YARA.SUSP_Packed_Installer_Demo"] = "Detects installers packed with an uncommon packer and an overlay larger than the program itself" }
+                    }
+                },
+                Trusted =
+                {
+                    new Rempart.Core.Engine.TrustedRuleFile
+                    {
+                        Path = @"C:\Users\Demo\AppData\Local\Programs\Lecteur Audio\lecteur.exe",
+                        Sha256 = "7a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9", Rule = "YARA.SUSP_Uncommon_Resource_Demo",
+                        Description = "Detects programs that carry an encrypted resource in an uncommon section", AddedUtc = now.AddDays(-3),
+                        ScoreBefore = 20, ScoreAfter = 55
+                    },
+                    new Rempart.Core.Engine.TrustedRuleFile
+                    {
+                        Path = @"C:\Users\Demo\AppData\Local\Programs\Lecteur Audio\lecteur.exe",
+                        Sha256 = "7a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9", Rule = "YARA.SUSP_NoVersionInfo_Demo",
+                        AddedUtc = now.AddDays(-3), ScoreBefore = 20, ScoreAfter = 55
                     }
                 }
             },
+            MemoryProgramCount = 214,
+            MemoryStartedUtc = now.AddDays(-23),
             ResponseMode = ResponseMode.Automatic,
             Sensitivity = Sensitivity.Standard,
             StartedUtc = now.AddHours(-5),
