@@ -83,11 +83,21 @@ public static partial class ScriptTransfer
                 }
 
                 // Programme ou script téléchargé puis lancé dans la foulée : la décision revient à l'utilisateur (pause), comme
-                // pour un programme lancé juste après avoir été téléchargé par un script.
+                // pour un programme lancé juste après avoir été téléchargé par un script. Sans fenêtre et effacé ensuite, il
+                // pèse plus lourd : c'est la façon de faire d'un chargeur qui ne veut ni être vu ni laisser de trace.
                 if (exec && ran && !fromFile && !cmdlet)
                 {
-                    return new ToolHit("Script.DownloadRun", ThreatCategory.Downloader, 55,
-                        $"Télécharge un programme ou un script ({Short(destination!)}) puis le lance.", destination);
+                    bool hidden = HiddenWindow().IsMatch(t);
+                    bool erased = Erases(t, destination!);
+                    string how = (hidden, erased) switch
+                    {
+                        (true, true) => ", sans fenêtre, et l'efface ensuite",
+                        (true, false) => ", sans fenêtre",
+                        (false, true) => " et l'efface ensuite",
+                        _ => ""
+                    };
+                    return new ToolHit("Script.DownloadRun", ThreatCategory.Downloader, 55 + (hidden ? 10 : 0) + (erased ? 5 : 0),
+                        $"Télécharge un programme ou un script ({Short(destination!)}) puis le lance{how}.", destination);
                 }
 
                 int score = 25 + (exec ? 12 : 0) + (ran ? 7 : 0) + (rawIp ? 5 : 0);
@@ -126,6 +136,36 @@ public static partial class ScriptTransfer
 
     private static string Short(string s) => s.Length <= 120 ? s : s[..120] + "…";
 
+    /// <summary>Le fichier téléchargé est-il effacé plus loin dans la même commande (Remove-Item, del…) ?</summary>
+    private static bool Erases(string text, string destination)
+    {
+        string name;
+        try
+        {
+            name = Path.GetFileName(destination.Replace('/', '\\'));
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        if (name.Length < 3)
+        {
+            return false;
+        }
+
+        foreach (Match m in Erase().Matches(text))
+        {
+            int end = Math.Min(text.Length, m.Index + m.Length + 300);
+            if (text.IndexOf(name, m.Index, end - m.Index, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private const RegexOptions Opt = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private const int Timeout = 250;
 
@@ -150,8 +190,16 @@ public static partial class ScriptTransfer
     [GeneratedRegex(@"(?:Out-File|Set-Content|Add-Content|WriteAll(?:Text|Bytes)\s*\(|\[(?:System\.)?IO\.File\]::Create\s*\()\s*(?:-(?:FilePath|Path|LiteralPath)\s+)?(""[^""]{1,300}""|'[^']{1,300}'|[^\s;|,]{1,300})", Opt, Timeout)]
     private static partial Regex WriteLocal();
 
-    [GeneratedRegex(@"\b(?:Start-Process|saps|Invoke-Item|ii|Invoke-Expression|iex|rundll32|regsvr32|msiexec)\b|&\s*[""'$(.]|\[(?:System\.)?Diagnostics\.Process\]::Start", Opt, Timeout)]
+    // Lancement : par PowerShell (Start-Process, &, iex…) ou en confiant le fichier à un interpréteur (powershell -File,
+    // wscript, cscript, mshta, cmd /c) — vu au labo le 17/12 : « iwr … -OutFile $env:TEMP\p.ps1; powershell -File … ».
+    [GeneratedRegex(@"\b(?:Start-Process|saps|Invoke-Item|ii|Invoke-Expression|iex|rundll32|regsvr32|msiexec)\b|&\s*[""'$(.]|\[(?:System\.)?Diagnostics\.Process\]::Start|\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n;|]{0,400}?\s-(?:f|fi|fil|file)\s|\b(?:wscript|cscript|mshta)(?:\.exe)?\s|\bcmd(?:\.exe)?\s+/[ck]\s", Opt, Timeout)]
     private static partial Regex RunsSomething();
+
+    [GeneratedRegex(@"\s-w(?:i(?:n(?:d(?:o(?:w(?:s(?:t(?:y(?:le?)?)?)?)?)?)?)?)?)?\s+(?:h(?:i(?:d(?:d(?:en?)?)?)?)?|1)\b", Opt, Timeout)]
+    private static partial Regex HiddenWindow();
+
+    [GeneratedRegex(@"\b(?:Remove-Item|ri|rm|del|erase|rmdir)\b", Opt, Timeout)]
+    private static partial Regex Erase();
 
     [GeneratedRegex(@"(?:https?|ftp)://\d{1,3}(?:\.\d{1,3}){3}(?:[:/]|\b)", Opt, Timeout)]
     private static partial Regex RawIp();

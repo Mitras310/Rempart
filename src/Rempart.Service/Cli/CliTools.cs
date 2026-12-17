@@ -192,7 +192,12 @@ public static class CliTools
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         string text = Rempart.Core.Engine.ScriptAnalyzer.DecodeText(File.ReadAllBytes(path));
-        var opinion = Rempart.Core.Engine.Scripts.ScriptBrain.Examine(text, Path.GetExtension(path));
+        string ext = Path.GetExtension(path);
+        // Outil d'explication : le bac à sable tourne quel que soit l'emplacement du fichier (programme isolé).
+        var ran = Rempart.Core.Engine.Scripts.ScriptEmulator.IsSupported(ext)
+            ? Rempart.Core.Engine.Scripts.ScriptEmulator.TryEmulate(text, ext, Path.GetFileName(path))
+            : null;
+        var opinion = Rempart.Core.Engine.Scripts.ScriptBrain.Examine(text, ext, ran);
         var u = opinion.Unfold;
         Console.WriteLine($"Langage : {u.Language} · dépliage en {sw.Elapsed.TotalMilliseconds:F0} ms{(u.Partial ? " (partiel)" : "")}, {u.Steps} chaînes reconstituées");
         Console.WriteLine($"Procédés : {(u.Techniques.Count == 0 ? "aucun" : string.Join(", ", u.Techniques))}");
@@ -211,6 +216,28 @@ public static class CliTools
         foreach (byte[] program in u.Programs)
         {
             Console.WriteLine($"Programme caché : {program.Length} octets, SHA-256 {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(program)).ToLowerInvariant()}");
+        }
+
+        if (ran is not null)
+        {
+            var rep = ran.Report;
+            string how = rep.Completed ? "exécuté jusqu'au bout" : rep.TimedOut ? "arrêté (temps écoulé)" : rep.Crashed ? "arrêté brutalement" : "arrêté : " + rep.Error;
+            Console.WriteLine($"Bac à sable : {how} en {rep.ElapsedMs} ms, {rep.Events.Count} gestes");
+            foreach (var e in rep.Events.Where(e => e.Kind is not ("member" or "call" or "set")).Take(30))
+            {
+                string where = e.Path is { Length: > 0 } p ? p + " " : "";
+                string size = e.Base64 is { Length: > 0 } b ? $" [{b.Length * 3 / 4:N0} octets]" : e.Text is { Length: > 0 } t ? $" [{t.Length:N0} caractères]" : "";
+                Console.WriteLine($"  {e.Kind} : {Short(where + e.Detail)}{size}");
+            }
+
+            if (ran.Summary() is { Length: > 0 } summary)
+            {
+                Console.WriteLine("  En bref : " + summary);
+            }
+        }
+        else if (Rempart.Core.Engine.Scripts.ScriptEmulator.IsSupported(ext))
+        {
+            Console.WriteLine("Bac à sable : indisponible");
         }
 
         Console.WriteLine($"Avis : {opinion.Finding?.Score.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "aucun"} {opinion.Finding?.Description}");
@@ -1305,6 +1332,7 @@ public static class CliTools
         HardeningTests.Run(engine, options, Truth);
         RuleHoldTests.Run(Truth);
         ScriptBrainTests.Run(engine, options, Truth);
+        ScriptEmulatorTests.Run(engine, options, Truth);
         DetectiveTests.Run(Truth);
         PcMemoryTests.Run(Truth);
         FirewallTests.Run(Truth);

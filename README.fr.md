@@ -363,3 +363,7 @@ livrée avec Rempart (`Signatures\signature-base-LICENCE.txt`).
 Le modèle de détection par apprentissage automatique a été entraîné par Rempart sur le jeu de données **EMBER2024**
 (licence Apache 2.0) ; son extraction de caractéristiques reproduit en C# la bibliothèque libre `thrember` (licence
 Apache 2.0).
+
+Le bac à sable des scripts exécute le JavaScript avec **Jint** (Sebastien Ros, licence BSD 2-Clause) et son analyseur
+**Acornima** (Adam Simon, licence BSD 3-Clause) ; leurs mentions sont livrées avec Rempart
+([THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)).

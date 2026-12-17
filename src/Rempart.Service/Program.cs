@@ -6,6 +6,12 @@ using Rempart.Service;
 using Rempart.Service.Cli;
 using Rempart.Service.Core;
 
+// ------------------------------------------------------------------ Bac à sable des scripts (programme isolé, voir ScriptSandbox)
+if (args.Length > 0 && args[0].Equals("--script-emulate", StringComparison.OrdinalIgnoreCase))
+{
+    return Rempart.Core.Engine.Scripts.ScriptEmulator.RunChild();
+}
+
 // ------------------------------------------------------------------ Outils en ligne de commande
 string? ArgValue(string name)
 {
@@ -26,6 +32,9 @@ if (args.Any(a => a.Equals("--forge-agents", StringComparison.OrdinalIgnoreCase)
 {
     return Rempart.Service.Agents.AgentForge.ForgeRelease(ArgValue("--dir") ?? AppContext.BaseDirectory, Console.WriteLine);
 }
+
+// Les scripts JavaScript sont exécutés au bac à sable dans un programme à part (service comme outils).
+Rempart.Service.Core.ScriptSandbox.Install();
 
 CliTools.ExtraSignatureDirectory = ArgValue("--sigdir");
 CliTools.DisableYara = args.Any(a => a.Equals("--no-yara", StringComparison.OrdinalIgnoreCase));

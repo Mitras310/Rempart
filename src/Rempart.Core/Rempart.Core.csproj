@@ -6,6 +6,11 @@
     <OutputType>Library</OutputType>
   </PropertyGroup>
 
+  <!-- Bac à sable des scripts : interpréteur JavaScript écrit en C# (Jint, BSD-2-Clause ; analyseur Acornima, BSD-3-Clause), sans accès au système (aucun objet .NET exposé). -->
+  <ItemGroup>
+    <PackageReference Include="Jint" Version="4.18.2" />
+  </ItemGroup>
+
   <!-- Cerveau « programmes » : modèle entraîné sur EMBER2024 (Apache 2.0), compressé, et ses paliers réglés. -->
   <ItemGroup>
     <EmbeddedResource Include="Engine\Ml\Model\rempart-pe.model.gz" LogicalName="Rempart.Brain.Model"

@@ -443,7 +443,8 @@ public static class BuiltInRules
             AllOf("SCRIPT.REFLECTIVE.LOAD", "Rempart:Trojan/PowerShell.ReflectiveLoad", ThreatCategory.Trojan, 75, ScriptLike,
                 "Chargement d'un programme .NET encodé directement en mémoire (sans fichier).", true,
                 G("r{~}eflection.assembly]::load", "a{~}ssembly]::load(", "[r{~}eflection.assembly]::load", "::l{~}oad([convert]"),
-                G("f{~}rombase64string", "g{~}zipstream", "d{~}eflatestream", "d{~}ecompress", "d{~}ownloaddata")),
+                G("f{~}rombase64string", "g{~}zipstream", "d{~}eflatestream", "d{~}ecompress", "d{~}ownloaddata", "g{~}etbytearrayasync",
+                    "i{~}nvoke-webrequest", "i{~}nvoke-restmethod", "n{~}et.webclient", "n{~}et.http.httpclient")),
 
             AllOf("SCRIPT.SHELLCODE.PS", "Rempart:Trojan/PowerShell.ShellcodeRunner", ThreatCategory.Trojan, 90, ScriptLike,
                 "Exécution de code machine injecté depuis PowerShell.", true,

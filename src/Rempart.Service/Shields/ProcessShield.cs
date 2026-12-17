@@ -823,7 +823,14 @@ public sealed partial class ProcessShield : ShieldBase
                     continue;
                 }
 
-                var result = Engine.Scanner.ScanFile(arg, Engine.CurrentScanOptions());
+                // Lancé par Windows Script Host : JavaScript exécuté au bac à sable quel que soit son dossier.
+                var options = Engine.CurrentScanOptions();
+                if (Path.GetFileName(image).ToLowerInvariant() is "wscript.exe" or "cscript.exe")
+                {
+                    options = options.ForScriptHostLaunch();
+                }
+
+                var result = Engine.Scanner.ScanFile(arg, options);
                 if (result.IsThreat)
                 {
                     return result;

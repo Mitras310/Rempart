@@ -29,6 +29,9 @@ public sealed class ScriptOpinion
     public ScriptCapability Hidden { get; init; }
 
     public ThreatFinding? Finding { get; init; }
+
+    /// <summary>Ce que le script a fait dans le bac à sable (null : pas exécuté).</summary>
+    public EmulationEvidence? Emulation { get; init; }
 }
 
 /// <summary>
@@ -153,16 +156,24 @@ public static class ScriptBrain
     public static string Describe(ScriptCapability capabilities) =>
         string.Join(", ", Labels.Where(l => capabilities.HasFlag(l.Capability)).Select(l => l.French));
 
-    /// <summary>Déplie et juge un script. <paramref name="extension"/> : extension du fichier (« .js », « .vbs »...).</summary>
-    public static ScriptOpinion Examine(string text, string extension)
+    /// <summary>
+    /// Déplie et juge un script. <paramref name="extension"/> : extension du fichier (« .js », « .vbs »...).
+    /// <paramref name="emulation"/> : ce que le script a fait dans le bac à sable (voir <see cref="ScriptEmulator"/>), qui
+    /// compte comme ce qu'il cache : un camouflage peut tromper le dépliage, pas l'exécution.
+    /// </summary>
+    public static ScriptOpinion Examine(string text, string extension, EmulationEvidence? emulation = null)
     {
         var unfold = ScriptUnfolder.Unfold(text, extension);
-        if (unfold.Language == ScriptLanguage.WebScript)
+        // Un script qui ressemble à une bibliothèque web mais qui, exécuté, se sert de Windows, est un script Windows.
+        bool ran = emulation is { UsedWindows: true };
+        if (unfold.Language == ScriptLanguage.WebScript && !ran)
         {
-            return new ScriptOpinion { Unfold = unfold };
+            return new ScriptOpinion { Unfold = unfold, Emulation = emulation };
         }
 
-        string raw = text.ToLowerInvariant();
+        var language = unfold.Language == ScriptLanguage.WebScript ? ScriptLanguage.JScript : unfold.Language;
+        // En clair, un chemin s'écrit avec des barres doublées (« CurrentVersion\\Run ») : il ne doit pas passer pour caché.
+        string raw = text.ToLowerInvariant().Replace("\\\\", "\\", StringComparison.Ordinal);
         var revealed = new System.Text.StringBuilder(unfold.Normalized.ToLowerInvariant());
         foreach (var layer in unfold.Layers)
         {
@@ -174,25 +185,38 @@ public static class ScriptBrain
             revealed.Append('\n').Append(command.ToLowerInvariant());
         }
 
+        if (emulation is not null)
+        {
+            revealed.Append('\n').Append(emulation.PseudoCode);
+            foreach (string code in emulation.Code)
+            {
+                revealed.Append('\n').Append(code.ToLowerInvariant());
+            }
+        }
+
         string revealedText = revealed.ToString();
         var clear = CapabilitiesOf(raw);
         var all = clear | CapabilitiesOf(revealedText);
         var hidden = all & ~clear;
         // Un JScript qui n'utilise aucun objet de Windows Script Host, même une fois déplié, ne peut rien faire sur Windows
         // (bibliothèque web minifiée sans marque reconnaissable) : seuls ses programmes cachés sont jugés.
-        bool host = unfold.Language != ScriptLanguage.JScript || ScriptUnfolder.HasWshObjects(text) || ScriptUnfolder.HasWshObjects(revealedText);
+        bool host = language != ScriptLanguage.JScript || ran || ScriptUnfolder.HasWshObjects(text) || ScriptUnfolder.HasWshObjects(revealedText);
         return new ScriptOpinion
         {
             Unfold = unfold,
             Capabilities = all,
             Hidden = hidden,
-            Finding = Judge(unfold, all, hidden, host)
+            Emulation = emulation,
+            Finding = Judge(unfold, language, all, hidden, host, emulation)
         };
     }
 
-    private static ThreatFinding? Judge(UnfoldResult unfold, ScriptCapability all, ScriptCapability hidden, bool host)
+    /// <summary>Repères du faux PC du bac à sable : les retrouver dans ce que le script envoie, c'est le voir décrire le PC.</summary>
+    private static readonly string[] FakePcMarks = { "desktop-7q2m4kd", "7q2m4kd", "1784342095", "optiplex", "windows 11 pro", "3c:7c:3f:12:9a:4e" };
+
+    private static ThreatFinding? Judge(UnfoldResult unfold, ScriptLanguage lang, ScriptCapability all, ScriptCapability hidden, bool host,
+        EmulationEvidence? emulation)
     {
-        var lang = unfold.Language;
         bool wsh = lang == ScriptLanguage.VBScript || (lang == ScriptLanguage.JScript && host);
         bool ps = lang is ScriptLanguage.PowerShell or ScriptLanguage.Unknown;
         bool batch = lang == ScriptLanguage.Batch;
@@ -227,6 +251,44 @@ public static class ScriptBrain
                 unfold.Programs.Count > 1 ? "programmes Windows cachés à l'intérieur" : "programme Windows caché à l'intérieur", ThreatCategory.Dropper);
         }
 
+        string? seen = null;
+        if (emulation is { } ev && wsh)
+        {
+            // Ce que le script a fait, exécuté dans le bac à sable : des gestes, plus des intentions.
+            seen = ev.Summary();
+            if (ev.Programs.Any())
+            {
+                Consider(85, "Rempart:Script/Dropper", "dépose un programme Windows sur le disque", ThreatCategory.Dropper);
+            }
+
+            if (ev.Report.Events.Any(e => e.Kind == "remote"))
+            {
+                Consider(80, "Rempart:Script/RemoteScriptlet", "charge et exécute un script hébergé sur Internet", ThreatCategory.Downloader);
+            }
+
+            if (ev.CopiesSelf && ev.Persistence.Count > 0)
+            {
+                Consider(80, "Rempart:Script/SelfInstall", "se recopie et s'inscrit au démarrage de Windows", ThreatCategory.Trojan);
+            }
+
+            bool describesPc = ev.Report.Events.Any(e => e.Kind is "send" or "fetch" &&
+                FakePcMarks.Any(m => (e.Detail + " " + e.Text).Contains(m, StringComparison.OrdinalIgnoreCase)));
+            if (describesPc)
+            {
+                bool settles = ev.Persistence.Count > 0 || ev.CopiesSelf || ev.Code.Count > 0 || ev.Commands.Count > 0;
+                Consider(settles ? 85 : 70, "Rempart:Script/Backdoor",
+                    settles ? "envoie la description du PC à une adresse Internet et attend ses ordres" : "envoie la description du PC à une adresse Internet",
+                    ThreatCategory.Backdoor);
+            }
+
+            var saved = ev.Files.Select(f => Path.GetFileName(f.Path)).Where(n => n.Length > 2).ToList();
+            if (ev.Urls.Count > 0 && saved.Count > 0 &&
+                ev.Commands.Any(c => saved.Any(n => c.Contains(n, StringComparison.OrdinalIgnoreCase))))
+            {
+                Consider(70, "Rempart:Script/Downloader", "télécharge un fichier, l'enregistre puis le lance", ThreatCategory.Downloader);
+            }
+        }
+
         if (wsh && hiddenSerious && acts)
         {
             Consider(85, "Rempart:Script/HiddenLoader", "commandes cachées", ThreatCategory.Downloader);
@@ -241,6 +303,12 @@ public static class ScriptBrain
             (all & (ScriptCapability.Download | ScriptCapability.WriteFile | ScriptCapability.DynamicCode | ScriptCapability.Hide | ScriptCapability.Persist)) != 0)
         {
             Consider(70, "Rempart:Script/Obfuscated.Launcher", "script camouflé qui lance des commandes", ThreatCategory.Script);
+        }
+
+        // PowerShell qui télécharge puis charge un programme directement en mémoire (sans fichier sur le disque), même en clair.
+        if (ps && all.HasFlag(ScriptCapability.Download) && all.HasFlag(ScriptCapability.InMemory))
+        {
+            Consider(70, "Rempart:Script/FilelessLoader", "télécharge un programme et le charge directement en mémoire", ThreatCategory.Downloader);
         }
 
         if (ps && techniques >= 2 && strong >= 1 && (all & (ScriptCapability.DynamicCode | ScriptCapability.InMemory)) != 0 &&
@@ -289,6 +357,11 @@ public static class ScriptBrain
         if (hiddenSerious)
         {
             parts.Add("rien de cela n'apparaît en clair dans le fichier");
+        }
+
+        if (seen is { Length: > 0 })
+        {
+            parts.Add("exécuté dans le bac à sable : " + seen);
         }
 
         if (unfold.Partial)

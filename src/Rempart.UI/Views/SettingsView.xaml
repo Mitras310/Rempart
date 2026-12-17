@@ -416,8 +416,8 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Margin="0,0,20,0">
-                                <TextBlock Text="Dépliage des scripts" Style="{StaticResource SettingTitle}" />
-                                <TextBlock Style="{StaticResource Body}" Text="Déplie les scripts Windows camouflés (texte découpé, Base64, codes de caractères…) dès leur arrivée, comme Windows le ferait au lancement, et juge ce qu'ils cherchent à faire : télécharger, lancer des commandes cachées, transporter un programme. Chaque alerte dit ce qui était caché." />
+                                <TextBlock Text="Lecture des scripts" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}" Text="Lit les scripts Windows comme Windows les exécuterait : déplie ceux qui sont camouflés (texte découpé, Base64, codes de caractères…) et fait tourner les scripts JavaScript dans un bac à sable fermé, sans Internet ni accès au PC, pour voir ce qu'ils essaient vraiment de faire : télécharger, lancer des commandes, déposer un programme, s'installer au démarrage. Chaque alerte dit ce qui a été vu." />
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ScriptBrain, Mode=TwoWay}" />
                         </Grid>

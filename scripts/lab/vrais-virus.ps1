@@ -721,8 +721,8 @@ $brainOn = -not ($settings -and $settings.programBrain -eq $false)
 $scriptOn = -not ($settings -and $settings.scriptBrain -eq $false)
 $storyOn = -not ($settings -and $settings.attackStory -eq $false)
 $onOff = { param($b) if ($b) { 'allumé' } else { 'éteint' } }
-$brainText = 'modèle de détection {0}, Dépliage des scripts {1}, Fil d''attaque {2}' -f (& $onOff $brainOn), (& $onOff $scriptOn), (& $onOff $storyOn)
-$brainNames = '« Détection par apprentissage automatique », « Dépliage des scripts » ET « Fil d''attaque »'
+$brainText = 'modèle de détection {0}, Lecture des scripts {1}, Fil d''attaque {2}' -f (& $onOff $brainOn), (& $onOff $scriptOn), (& $onOff $storyOn)
+$brainNames = '« Détection par apprentissage automatique », « Lecture des scripts » ET « Fil d''attaque »'
 if ($Mesurer -eq 'Rempart') {
     Write-Line "Cerveaux           : $brainText"
     if ($SansCerveaux -and ($brainOn -or $scriptOn -or $storyOn) -and -not $EssaiSurCePC) {

@@ -32,6 +32,27 @@ public sealed class ScanOptions
     /// <summary>Labo : ouvrir aussi les installateurs signés de Windows et Program Files (mesure des faux positifs).</summary>
     public bool OpenInstalledPackages { get; init; }
 
+    /// <summary>
+    /// Script que Windows Script Host (wscript, cscript) vient de lancer : il passe au bac à sable où qu'il soit rangé, même
+    /// s'il ressemble à une bibliothèque web — Windows est justement en train de l'exécuter.
+    /// </summary>
+    public bool LaunchedByScriptHost { get; init; }
+
+    /// <summary>Mêmes réglages, pour un script que Windows Script Host vient de lancer (sans le cache d'une analyse antérieure).</summary>
+    public ScanOptions ForScriptHostLaunch() => new()
+    {
+        MaliciousThreshold = MaliciousThreshold,
+        SuspiciousThreshold = SuspiciousThreshold,
+        ScanArchives = ScanArchives,
+        MaxFileSizeBytes = MaxFileSizeBytes,
+        UseCache = false,
+        LowPriorityIo = LowPriorityIo,
+        UseBrain = UseBrain,
+        UseScriptBrain = UseScriptBrain,
+        OpenInstalledPackages = OpenInstalledPackages,
+        LaunchedByScriptHost = true
+    };
+
     public static ScanOptions FromSettings(AppSettings settings, bool useCache = true)
     {
         var (malicious, suspicious) = settings.Thresholds;
@@ -354,6 +375,15 @@ public sealed class ScanEngine
                 }
             }
 
+            // Raccourci : lu comme Windows le lirait (cible et arguments), puis jugé comme la ligne de commande qu'il lance.
+            if ((kind & FileKind.Shortcut) != 0 && fi.Length <= MaxShortcutBytes && YaraCanChangeVerdict(null, GetLocationTrust(full), options))
+            {
+                fs.Position = 0;
+                byte[] link = new byte[fs.Length];
+                fs.ReadExactly(link);
+                ExamineShortcut(link, findings);
+            }
+
             if (!immune.IsEmpty)
             {
                 findings.AddRange(immune.Evaluate(immuneSession, result.Sha256, full, sections, immune.NeedsSketch ? scriptText : null,
@@ -497,7 +527,15 @@ public sealed class ScanEngine
         Scripts.ScriptOpinion opinion;
         try
         {
-            opinion = Scripts.ScriptBrain.Examine(text, ext);
+            // Bac à sable : le script JavaScript est exécuté à part, sur un faux Windows, pour voir ce qu'il fait vraiment.
+            Scripts.EmulationEvidence? emulation = null;
+            if (Scripts.ScriptEmulator.ShouldEmulate(text, ext, () => options.LaunchedByScriptHost || IsExposedScript(path)))
+            {
+                ct.ThrowIfCancellationRequested();
+                emulation = Scripts.ScriptEmulator.TryEmulate(text, ext, Path.GetFileName(path), ct);
+            }
+
+            opinion = Scripts.ScriptBrain.Examine(text, ext, emulation);
         }
         catch (Exception ex) when (ex is System.Text.RegularExpressions.RegexMatchTimeoutException or ArgumentException or InvalidOperationException
                                        or OutOfMemoryException or FormatException)
@@ -506,7 +544,8 @@ public sealed class ScanEngine
         }
 
         var unfold = opinion.Unfold;
-        if (unfold.Language == Scripts.ScriptLanguage.WebScript)
+        var ran = opinion.Emulation;
+        if (unfold.Language == Scripts.ScriptLanguage.WebScript && ran is not { UsedWindows: true })
         {
             return;
         }
@@ -530,6 +569,20 @@ public sealed class ScanEngine
         foreach (var layer in unfold.Layers)
         {
             hidden.Append('\n').Append(layer.Text);
+        }
+
+        if (ran is not null)
+        {
+            // Code fabriqué à la volée et fichiers texte écrits pendant l'exécution.
+            foreach (string code in ran.Code)
+            {
+                hidden.Append('\n').Append(code);
+            }
+
+            foreach (var file in ran.Files.Where(f => f.Text is { Length: > 0 }))
+            {
+                hidden.Append('\n').Append(file.Text);
+            }
         }
 
         if (hidden.Length > 0)
@@ -571,7 +624,21 @@ public sealed class ScanEngine
             }
         }
 
-        foreach (byte[] program in unfold.Programs)
+        foreach (string command in (ran?.Commands ?? new List<string>()).Take(12))
+        {
+            var analysis = CommandLineAnalyzer.Analyze(Rules, CommandImage(command), command, null);
+            foreach (var f in analysis.Findings)
+            {
+                if (known.Add(f.RuleId))
+                {
+                    findings.Add(Prefixed(f, "Commande lancée par le script : "));
+                }
+            }
+        }
+
+        var programs = unfold.Programs.Concat(ran?.Programs ?? Enumerable.Empty<byte[]>())
+            .DistinctBy(p => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(p))).Take(8).ToList();
+        foreach (byte[] program in programs)
         {
             ct.ThrowIfCancellationRequested();
             var inner = ScanBufferCore(program, "programme-cache.exe", options, path, depth + 1, ct, false, budget ?? new ContainerBudget());
@@ -585,6 +652,79 @@ public sealed class ScanEngine
                 });
             }
         }
+    }
+
+    private const int MaxShortcutBytes = 1024 * 1024;
+
+    /// <summary>
+    /// Raccourci Windows : la commande qu'il lance (cible + arguments) passe par l'analyse des lignes de commande, comme au
+    /// lancement d'un programme. Deux ruses propres aux raccourcis sont relevées en plus : la commande repoussée derrière des
+    /// espaces (l'Explorateur n'en montre que le début) et l'icône d'un document sur un raccourci qui lance un interpréteur.
+    /// </summary>
+    private void ExamineShortcut(byte[] data, List<ThreatFinding> findings)
+    {
+        if (ShortcutReader.Read(data) is not { Target: { Length: > 0 } target } link)
+        {
+            return;
+        }
+
+        var known = findings.Select(f => f.RuleId).ToHashSet(StringComparer.Ordinal);
+        string command = link.CommandLine;
+        var analysis = CommandLineAnalyzer.Analyze(Rules, target, command, null);
+        foreach (var f in analysis.Findings)
+        {
+            if (known.Add(f.RuleId))
+            {
+                findings.Add(new ThreatFinding(f.RuleId, f.Name, f.Category, f.Score, "Raccourci : " + f.Description) { NeedsWitness = f.NeedsWitness });
+            }
+        }
+
+        if (!CommandLineAnalyzer.IsScriptHostOrLolBin(target) || link.Arguments.Length == 0)
+        {
+            return;
+        }
+
+        string program = Path.GetFileName(target);
+        int padding = 0, run = 0;
+        foreach (char c in link.Arguments)
+        {
+            run = char.IsWhiteSpace(c) ? run + 1 : 0;
+            padding = Math.Max(padding, run);
+        }
+
+        if (padding >= 40 && known.Add("LNK.PADDING"))
+        {
+            findings.Add(new ThreatFinding("LNK.PADDING", "Rempart:Trojan/Shortcut.HiddenArguments", ThreatCategory.Trojan, 40,
+                $"Raccourci qui lance {program} et repousse sa commande derrière {padding} espaces (invisible dans les propriétés)."));
+        }
+
+        string icon = (link.IconLocation ?? "").ToLowerInvariant();
+        string[] documentIcons = { ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".rtf", ".jpg", ".png", "acrobat", "acrord", "winword",
+            "excel.exe", "msedge.exe", "chrome.exe", "firefox.exe", "notepad.exe", "\\shell32.dll", "\\imageres.dll" };
+        if (icon.Length > 0 && documentIcons.Any(i => icon.Contains(i, StringComparison.Ordinal)) &&
+            !icon.Contains(program.ToLowerInvariant(), StringComparison.Ordinal) && known.Add("LNK.DISGUISE"))
+        {
+            findings.Add(new ThreatFinding("LNK.DISGUISE", "Rempart:Trojan/Shortcut.Disguised", ThreatCategory.Trojan, 25,
+                $"Raccourci qui prend l'icône d'autre chose ({Path.GetFileName(link.IconLocation!.Split(',')[0])}) mais lance {program}."));
+        }
+    }
+
+    /// <summary>
+    /// Script JavaScript exposé : arrivé d'Internet (marque du Web) ou rangé là où arrivent les fichiers reçus (Téléchargements,
+    /// Temp, Public, Bureau, pièces jointes), hors dossiers de développement. Lui seul est exécuté au bac à sable même s'il
+    /// ressemble à une bibliothèque web (un camouflage peut l'imiter) ; ailleurs, seuls les scripts Windows reconnus le sont.
+    /// </summary>
+    private static bool IsExposedScript(string path)
+    {
+        string p = path.ToLowerInvariant();
+        if (p.Contains(@"\node_modules\") || p.Contains(@"\.git\") || p.Contains(@"\site-packages\") || p.Contains(@"\bower_components\"))
+        {
+            return false;
+        }
+
+        return HasInternetZone(path) || p.Contains(@"\downloads\") || p.Contains(@"\appdata\local\temp\") || p.Contains(@"\windows\temp\") ||
+               p.Contains(@"\users\public\") || p.Contains(@"\desktop\") || p.Contains(@"\inetcache\") || p.Contains(@"\content.outlook\") ||
+               p.Contains(@"\$recycle.bin\");
     }
 
     /// <summary>Programme lancé par une ligne de commande (« powershell -w hidden … » → powershell.exe).</summary>
@@ -703,6 +843,11 @@ public sealed class ScanEngine
                     ExamineScript(bufferText, ext.Length == 0 ? ".ps1" : ext, result.Path, options, ct, findings, depth, budget);
                 }
             }
+        }
+
+        if ((kind & FileKind.Shortcut) != 0 && data.Length <= MaxShortcutBytes)
+        {
+            ExamineShortcut(data, findings);
         }
 
         var immune = _immune;

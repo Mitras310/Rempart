@@ -68,6 +68,29 @@ public sealed class ResponseManager
         }
     }
 
+    /// <summary>Isole l'image d'un processus malveillant (jamais un outil de Windows détournable ni un fichier signé Microsoft).</summary>
+    private bool QuarantineImage(ProcessRecord proc, bool quarantineImage, string threatName, ThreatCategory category, int score, ShieldBase shield)
+    {
+        if (!quarantineImage || !File.Exists(proc.ImagePath) || ProcessTracker.IsAbusable(proc.ImagePath) ||
+            _engine.Processes.GetTrust(proc).Level == TrustLevel.Microsoft)
+        {
+            return false;
+        }
+
+        try
+        {
+            // Laisser au système le temps de libérer l'image.
+            Thread.Sleep(300);
+            _engine.Quarantine.Quarantine(proc.ImagePath, threatName, category, score, shield.Name, null);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Quarantaine de l'image impossible : {Path}", proc.ImagePath);
+            return false;
+        }
+    }
+
     /// <summary>
     /// Quarantaine du fichier en cause désigné par une enquête, quand ce n'est pas l'image du processus arrêté. Jamais un
     /// fichier de Windows, ni un fichier signé par Microsoft.
@@ -313,14 +336,21 @@ public sealed class ResponseManager
         {
             // Sans pilote noyau, un programme très bref (reg, cmd /c…) a souvent fini avant la fin de l'analyse : rien à
             // arrêter (et surtout pas le programme qui a repris son PID), mais la menace est consignée, jamais passée sous silence.
+            // Son FICHIER, lui, est toujours là (programme, ou bibliothèque / script désigné par l'enquête) : il est isolé comme
+            // si l'arrêt avait eu lieu, sinon il resterait prêt à être relancé (défaut vu au labo le 17/12 : deux bibliothèques
+            // Gozi jugées « arrêt » mais laissées en place parce que rundll32 avait fini en un quart de seconde).
             proc.Handled = true;
             shield.CountThreat();
             _engine.RecordThreat();
+            bool isolated = QuarantineImage(proc, quarantineImage, threatName, category, score, shield);
+            isolated |= QuarantineSubject(proc, subjectPath, threatName, category, score, shield);
+            var ended = isolated ? ActionTaken.Quarantined : ActionTaken.Logged;
             Publish(ActivityKind.Detection, Severity.Critical, $"Menace détectée (programme déjà terminé) : {proc.Name}",
-                $"{threatName} — {reason} Le programme s'est terminé avant que Rempart ait pu l'arrêter.",
-                proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Logged, threatName, score);
-            _engine.BroadcastDetection(threatName, proc.Name, "Détecté (programme déjà terminé)");
-            return ActionTaken.Logged;
+                $"{threatName} — {reason} Le programme s'est terminé avant que Rempart ait pu l'arrêter." +
+                (isolated ? " Son fichier a été mis en quarantaine." : ""),
+                proc.ImagePath, proc.Name, proc.Pid, shield.Id, ended, threatName, score);
+            _engine.BroadcastDetection(threatName, proc.Name, isolated ? "Mis en quarantaine (programme déjà terminé)" : "Détecté (programme déjà terminé)");
+            return ended;
         }
 
         if (score >= malicious)
@@ -354,22 +384,7 @@ public sealed class ResponseManager
 
             shield.CountThreat();
             _engine.RecordThreat();
-            var action = ActionTaken.Terminated;
-            if (quarantineImage && File.Exists(proc.ImagePath) && !ProcessTracker.IsAbusable(proc.ImagePath) &&
-                _engine.Processes.GetTrust(proc).Level != TrustLevel.Microsoft)
-            {
-                try
-                {
-                    // Laisser au système le temps de libérer l'image.
-                    Thread.Sleep(300);
-                    _engine.Quarantine.Quarantine(proc.ImagePath, threatName, category, score, shield.Name, null);
-                    action = ActionTaken.Quarantined;
-                }
-                catch (Exception ex)
-                {
-                    _log.LogWarning(ex, "Quarantaine de l'image impossible : {Path}", proc.ImagePath);
-                }
-            }
+            var action = QuarantineImage(proc, quarantineImage, threatName, category, score, shield) ? ActionTaken.Quarantined : ActionTaken.Terminated;
 
             // Fichier en cause désigné par l'enquête (bibliothèque, script) : c'est lui le coupable, pas l'outil de Windows.
             if (QuarantineSubject(proc, subjectPath, threatName, category, score, shield))

@@ -559,8 +559,7 @@ puis tout-tester.cmd a la racine du paquet. Ou restaurez un instantane d'avant c
 New-Item -ItemType Directory -Force "$Out\VRAIS-VIRUS" | Out-Null
 foreach ($entry in @(
         @{ Name = '1-verifier-isolement.cmd'; Note = 'verifie que la VM est isolee et prete (ne lance rien)'; Args = ",'-VerifSeule'" },
-        @{ Name = '2-tester-vrais-virus.cmd'; Note = 'test sur de VRAIS virus (VM isolee uniquement)'; Args = '' },
-        @{ Name = '3-mesurer-defender-seul.cmd'; Note = 'comparaison : meme lot, Microsoft Defender seul (Rempart desinstalle)'; Args = ",'-Mesurer','Defender'" })) {
+        @{ Name = '2-tester-vrais-virus.cmd'; Note = 'test sur de VRAIS virus (VM isolee uniquement)'; Args = '' })) {
     @(
         '@echo off'
         "rem Rempart - $($entry.Note), en administrateur."
@@ -572,8 +571,11 @@ foreach ($entry in @(
         "powershell -NoProfile -Command `"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\RempartLab\vrais-virus.ps1'$($entry.Args)`""
     ) | Set-Content -Path (Join-Path "$Out\VRAIS-VIRUS" $entry.Name) -Encoding ASCII
 }
-# Une serie = 2 tests (Rempart avec ses cerveaux, puis Defender seul) : l'ancien lanceur 'sans cerveaux' ne doit pas trainer.
-Remove-Item "$Out\VRAIS-VIRUS\4-tester-sans-cerveaux.cmd" -Force -ErrorAction SilentlyContinue
+# Une serie = 1 test (Rempart avec ses cerveaux, sur un lot NEUF) : depuis le 17/12, plus de comparaison 'Defender seul' ni
+# 'sans cerveaux' (decision de l'utilisateur) ; leurs anciens lanceurs et la liste du meme lot ne doivent pas trainer.
+foreach ($old in @('4-tester-sans-cerveaux.cmd', '3-mesurer-defender-seul.cmd', '0b-retelecharger-meme-lot.cmd', 'meme-lot.tsv', 'meme-lot-resume.txt')) {
+    Remove-Item (Join-Path "$Out\VRAIS-VIRUS" $old) -Force -ErrorAction SilentlyContinue
+}
 
 # Telechargement des echantillons (reseau BRANCHE, avant l'instantane et l'isolement) : banc d'essai, sans droits admin.
 @(
@@ -602,38 +604,6 @@ foreach ($dir in @((Join-Path $labRoot 'archives-vrais-virus'), (Join-Path $labR
 @("# Rempart - empreintes SHA-256 des echantillons deja testes ($($tested.Count)) : jamais repris dans un nouveau lot.") + @($tested) |
     Set-Content -Path "$Out\VRAIS-VIRUS\deja-testes.txt" -Encoding ASCII
 Write-Host "==> $($tested.Count) echantillons deja testes exclus du prochain lot" -ForegroundColor Cyan
-
-# MEME lot pour la comparaison (Defender seul) : celui du dernier test COMPLET avec Rempart et ses
-# cerveaux (dossier vrais-virus-<date> de sortie-vrais-virus). Retelecharge a l'identique par 0b-retelecharger-meme-lot.cmd,
-# en repartant de l'instantane habituel : pas besoin d'un instantane par lot.
-$lastRun = Get-ChildItem (Join-Path $labRoot 'sortie-vrais-virus') -Directory -Filter 'vrais-virus-2*' -ErrorAction SilentlyContinue |
-    Where-Object { (Test-Path (Join-Path $_.FullName 'lot.tsv')) -and (Test-Path (Join-Path $_.FullName 'COPIE-TERMINEE.txt')) } |
-    Sort-Object Name -Descending | Select-Object -First 1
-if ($lastRun) {
-    Copy-Item (Join-Path $lastRun.FullName 'lot.tsv') "$Out\VRAIS-VIRUS\meme-lot.tsv" -Force
-    $origin = @("Lot du test $($lastRun.Name) (Rempart avec ses cerveaux)")
-    $resumeFile = Join-Path $lastRun.FullName 'resume-lot.txt'
-    if (Test-Path $resumeFile) { $origin += @(Get-Content $resumeFile -Encoding UTF8 | Where-Object { $_.Trim() -and $_ -notmatch '^\s*.chec :' }) }
-    [IO.File]::WriteAllLines("$Out\VRAIS-VIRUS\meme-lot-resume.txt", [string[]]$origin, (New-Object Text.UTF8Encoding($false)))
-    $sameCount = @(Get-Content (Join-Path $lastRun.FullName 'lot.tsv') | Select-Object -Skip 1 | Where-Object { $_ -match '\b[0-9a-fA-F]{64}\b' }).Count
-    @(
-        '@echo off'
-        'rem Rempart - retelecharge EXACTEMENT le lot du dernier test avec Rempart (memes empreintes), pour les comparaisons.'
-        'rem Reseau BRANCHE, AVANT l''isolement. Rien n''est ouvert ni lance : chaque echantillon est range masque dans C:\RempartLab\vv-lot.'
-        'if not exist "C:\RempartLab\LabSim\Rempart.LabSim.exe" ('
-        '  echo Lancez d''abord SANS-PILOTE\1-installer-labo-sans-pilote.cmd, reseau encore branche.'
-        '  pause'
-        '  exit /b 1'
-        ')'
-        '"C:\RempartLab\LabSim\Rempart.LabSim.exe" vv-telecharger C:\RempartLab\vv-lot --meme-lot C:\RempartLab\VRAIS-VIRUS\meme-lot.tsv'
-        'echo.'
-        'pause'
-    ) | Set-Content -Path "$Out\VRAIS-VIRUS\0b-retelecharger-meme-lot.cmd" -Encoding ASCII
-    Write-Host "==> Meme lot pour la comparaison (Defender seul) : $($lastRun.Name), $sameCount echantillons" -ForegroundColor Cyan
-}
-else {
-    Write-Host "==> Aucun test complet avec Rempart dans sortie-vrais-virus : pas encore de meme lot pour les comparaisons" -ForegroundColor Yellow
-}
 
 # Dossier VIDE du PC hote ou le test depose ses resultats a la fin (partage quelques instants seulement).
 New-Item -ItemType Directory -Force (Join-Path (Split-Path $Out -Parent) 'sortie-vrais-virus') | Out-Null
@@ -678,7 +648,7 @@ B. ISOLER LA VM (VM eteinte, dans la fenetre principale de VirtualBox)
 C. LANCER LE TEST
 11. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Desactive.
 12. Rempart : mode Automatique. Page Sentinelles : au repos (interrupteur en haut a droite).
-    Page Parametres : "Detection par apprentissage automatique", "Depliage des scripts" et "Fil d'attaque" ALLUMES
+    Page Parametres : "Detection par apprentissage automatique", "Lecture des scripts" et "Fil d'attaque" ALLUMES
     (reglage normal).
 13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il doit dire "Tout est pret".
 14. Double-clic sur C:\RempartLab\VRAIS-VIRUS\2-tester-vrais-virus.cmd, puis tape OUI.
@@ -692,22 +662,7 @@ D. SORTIR LES RESULTATS, PUIS NETTOYER
 17. VirtualBox : Instantanes > ton instantane habituel > Restaurer (decoche "Creer un instantane de l'etat actuel").
 18. Dis a Claude que c'est fini : il lira E:\RempartLab\sortie-vrais-virus.
 
-E. COMPARAISON HONNETE AVEC MICROSOFT DEFENDER (meme lot, memes conditions)
-   Le MEME lot que le test C, le meme deroulement, mais Defender SEUL. Le test ne touche a aucun reglage de Defender : il
-   lit seulement son journal. Attends que Claude ait prepare le paquet : il contient la liste du lot du test C.
-19. Pars de ton instantane habituel (restaure a l'etape 17) : reseau branche, R: et S: la.
-20. Double-clic sur R:\SANS-PILOTE\1-installer-labo-sans-pilote.cmd (verifie la date jaune donnee par Claude).
-21. Double-clic sur C:\RempartLab\VRAIS-VIRUS\0b-retelecharger-meme-lot.cmd : il retelecharge EXACTEMENT les virus du
-    test C (memes empreintes, memes numeros). A la fin il affiche "MEME LOT ... 60/60" (ou presque).
-22. Eteins la VM, puis isole-la : etapes 6 a 10.
-23. Desinstalle Rempart : clic droit sur C:\RempartLab\Rempart\uninstall.ps1 > Executer avec PowerShell
-    (Rempart demande ton accord dans sa propre fenetre : accepte).
-24. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Active.
-25. Double-clic sur C:\RempartLab\VRAIS-VIRUS\3-mesurer-defender-seul.cmd, puis tape OUI. Ne reponds a aucune alerte.
-26. Sors les resultats et nettoie exactement comme aux etapes 15 a 17, puis dis a Claude que c'est fini.
-
-UNE SERIE = 2 TESTS : d'abord C (Rempart avec ses cerveaux, etapes 1 a 18), puis E (Defender seul, etapes 19 a 26),
-sur le meme lot. Le lot suivant sera NEUF (jamais un virus deja teste).
+UNE SERIE = 1 TEST (Rempart avec ses cerveaux, etapes 1 a 18). Le lot suivant sera NEUF (jamais un virus deja teste).
 
 JAMAIS : lancer ce test sur ton vrai PC (il refuse) ; rebrancher le reseau ou un dossier partage pendant le test (il se met
 en pause) ; demarrer la VM infectee sans restaurer l'instantane.

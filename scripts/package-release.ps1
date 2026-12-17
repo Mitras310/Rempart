@@ -112,7 +112,7 @@ if ($UpdateSignatures) {
 }
 
 Get-ChildItem $out -Filter *.pdb | Remove-Item -Force
-Copy-Item (Join-Path $root 'scripts\install.ps1'), (Join-Path $root 'scripts\uninstall.ps1'), (Join-Path $root 'LICENSE') $out -Force
+Copy-Item (Join-Path $root 'scripts\install.ps1'), (Join-Path $root 'scripts\uninstall.ps1'), (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD-PARTY-NOTICES.txt') $out -Force
 Copy-Item (Join-Path $root 'scripts\release\*') $out -Force
 
 if (Test-Path (Join-Path $sigCache 'signature-base.rybin')) {

@@ -402,3 +402,6 @@ Rempart (`Signatures\signature-base-LICENCE.txt`).
 
 The machine-learning detection model was trained by Rempart on the **EMBER2024** dataset (Apache License 2.0); its
 feature extraction reproduces the open-source `thrember` library (Apache License 2.0) in C#.
+
+The script sandbox runs JavaScript with **Jint** (Sebastien Ros, BSD 2-Clause License) and its parser **Acornima** (Adam
+Simon, BSD 3-Clause License); their notices ship with Rempart ([THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)).
