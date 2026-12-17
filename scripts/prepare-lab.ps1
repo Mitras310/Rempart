@@ -643,6 +643,8 @@ B. ISOLER LA VM (VM eteinte, dans la fenetre principale de VirtualBox)
  7. Configuration > Dossiers partages : supprime TOUS les dossiers de la liste.
  8. Configuration > General > Avance : "Presse-papier partage" = Desactive, "Glisser-deposer" = Desactive.
  9. Configuration > USB : decoche "Activer le controleur USB".
+    Configuration > Stockage > clic sur "Controleur : SATA" > coche "Utiliser le cache E/S de l'hote" (le disque
+    de la VM rame beaucoup moins ; restaurer l'instantane decoche la case, comme le reseau : a refaire a chaque isolement).
 10. OK, puis demarre la VM.
 
 C. LANCER LE TEST
