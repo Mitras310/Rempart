@@ -137,7 +137,10 @@ public static class Loc
         int colon = french.IndexOf(" : ", StringComparison.Ordinal);
         if (colon > 0 && Dictionary.TryGetValue(french[..colon] + " : {0}", out var pattern))
         {
-            return string.Format(Culture, pattern, Translate(french[(colon + 3)..], data: true));
+            // Suite en énumération « a, b, c » (procédés d'un script camouflé…) : chaque élément connu est traduit.
+            string rest = french[(colon + 3)..];
+            string inner = Translate(rest, data: true);
+            return string.Format(Culture, pattern, inner == rest ? TranslateList(rest) ?? rest : inner);
         }
 
         // « cmd.exe : description » (indices du fil d'attaque) : le nom du programme reste, la description est traduite.

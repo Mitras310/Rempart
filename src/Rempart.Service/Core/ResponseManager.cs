@@ -432,6 +432,18 @@ public sealed class ResponseManager
         return ok;
     }
 
+    /// <summary>Programme de Windows (dossier Windows) ou outil signé souvent détourné : jamais exclu pour toujours depuis une alerte.</summary>
+    internal static bool IsWindowsTool(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+        return path.StartsWith(windows, StringComparison.OrdinalIgnoreCase) || ProcessTracker.IsAbusable(path);
+    }
+
     /// <summary>Décision de l'utilisateur sur une alerte.</summary>
     public string ResolveAlert(string id, string action)
     {
@@ -468,14 +480,19 @@ public sealed class ResponseManager
                     _engine.Network.UnblockTemporary(proc.ImagePath);
                 }
 
-                if (action.Equals("allow", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(alert.Path))
+                // Un outil de Windows (cmd, PowerShell, msiexec…) n'est jamais exclu pour toujours depuis une alerte : l'exclure
+                // aveuglerait Rempart sur tout ce qu'un logiciel malveillant lui ferait faire. Il est autorisé cette fois seulement.
+                bool windowsTool = IsWindowsTool(alert.Path);
+                if (action.Equals("allow", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(alert.Path) && !windowsTool)
                 {
                     _engine.Exclusions.Add(ExclusionType.Process, alert.Path, "Autorisé depuis une alerte");
                 }
 
                 Publish(ActivityKind.Detection, Severity.Low, $"Autorisé par l'utilisateur : {alert.ProcessName ?? alert.Path}",
                     alert.ThreatName, alert.Path, alert.ProcessName, alert.Pid, alert.ShieldId, ActionTaken.Resumed, alert.ThreatName, alert.Score);
-                return action.Equals("allow", StringComparison.OrdinalIgnoreCase) ? "Processus autorisé et ajouté aux exclusions." : "Processus repris.";
+                return !action.Equals("allow", StringComparison.OrdinalIgnoreCase) ? "Processus repris."
+                    : windowsTool ? "Processus autorisé cette fois : c'est un outil de Windows, il reste surveillé."
+                    : "Processus autorisé et ajouté aux exclusions.";
 
             case "quarantine":
                 if (string.IsNullOrEmpty(alert.Path) || !File.Exists(alert.Path))

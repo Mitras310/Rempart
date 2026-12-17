@@ -43,6 +43,12 @@ public sealed class AppSettings
     /// </summary>
     public bool AttackStory { get; set; } = true;
 
+    /// <summary>
+    /// Cerveau « scripts » : déplie les scripts Windows camouflés (morceaux recollés, Base64, codes de caractères...) dès leur
+    /// arrivée et juge ce qu'ils cherchent à faire. Désactivable, notamment pour mesurer ce qu'il apporte.
+    /// </summary>
+    public bool ScriptBrain { get; set; } = true;
+
     public int MaxFileSizeMB { get; set; } = 200;
 
     public bool Notifications { get; set; } = true;

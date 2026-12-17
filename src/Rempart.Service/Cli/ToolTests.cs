@@ -347,6 +347,17 @@ internal static class ToolTests
             "l'âge se mesure à l'heure de l'événement, pas à celle de l'examen");
         truth("Discernement : thread créé 2 min après le démarrage = étudié", !Behavior.BehaviorJudge.IsFreshTarget(bornAt.AddMinutes(2), bornAt),
             "un thread tardif dans un autre programme reste un indice");
+        // 16/12 (labo, Rempart 0.6.0) : cmd.exe → conhost.exe et msiexec → msiexec mis en pause. L'heure des événements du noyau
+        // s'écartait de celle du système (VM remise à l'heure) : un premier thread tout neuf paraissait vieux.
+        var now = bornAt.AddSeconds(2);
+        truth("Discernement : horloge des événements décalée de 2 h = toujours un démarrage",
+            Behavior.BehaviorJudge.IsFreshTarget(now.AddHours(2), now, bornAt, bornAt), "l'heure de réception et l'heure de Windows suffisent");
+        truth("Discernement : numéro de processus réutilisé (ancien lancement noté) = toujours un démarrage",
+            Behavior.BehaviorJudge.IsFreshTarget(now.AddHours(2), now, bornAt.AddHours(-3), bornAt), "l'heure de création donnée par Windows fait foi");
+        truth("Discernement : vrai thread tardif, toutes horloges d'accord = étudié",
+            !Behavior.BehaviorJudge.IsFreshTarget(bornAt.AddMinutes(2), bornAt.AddMinutes(2), bornAt, bornAt), "un thread tardif reste un indice");
+        truth("Discernement : vrai thread tardif, heure de Windows inconnue = étudié",
+            !Behavior.BehaviorJudge.IsFreshTarget(bornAt.AddMinutes(2), bornAt.AddMinutes(2), bornAt, null), "un thread tardif reste un indice");
 
         // Forteresse
         truth("Forteresse : droits verrouillés du service", !SelfDefense.Citadel.BroadAdmin("D:(A;;CCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCLCSWRPLOCRRC;;;BA)(A;;CCLCSWLOCRRC;;;IU)"),

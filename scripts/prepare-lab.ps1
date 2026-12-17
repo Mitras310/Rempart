@@ -233,6 +233,7 @@ foreach ($name in 'lancer-atomic.ps1', 'atomic-etape.ps1', 'garde-atomic.ps1', '
     $text = [IO.File]::ReadAllText((Join-Path $root "scripts\lab\$name"), [Text.Encoding]::UTF8)
     [IO.File]::WriteAllText((Join-Path $Out $name), $text, $bom)
 }
+Copy-Item (Join-Path $root 'scripts\lab\atomic-berceaux.txt') (Join-Path $Out 'atomic-berceaux.txt') -Force
 
 @'
 @echo off
@@ -246,6 +247,7 @@ if not exist "C:\RempartLab\lancer-atomic.ps1" (
 if /i not "%~dp0"=="C:\RempartLab\" (
   copy /y "%~dp0lancer-atomic.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0atomic-etape.ps1" "C:\RempartLab\" >nul 2>&1
+  copy /y "%~dp0atomic-berceaux.txt" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0garde-atomic.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0outils-labo.ps1" "C:\RempartLab\" >nul 2>&1
 )
@@ -270,6 +272,7 @@ if /i not "%~dp0"=="C:\RempartLab\" (
   copy /y "%~dp0tout-tester.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0lancer-atomic.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0atomic-etape.ps1" "C:\RempartLab\" >nul 2>&1
+  copy /y "%~dp0atomic-berceaux.txt" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0garde-atomic.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0outils-labo.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0LabSim\Rempart.LabSim.exe" "C:\RempartLab\LabSim\" >nul 2>&1
@@ -294,6 +297,7 @@ if /i not "%~dp0"=="C:\RempartLab\" (
   copy /y "%~dp0tout-tester.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0lancer-atomic.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0atomic-etape.ps1" "C:\RempartLab\" >nul 2>&1
+  copy /y "%~dp0atomic-berceaux.txt" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0garde-atomic.ps1" "C:\RempartLab\" >nul 2>&1
   copy /y "%~dp0outils-labo.ps1" "C:\RempartLab\" >nul 2>&1
 )
@@ -464,6 +468,9 @@ $lines = @(Get-Content $out -Encoding UTF8 -ErrorAction SilentlyContinue)
 $lines | ForEach-Object { Write-Host $_ }
 $ok = $cp.ExitCode -eq 0 -and [bool]($lines | Where-Object { $_ -match 'R\S{1,3}SULTAT : OK' })
 Write-Host ""
+$ver = (Get-Item (Join-Path $env:ProgramFiles 'Rempart\Rempart.Service.exe')).VersionInfo.ProductVersion
+Write-Host ("Rempart installe : version {0}, paquet prepare le {1}" -f $ver, (Get-PackageStamp $dst)) -ForegroundColor Yellow
+Write-Host "(verifiez que cette date est celle que Claude vous a donnee : sinon, le dossier partage R: pointe vers un ancien paquet)" -ForegroundColor Yellow
 if ($ok) {
     Write-Host "Labo SANS PILOTE pret (controle : $out)." -ForegroundColor Green
     Write-Host "Ensuite : instantane VirtualBox '04 - Labo sans pilote', Defender coupe, sentinelles au repos," -ForegroundColor Green
@@ -497,6 +504,7 @@ foreach ($entry in @(
         '  copy /y "%~dp0..\tout-tester.ps1" "C:\RempartLab\" >nul 2>&1'
         '  copy /y "%~dp0..\lancer-atomic.ps1" "C:\RempartLab\" >nul 2>&1'
         '  copy /y "%~dp0..\atomic-etape.ps1" "C:\RempartLab\" >nul 2>&1'
+        '  copy /y "%~dp0..\atomic-berceaux.txt" "C:\RempartLab\" >nul 2>&1'
         '  copy /y "%~dp0..\garde-atomic.ps1" "C:\RempartLab\" >nul 2>&1'
         '  copy /y "%~dp0..\outils-labo.ps1" "C:\RempartLab\" >nul 2>&1'
         '  copy /y "%~dp0..\LabSim\Rempart.LabSim.exe" "C:\RempartLab\LabSim\" >nul 2>&1'
@@ -553,7 +561,7 @@ foreach ($entry in @(
         @{ Name = '1-verifier-isolement.cmd'; Note = 'verifie que la VM est isolee et prete (ne lance rien)'; Args = ",'-VerifSeule'" },
         @{ Name = '2-tester-vrais-virus.cmd'; Note = 'test sur de VRAIS virus (VM isolee uniquement)'; Args = '' },
         @{ Name = '3-mesurer-defender-seul.cmd'; Note = 'comparaison : meme lot, Microsoft Defender seul (Rempart desinstalle)'; Args = ",'-Mesurer','Defender'" },
-        @{ Name = '4-tester-sans-cerveaux.cmd'; Note = 'comparaison : meme lot, Rempart avec ses deux cerveaux eteints'; Args = ",'-SansCerveaux'" })) {
+        @{ Name = '4-tester-sans-cerveaux.cmd'; Note = 'comparaison : meme lot, Rempart avec ses trois cerveaux eteints'; Args = ",'-SansCerveaux'" })) {
     @(
         '@echo off'
         "rem Rempart - $($entry.Note), en administrateur."
@@ -594,6 +602,38 @@ foreach ($dir in @((Join-Path $labRoot 'archives-vrais-virus'), (Join-Path $labR
     Set-Content -Path "$Out\VRAIS-VIRUS\deja-testes.txt" -Encoding ASCII
 Write-Host "==> $($tested.Count) echantillons deja testes exclus du prochain lot" -ForegroundColor Cyan
 
+# MEME lot pour les comparaisons (Defender seul, Rempart sans cerveaux) : celui du dernier test COMPLET avec Rempart et ses
+# cerveaux (dossier vrais-virus-<date> de sortie-vrais-virus). Retelecharge a l'identique par 0b-retelecharger-meme-lot.cmd,
+# en repartant de l'instantane habituel : pas besoin d'un instantane par lot.
+$lastRun = Get-ChildItem (Join-Path $labRoot 'sortie-vrais-virus') -Directory -Filter 'vrais-virus-2*' -ErrorAction SilentlyContinue |
+    Where-Object { (Test-Path (Join-Path $_.FullName 'lot.tsv')) -and (Test-Path (Join-Path $_.FullName 'COPIE-TERMINEE.txt')) } |
+    Sort-Object Name -Descending | Select-Object -First 1
+if ($lastRun) {
+    Copy-Item (Join-Path $lastRun.FullName 'lot.tsv') "$Out\VRAIS-VIRUS\meme-lot.tsv" -Force
+    $origin = @("Lot du test $($lastRun.Name) (Rempart avec ses cerveaux)")
+    $resumeFile = Join-Path $lastRun.FullName 'resume-lot.txt'
+    if (Test-Path $resumeFile) { $origin += @(Get-Content $resumeFile -Encoding UTF8 | Where-Object { $_.Trim() -and $_ -notmatch '^\s*.chec :' }) }
+    [IO.File]::WriteAllLines("$Out\VRAIS-VIRUS\meme-lot-resume.txt", [string[]]$origin, (New-Object Text.UTF8Encoding($false)))
+    $sameCount = @(Get-Content (Join-Path $lastRun.FullName 'lot.tsv') | Select-Object -Skip 1 | Where-Object { $_ -match '\b[0-9a-fA-F]{64}\b' }).Count
+    @(
+        '@echo off'
+        'rem Rempart - retelecharge EXACTEMENT le lot du dernier test avec Rempart (memes empreintes), pour les comparaisons.'
+        'rem Reseau BRANCHE, AVANT l''isolement. Rien n''est ouvert ni lance : chaque echantillon est range masque dans C:\RempartLab\vv-lot.'
+        'if not exist "C:\RempartLab\LabSim\Rempart.LabSim.exe" ('
+        '  echo Lancez d''abord SANS-PILOTE\1-installer-labo-sans-pilote.cmd, reseau encore branche.'
+        '  pause'
+        '  exit /b 1'
+        ')'
+        '"C:\RempartLab\LabSim\Rempart.LabSim.exe" vv-telecharger C:\RempartLab\vv-lot --meme-lot C:\RempartLab\VRAIS-VIRUS\meme-lot.tsv'
+        'echo.'
+        'pause'
+    ) | Set-Content -Path "$Out\VRAIS-VIRUS\0b-retelecharger-meme-lot.cmd" -Encoding ASCII
+    Write-Host "==> Meme lot pour les comparaisons (Defender seul, sans cerveaux) : $($lastRun.Name), $sameCount echantillons" -ForegroundColor Cyan
+}
+else {
+    Write-Host "==> Aucun test complet avec Rempart dans sortie-vrais-virus : pas encore de meme lot pour les comparaisons" -ForegroundColor Yellow
+}
+
 # Dossier VIDE du PC hote ou le test depose ses resultats a la fin (partage quelques instants seulement).
 New-Item -ItemType Directory -Force (Join-Path (Split-Path $Out -Parent) 'sortie-vrais-virus') | Out-Null
 
@@ -608,9 +648,10 @@ DANGER : un vrai virus peut sortir de la VM par le reseau, par un dossier partag
 presse-papiers ou par le glisser-deposer. Ces portes sont fermees AVANT d'ouvrir le lot, et le test refuse de demarrer si
 le reseau ou un dossier partage est encore la. A la fin, la VM est restauree a l'instantane : elle redevient propre.
 
-A. PREPARER (reseau encore branche, dossiers partages encore la)
+A. PREPARER (en partant de ton instantane habituel, propre : reseau encore branche, dossiers partages encore la)
  1. Double-clic sur R:\SANS-PILOTE\1-installer-labo-sans-pilote.cmd (le dossier PARTAGE R:, pas C:\RempartLab). Il installe
-    le dernier Rempart et copie ce dossier dans C:\RempartLab\VRAIS-VIRUS. Il doit afficher "RESULTAT : OK".
+    le dernier Rempart et copie ce dossier dans C:\RempartLab\VRAIS-VIRUS. Il doit afficher "RESULTAT : OK" et, en jaune,
+    la date du paquet : ce doit etre celle donnee par Claude (sinon R: pointe vers un ancien paquet).
  2. (Premiere fois seulement) Ta cle MalwareBazaar : ouvre https://auth.abuse.ch/ (connexion avec GitHub) et copie la cle
     "Auth-Key". Elle se colle dans la fenetre de l'etape 3 ; une fois acceptee, la VM la garde (chiffree par Windows, dans
     la VM seulement) et ne la redemande plus.
@@ -623,8 +664,9 @@ A. PREPARER (reseau encore branche, dossiers partages encore la)
  4. Eteins la VM : menu Demarrer > Marche/Arret > Arreter.
 
 B. ISOLER LA VM (VM eteinte, dans la fenetre principale de VirtualBox)
- 5. D'ABORD l'instantane : VM selectionnee > Instantanes > Prendre, nom : Avant vrais virus <date du jour>
-    (il garde aussi les reglages actuels : en le restaurant a la fin, le reseau et S: reviendront tout seuls).
+ 5. Pas de nouvel instantane : ton instantane habituel (celui d'ou tu es parti, propre) suffit. Il garde le reseau et S: :
+    en le restaurant a la fin, ils reviendront tout seuls et la VM redeviendra propre. Ne le remplace JAMAIS par un etat
+    ou des virus ont ete ouverts.
  6. Configuration > Reseau > Adaptateur 1 : "Mode d'acces reseau" = Non attache.
     Adaptateurs 2, 3 et 4 : "Activer la carte reseau" doit etre decoche.
  7. Configuration > Dossiers partages : supprime TOUS les dossiers de la liste.
@@ -635,7 +677,8 @@ B. ISOLER LA VM (VM eteinte, dans la fenetre principale de VirtualBox)
 C. LANCER LE TEST
 11. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Desactive.
 12. Rempart : mode Automatique. Page Sentinelles : au repos (interrupteur en haut a droite).
-    Page Parametres : "Detection par apprentissage automatique" et "Fil d'attaque" ALLUMES (reglage normal).
+    Page Parametres : "Detection par apprentissage automatique", "Depliage des scripts" et "Fil d'attaque" ALLUMES
+    (reglage normal).
 13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il doit dire "Tout est pret".
 14. Double-clic sur C:\RempartLab\VRAIS-VIRUS\2-tester-vrais-virus.cmd, puis tape OUI.
     Duree : environ 1 h 30 pour 80 virus. Ne reponds a AUCUNE alerte de Rempart et ne touche a rien.
@@ -645,28 +688,32 @@ D. SORTIR LES RESULTATS, PUIS NETTOYER
 15. A la fin, la fenetre explique comment ajouter UN dossier partage neuf et vide de ton PC : E:\RempartLab\sortie-vrais-virus,
     nom "sortie", montage automatique, PAS de configuration permanente. Les resultats (du texte seulement) s'y copient seuls.
 16. Retire ce dossier partage, puis eteins la VM : Machine > Fermer > "Eteindre la machine" (PAS "Sauvegarder l'etat").
-17. VirtualBox : Instantanes > ton instantane "Avant vrais virus <date>" > Restaurer (decoche "Creer un instantane de l'etat actuel").
+17. VirtualBox : Instantanes > ton instantane habituel > Restaurer (decoche "Creer un instantane de l'etat actuel").
 18. Dis a Claude que c'est fini : il lira E:\RempartLab\sortie-vrais-virus.
 
 E. COMPARAISON HONNETE AVEC MICROSOFT DEFENDER (meme lot, memes conditions)
-   Le meme lot (celui de l'instantane), le meme deroulement, mais Defender SEUL. Le test ne touche a aucun reglage de
-   Defender : il lit seulement son journal.
-19. L'instantane restaure a l'etape 17 a remis le reseau et S: : refais les etapes 6 a 10 (isoler la VM, la demarrer).
-20. Desinstalle Rempart : clic droit sur C:\RempartLab\Rempart\uninstall.ps1 > Executer avec PowerShell
+   Le MEME lot que le test C, le meme deroulement, mais Defender SEUL. Le test ne touche a aucun reglage de Defender : il
+   lit seulement son journal. Attends que Claude ait prepare le paquet : il contient la liste du lot du test C.
+19. Pars de ton instantane habituel (restaure a l'etape 17) : reseau branche, R: et S: la.
+20. Double-clic sur R:\SANS-PILOTE\1-installer-labo-sans-pilote.cmd (verifie la date jaune donnee par Claude).
+21. Double-clic sur C:\RempartLab\VRAIS-VIRUS\0b-retelecharger-meme-lot.cmd : il retelecharge EXACTEMENT les virus du
+    test C (memes empreintes, memes numeros). A la fin il affiche "MEME LOT ... 60/60" (ou presque).
+22. Eteins la VM, puis isole-la : etapes 6 a 10.
+23. Desinstalle Rempart : clic droit sur C:\RempartLab\Rempart\uninstall.ps1 > Executer avec PowerShell
     (Rempart demande ton accord dans sa propre fenetre : accepte).
-21. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Active.
-22. Double-clic sur C:\RempartLab\VRAIS-VIRUS\3-mesurer-defender-seul.cmd, puis tape OUI. Ne reponds a aucune alerte.
-23. Sors les resultats et nettoie exactement comme aux etapes 15 a 17, puis dis a Claude que c'est fini.
+24. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Active.
+25. Double-clic sur C:\RempartLab\VRAIS-VIRUS\3-mesurer-defender-seul.cmd, puis tape OUI. Ne reponds a aucune alerte.
+26. Sors les resultats et nettoie exactement comme aux etapes 15 a 17, puis dis a Claude que c'est fini.
 
-F. CE QUE LES CERVEAUX APPORTENT (meme lot, Rempart avec ses deux cerveaux eteints)
-   Le meme lot, le meme deroulement, le meme Rempart, mais ses deux cerveaux coupes : la difference avec le test C est
+F. CE QUE LES CERVEAUX APPORTENT (meme lot, Rempart avec ses trois cerveaux eteints)
+   Le MEME lot, le meme deroulement, le meme Rempart, mais ses trois cerveaux coupes : la difference avec le test C est
    exactement ce que les cerveaux ajoutent (ou ce qu'ils derangent).
-24. L'instantane restaure a remis le reseau et S: : refais les etapes 6 a 10 (isoler la VM, la demarrer).
-25. Securite Windows : protection en temps reel Desactive (comme a l'etape 11).
-26. Rempart > Parametres : ETEINS "Detection par apprentissage automatique" ET "Fil d'attaque". Mode Automatique,
-    sentinelles au repos, comme a l'etape 12.
-27. Double-clic sur C:\RempartLab\VRAIS-VIRUS\4-tester-sans-cerveaux.cmd, puis tape OUI. Ne reponds a aucune alerte.
-28. Sors les resultats et nettoie exactement comme aux etapes 15 a 17, puis dis a Claude que c'est fini.
+27. Refais les etapes 19 a 22 (instantane habituel, installation, 0b-retelecharger-meme-lot.cmd, isolement).
+28. Securite Windows : protection en temps reel Desactive (comme a l'etape 11).
+29. Rempart > Parametres : ETEINS "Detection par apprentissage automatique", "Depliage des scripts" ET
+    "Fil d'attaque". Mode Automatique, sentinelles au repos, comme a l'etape 12.
+30. Double-clic sur C:\RempartLab\VRAIS-VIRUS\4-tester-sans-cerveaux.cmd, puis tape OUI. Ne reponds a aucune alerte.
+31. Sors les resultats et nettoie exactement comme aux etapes 15 a 17, puis dis a Claude que c'est fini.
 
 JAMAIS : lancer ce test sur ton vrai PC (il refuse) ; rebrancher le reseau ou un dossier partage pendant le test (il se met
 en pause) ; demarrer la VM infectee sans restaurer l'instantane.

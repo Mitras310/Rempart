@@ -33,6 +33,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _scanArchives;
     private bool _programBrain = true;
     private bool _attackStory = true;
+    private bool _scriptBrain = true;
     private bool _scanRemovable;
     private bool _autoBlockNetwork;
     private bool _notifications;
@@ -311,6 +312,18 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    public bool ScriptBrain
+    {
+        get => _scriptBrain;
+        set
+        {
+            if (Set(ref _scriptBrain, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
     public bool ProgramBrain
     {
         get => _programBrain;
@@ -507,6 +520,7 @@ public sealed class SettingsViewModel : ObservableObject
             ScanArchives = settings.ScanArchives;
             ProgramBrain = settings.ProgramBrain;
             AttackStory = settings.AttackStory;
+            ScriptBrain = settings.ScriptBrain;
             ScanRemovableDrives = settings.ScanRemovableDrives;
             AutoBlockNetworkOnThreat = settings.AutoBlockNetworkOnThreat;
             Notifications = settings.Notifications;
@@ -532,6 +546,7 @@ public sealed class SettingsViewModel : ObservableObject
         settings.ScanArchives = ScanArchives;
         settings.ProgramBrain = ProgramBrain;
         settings.AttackStory = AttackStory;
+        settings.ScriptBrain = ScriptBrain;
         settings.ScanRemovableDrives = ScanRemovableDrives;
         settings.AutoBlockNetworkOnThreat = AutoBlockNetworkOnThreat;
         settings.Notifications = Notifications;

@@ -82,7 +82,9 @@ and installs nothing.
 
 **Engine:** 48 built-in rules (Aho-Corasick, ASCII and UTF-16) **plus ~10,800 YARA rules** after an update (built-in YARA
 interpreter, no external library), a list of ~2,200 vulnerable or malicious kernel drivers (LOLDrivers), PE analysis (packers, entropy, injection, keylogger and ransomware imports…), script obfuscation
-analysis, ZIP archives and Office documents (macros, remote templates, Follina), name heuristics (double extension,
+analysis and **script unfolding** (disguised JScript, VBScript, PowerShell and Batch scripts are taken apart as soon as they
+arrive — text split into pieces, Base64, character codes, variable fragments — then judged on what they would do, with the
+hidden commands shown in the alert), ZIP archives and Office documents (macros, remote templates, Follina), name heuristics (double extension,
 RTLO), Mark of the Web, and offline Authenticode verification (embedded signatures and Windows catalogs).
 
 ### Discernment: an analyst's judgment

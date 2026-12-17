@@ -27,11 +27,6 @@ public partial class QuarantineView : UserControl
     public QuarantineView() => InitializeComponent();
 }
 
-public partial class ThreatsView : UserControl
-{
-    public ThreatsView() => InitializeComponent();
-}
-
 public partial class SentinelsView : UserControl
 {
     public SentinelsView() => InitializeComponent();

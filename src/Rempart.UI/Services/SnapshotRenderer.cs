@@ -446,6 +446,32 @@ public static class SnapshotRenderer
             Pump();
         }
 
+        if (Wanted("brains"))
+        {
+            string start = Loc.Language, other = Loc.IsEnglish ? "fr" : "en";
+            vm.CurrentPageKey = "settings";
+            Pump();
+            ScrollTo(window, fe => fe is System.Windows.Controls.Primitives.ToggleButton tb &&
+                                   System.Windows.Data.BindingOperations.GetBinding(tb, System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.Path?.Path == "ProgramBrain");
+            Pump();
+            Render(window, Path.Combine(directory, $"brains-settings-{start}.png"));
+            Loc.SetLanguage(other, save: false);
+            Pump();
+            Render(window, Path.Combine(directory, $"brains-settings-{other}.png"));
+            // Explications du cerveau « scripts » telles que l'écran des menaces les affichera dans l'autre langue.
+            File.WriteAllLines(Path.Combine(directory, $"brains-explications-{other}.txt"), new[]
+            {
+                "Script Windows (JScript) : commandes cachées · procédés : texte découpé en morceaux, codes de caractères · une fois déplié : " +
+                "lance des commandes ou des programmes, télécharge depuis Internet, travaille sans fenêtre · rien de cela n'apparaît en clair dans le fichier",
+                "Script (PowerShell) : programme Windows caché à l'intérieur · procédés : Base64, contenu compressé · ce qu'il fait : écrit des fichiers · dépliage partiel (fichier très long)",
+                "Script (Batch) : commandes cachées · procédés : commandes reconstituées par fragments de variables, caractères d'échappement insérés dans les commandes",
+                "Commande cachée : Détournement d'un utilitaire Windows légitime pour télécharger ou exécuter du code.",
+                "Code caché : Détournement d'un utilitaire Windows légitime pour télécharger ou exécuter du code."
+            }.Select(Loc.T));
+            Loc.SetLanguage(start, save: false);
+            Pump();
+        }
+
         if (Wanted("langswitch"))
         {
             string start = Loc.Language, other = Loc.IsEnglish ? "fr" : "en";
@@ -500,9 +526,32 @@ public static class SnapshotRenderer
             vm.CurrentPageKey = "dashboard";
             Pump();
             Render(window, Path.Combine(directory, "situation-dashboard.png"));
+            // Beaucoup de décisions en attente : la carte défile, et parcourir le journal la replie sur une ligne.
+            foreach (string tool in new[] { "cmd.exe", "msiexec.exe", "powershell.exe", "wscript.exe" })
+            {
+                vm.Alerts.Add(new Rempart.Core.Models.PendingAlert
+                {
+                    Kind = Rempart.Core.Models.AlertKind.SuspendedProcess,
+                    Severity = Rempart.Core.Models.Severity.Medium,
+                    Title = "Programme mis en pause : " + tool,
+                    Detail = "Injection de code dans un autre programme (certitude 63 %).",
+                    Path = @"C:\Windows\System32\" + tool,
+                    ProcessName = tool,
+                    Score = 63
+                });
+            }
+
             vm.CurrentPageKey = "threats";
             Pump();
             Render(window, Path.Combine(directory, "situation-threats.png"));
+            var journal = Descendants(window).OfType<System.Windows.Controls.ListBox>().FirstOrDefault(l => l.Name == "JournalList");
+            var scroller = journal is null ? null : Descendants(journal).OfType<System.Windows.Controls.ScrollViewer>().FirstOrDefault();
+            scroller?.ScrollToVerticalOffset(3);
+            Pump();
+            Render(window, Path.Combine(directory, "situation-threats-folded.png"));
+            scroller?.ScrollToVerticalOffset(0);
+            Pump();
+            Render(window, Path.Combine(directory, "situation-threats-unfolded.png"));
             vm.CurrentPageKey = "dashboard";
         }
 

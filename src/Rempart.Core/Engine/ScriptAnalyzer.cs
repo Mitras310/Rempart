@@ -99,8 +99,10 @@ public static partial class ScriptAnalyzer
         string ext = extension.ToLowerInvariant();
 
         // Les gros bundles JavaScript web (webpack, minifiés) ne sont pas des scripts Windows Script Host :
-        // leurs caractéristiques (lignes géantes, entropie, concaténations) sont normales.
-        if (ext is ".js" or ".mjs" or ".cjs" && text.Length > 1_000_000)
+        // leurs caractéristiques (lignes géantes, entropie, concaténations) sont normales. Un gros script Windows Script Host
+        // reconnaissable (souvent gonflé exprès pour échapper aux limites de taille des antivirus), lui, est analysé ; un gros
+        // script aux objets camouflés est jugé par le dépliage des scripts.
+        if (ext is ".js" or ".mjs" or ".cjs" && text.Length > 1_000_000 && !Scripts.ScriptUnfolder.LooksLikeWshScript(text))
         {
             return findings;
         }

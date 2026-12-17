@@ -26,6 +26,9 @@ public sealed class ScanOptions
     /// <summary>Avis du cerveau « programmes » (modèle de détection local) sur les fichiers PE.</summary>
     public bool UseBrain { get; init; } = true;
 
+    /// <summary>Cerveau « scripts » : dépliage et jugement des scripts Windows camouflés.</summary>
+    public bool UseScriptBrain { get; init; } = true;
+
     /// <summary>Labo : ouvrir aussi les installateurs signés de Windows et Program Files (mesure des faux positifs).</summary>
     public bool OpenInstalledPackages { get; init; }
 
@@ -39,7 +42,8 @@ public sealed class ScanOptions
             ScanArchives = settings.ScanArchives,
             MaxFileSizeBytes = settings.MaxFileSizeMB * 1024L * 1024L,
             UseCache = useCache,
-            UseBrain = settings.ProgramBrain
+            UseBrain = settings.ProgramBrain,
+            UseScriptBrain = settings.ScriptBrain
         };
     }
 }
@@ -106,6 +110,9 @@ public sealed class ScanEngine
 
     /// <summary>Cerveau « programmes » : avis d'un modèle de détection entraîné, traité comme une heuristique.</summary>
     public Ml.ProgramBrain Brain { get; set; } = Ml.ProgramBrain.Empty;
+
+    /// <summary>Cerveau « scripts » disponible (coupé en ligne de commande par --no-brain, pour mesurer ce qu'il apporte).</summary>
+    public bool ScriptBrainEnabled { get; set; } = true;
 
     private const int YaraMaxBytes = 16 * 1024 * 1024;
 
@@ -338,6 +345,13 @@ public sealed class ScanEngine
                 fs.ReadExactly(text);
                 scriptText = ScriptAnalyzer.DecodeText(text);
                 findings.AddRange(ScriptAnalyzer.Analyze(scriptText, ext));
+
+                // Cerveau « scripts » : mêmes garde-fous que YARA (inutile là où une heuristique ne peut pas changer le verdict).
+                if (options.UseScriptBrain && ScriptBrainEnabled && YaraCanChangeVerdict(null, GetLocationTrust(full), options))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    ExamineScript(scriptText, ext, full, options, ct, findings, 0, null);
+                }
             }
 
             if (!immune.IsEmpty)
@@ -474,6 +488,115 @@ public sealed class ScanEngine
     }
 
     /// <summary>
+    /// Cerveau « scripts » : avis sur le script déplié, puis règles, YARA et analyse des commandes sur ce qui était caché, et
+    /// analyse complète des programmes trouvés encodés à l'intérieur. Une règle déjà relevée sur le fichier n'est pas recomptée.
+    /// </summary>
+    private void ExamineScript(string text, string ext, string path, ScanOptions options, CancellationToken ct, List<ThreatFinding> findings,
+        int depth, ContainerBudget? budget)
+    {
+        Scripts.ScriptOpinion opinion;
+        try
+        {
+            opinion = Scripts.ScriptBrain.Examine(text, ext);
+        }
+        catch (Exception ex) when (ex is System.Text.RegularExpressions.RegexMatchTimeoutException or ArgumentException or InvalidOperationException
+                                       or OutOfMemoryException or FormatException)
+        {
+            return;
+        }
+
+        var unfold = opinion.Unfold;
+        if (unfold.Language == Scripts.ScriptLanguage.WebScript)
+        {
+            return;
+        }
+
+        var known = findings.Select(f => f.RuleId).ToHashSet(StringComparer.Ordinal);
+        static ThreatFinding Prefixed(ThreatFinding f, string prefix) =>
+            new(f.RuleId, f.Name, f.Category, f.Score, prefix + f.Description) { NeedsWitness = f.NeedsWitness };
+
+        if (opinion.Finding is { } verdict && known.Add(verdict.RuleId))
+        {
+            findings.Add(verdict);
+        }
+
+        // Ce qui était caché : le code reconstitué et les contenus décodés, jugés par les règles et par YARA.
+        var hidden = new StringBuilder();
+        if (unfold.Steps > 0)
+        {
+            hidden.Append(unfold.Normalized);
+        }
+
+        foreach (var layer in unfold.Layers)
+        {
+            hidden.Append('\n').Append(layer.Text);
+        }
+
+        if (hidden.Length > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            byte[] bytes = Encoding.UTF8.GetBytes(hidden.Length > 16_000_000 ? hidden.ToString(0, 16_000_000) : hidden.ToString());
+            var state = Rules.NewState();
+            Rules.Feed(state, bytes);
+            foreach (var f in Rules.Evaluate(state, FileKind.Script, extension: ext))
+            {
+                if (known.Add(f.RuleId))
+                {
+                    findings.Add(Prefixed(f, "Code caché : "));
+                }
+            }
+
+            if (Yara.RuleCount > 0)
+            {
+                int length = Math.Min(bytes.Length, YaraMaxBytes);
+                foreach (var f in Yara.Scan(bytes, length, bytes.Length, null, FileKind.Script, path))
+                {
+                    if (known.Add(f.RuleId))
+                    {
+                        findings.Add(Prefixed(f, "Code caché : "));
+                    }
+                }
+            }
+        }
+
+        foreach (string command in unfold.Commands.Take(12))
+        {
+            var analysis = CommandLineAnalyzer.Analyze(Rules, CommandImage(command), command, null);
+            foreach (var f in analysis.Findings)
+            {
+                if (known.Add(f.RuleId))
+                {
+                    findings.Add(Prefixed(f, "Commande cachée : "));
+                }
+            }
+        }
+
+        foreach (byte[] program in unfold.Programs)
+        {
+            ct.ThrowIfCancellationRequested();
+            var inner = ScanBufferCore(program, "programme-cache.exe", options, path, depth + 1, ct, false, budget ?? new ContainerBudget());
+            if (inner.Verdict != Verdict.Clean)
+            {
+                var top = inner.Findings.FirstOrDefault();
+                findings.Add(new ThreatFinding("SCRIPT.PAYLOAD", inner.ThreatName ?? "Rempart:Script/Payload", inner.Category, inner.Score,
+                    "Programme caché dans le script : " + (top?.Description is { Length: > 0 } d ? d : inner.ThreatName ?? ""))
+                {
+                    NeedsWitness = inner.AwaitsWitness
+                });
+            }
+        }
+    }
+
+    /// <summary>Programme lancé par une ligne de commande (« powershell -w hidden … » → powershell.exe).</summary>
+    private static string CommandImage(string command)
+    {
+        string s = command.TrimStart();
+        string first = s.StartsWith('"') ? s[1..].Split('"')[0] : s.Split(' ', '\t')[0];
+        string name = Path.GetFileName(first);
+        return name.Contains('.') ? name : name + ".exe";
+    }
+
+    /// <summary>
     /// Le fichier de test EICAR est un petit fichier autonome (68 octets, 128 au plus). Un programme ou un gros document qui
     /// contient cette phrase (bibliothèque antivirus, PowerShell de Microsoft…) la cite : ce n'est pas le fichier de test.
     /// </summary>
@@ -572,6 +695,13 @@ public sealed class ScanEngine
             {
                 bufferText = ScriptAnalyzer.DecodeText(data);
                 findings.AddRange(ScriptAnalyzer.Analyze(bufferText, ext.Length == 0 ? ".ps1" : ext));
+
+                // Script sorti d'une archive (zip joint à un courriel...) : déplié et jugé comme un fichier. Pas pour un contenu
+                // en cours d'exécution (AMSI le montre déjà déplié).
+                if (!executed && (kind & FileKind.Script) != 0 && options.UseScriptBrain && ScriptBrainEnabled)
+                {
+                    ExamineScript(bufferText, ext.Length == 0 ? ".ps1" : ext, result.Path, options, ct, findings, depth, budget);
+                }
             }
         }
 

@@ -80,6 +80,11 @@ internal static class Program
                 return RealSamples.Extract(args[1], args[2], Option(args, "--mdp") ?? "infected", int.TryParse(Option(args, "--max"), out int max) ? max : 80);
             }
 
+            if (args.Length >= 2 && args[0] == "vv-telecharger" && Option(args, "--meme-lot") is { } sameLot)
+            {
+                return RealSamples.DownloadSameLot(args[1], sameLot, Option(args, "--api"));
+            }
+
             if (args.Length >= 2 && args[0] == "vv-telecharger")
             {
                 return RealSamples.Download(args[1], int.TryParse(Option(args, "--nombre"), out int n) ? n : 60,

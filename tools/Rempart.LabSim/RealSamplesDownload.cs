@@ -16,6 +16,11 @@ namespace Rempart.LabSim;
 ///       Écrit lot.tsv (famille de chaque échantillon) et resume-lot.txt. Rien n'est ouvert ni lancé ici.
 ///       --exclure : empreintes SHA-256 des échantillons DÉJÀ testés (sur lesquels Rempart a été corrigé) : jamais repris, pour
 ///       que chaque nouveau lot mesure Rempart sur des virus qu'il n'a jamais vus.
+///
+///   vv-telecharger &lt;dossier&gt; --meme-lot meme-lot.tsv
+///       Retélécharge EXACTEMENT le lot d'un test précédent (son lot.tsv : mêmes empreintes, mêmes numéros), pour les
+///       comparaisons (Defender seul, Rempart sans cerveaux) en repartant du même instantané propre que le test avec Rempart,
+///       sans garder un instantané par lot. Le résumé du lot commence par « MÊME LOT ».
 /// </summary>
 internal static partial class RealSamples
 {
@@ -50,31 +55,13 @@ internal static partial class RealSamples
         }
 
         Console.WriteLine();
-        string? saved = LoadSavedKey();
-        bool fromSaved = saved is { Length: >= 16 };
-        string key;
-        if (fromSaved)
+        string? key = ObtainKey(out bool fromSaved);
+        if (key is null)
         {
-            Console.WriteLine("Clé Auth-Key : celle déjà enregistrée dans cette VM (chiffrée par Windows).");
-            Console.WriteLine($"(Pour qu'elle soit oubliée : supprime {SavedKeyFile})");
-            key = saved!;
-        }
-        else
-        {
-            Console.WriteLine("Ta clé « Auth-Key » est sur https://auth.abuse.ch/ (connecté avec GitHub). Copie-la, puis colle-la ici");
-            Console.WriteLine("(clic droit, ou Ctrl+V). Elle ne s'affiche pas. Une fois acceptée, elle est gardée chiffrée dans cette VM");
-            Console.WriteLine("seulement : plus besoin de la recoller les fois suivantes.");
-            key = ReadSecret("Clé Auth-Key : ");
-            if (key.Length < 16)
-            {
-                Console.WriteLine("Clé trop courte : copie toute la clé depuis https://auth.abuse.ch/ et relance.");
-                return 6;
-            }
+            return 6;
         }
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(180) };
-        http.DefaultRequestHeaders.Add("Auth-Key", key);
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Rempart-Lab/1.0");
+        using var http = NewClient(key);
 
         // 1. Les candidats : les plus récents de chaque type.
         Console.WriteLine();
@@ -95,19 +82,9 @@ internal static partial class RealSamples
             }
 
             string queryStatus = JsonStatus(body);
-            if (status is 401 or 403 || queryStatus is "no_api_key" or "unknown_auth_key" or "user_blacklisted" or "invalid_auth_key")
+            if (IsKeyRefused(status, queryStatus))
             {
-                if (fromSaved)
-                {
-                    ForgetSavedKey();
-                    Console.WriteLine($"La clé enregistrée est refusée par MalwareBazaar (réponse {status} {queryStatus}) : elle est oubliée.");
-                    Console.WriteLine("Relance, puis colle ta clé actuelle depuis https://auth.abuse.ch/.");
-                }
-                else
-                {
-                    Console.WriteLine($"Clé refusée par MalwareBazaar (réponse {status} {queryStatus}). Recopie-la depuis https://auth.abuse.ch/ et relance.");
-                }
-
+                ReportRefusedKey(fromSaved, status, queryStatus);
                 return 6;
             }
 
@@ -255,6 +232,191 @@ internal static partial class RealSamples
         Console.WriteLine();
         Console.Write(summary);
         return picked > 0 ? 0 : 5;
+    }
+
+    /// <summary>Le lot d'un test précédent, retéléchargé à l'identique (mêmes empreintes, mêmes numéros de fichier).</summary>
+    public static int DownloadSameLot(string folder, string lotFile, string? api)
+    {
+        api ??= DefaultApi;
+        Console.WriteLine("REMPART - RETÉLÉCHARGEMENT DU MÊME LOT (MalwareBazaar)");
+        Console.WriteLine();
+        if (!File.Exists(lotFile))
+        {
+            Console.WriteLine($"Liste du lot introuvable : {lotFile}");
+            Console.WriteLine("Réinstalle le labo (R:\\SANS-PILOTE\\1-installer-labo-sans-pilote.cmd) avec le paquet préparé par Claude.");
+            return 2;
+        }
+
+        string[] lines = File.ReadAllLines(lotFile, Encoding.UTF8).Where(l => l.Trim().Length > 0).ToArray();
+        string[] header = lines.Length > 0 ? lines[0].Split('\t') : Array.Empty<string>();
+        int colN = Array.IndexOf(header, "n"), colSha = Array.IndexOf(header, "sha256");
+        var rows = new List<(int N, string Sha256, string Line)>();
+        foreach (string line in lines.Skip(1))
+        {
+            string[] cells = line.Split('\t');
+            if (colN < 0 || colSha < 0 || cells.Length <= Math.Max(colN, colSha) || !int.TryParse(cells[colN], out int n) ||
+                !System.Text.RegularExpressions.Regex.IsMatch(cells[colSha], "^[0-9a-fA-F]{64}$"))
+            {
+                continue;
+            }
+
+            rows.Add((n, cells[colSha].ToLowerInvariant(), line));
+        }
+
+        if (rows.Count == 0)
+        {
+            Console.WriteLine($"Aucun échantillon lisible dans {lotFile}.");
+            return 2;
+        }
+
+        Console.WriteLine($"Les {rows.Count} échantillons du test précédent, à l'identique (mêmes empreintes, mêmes numéros) :");
+        Console.WriteLine("la comparaison (Defender seul, Rempart sans cerveaux) portera exactement sur les mêmes virus.");
+        Console.WriteLine("Chaque fichier est rangé MASQUÉ : rien n'est ouvert ni lancé ici.");
+        Console.WriteLine();
+        string? key = ObtainKey(out bool fromSaved);
+        if (key is null)
+        {
+            return 6;
+        }
+
+        using var http = NewClient(key);
+        Directory.CreateDirectory(folder);
+        foreach (string old in Directory.GetFiles(folder, "*" + MaskedZipExtension).Concat(new[] { "lot.tsv", "resume-lot.txt" }.Select(f => Path.Combine(folder, f))))
+        {
+            File.Delete(old);
+        }
+
+        var lot = new StringBuilder(lines[0] + "\r\n");
+        var failures = new List<string>();
+        int picked = 0;
+        Console.WriteLine("Téléchargement…");
+        foreach (var (n, sha, line) in rows.OrderBy(r => r.N))
+        {
+            byte[] zip;
+            int status;
+            try
+            {
+                (status, zip) = Post(http, api, ("query", "get_file"), ("sha256_hash", sha));
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"n° {n} ({sha[..16]}…) : {ex.Message}");
+                if (picked == 0 && failures.Count >= 3)
+                {
+                    Console.WriteLine();
+                    Console.WriteLine($"MalwareBazaar ne répond pas ({ex.Message}). Le réseau est-il branché ?");
+                    return 7;
+                }
+
+                continue;
+            }
+
+            if (zip.Length < 4 || zip[0] != (byte)'P' || zip[1] != (byte)'K')
+            {
+                string why = JsonStatus(zip);
+                if (IsKeyRefused(status, why))
+                {
+                    Console.WriteLine();
+                    ReportRefusedKey(fromSaved, status, why);
+                    return 6;
+                }
+
+                failures.Add($"n° {n} ({sha[..16]}…) : {(why.Length > 0 ? why : "réponse " + status)}");
+                continue;
+            }
+
+            if (picked == 0 && !fromSaved)
+            {
+                SaveKey(key); // acceptée par MalwareBazaar : gardée pour les prochaines fois
+            }
+
+            picked++;
+            Unmask(zip);
+            File.WriteAllBytes(Path.Combine(folder, $"{n:000}{MaskedZipExtension}"), zip);
+            lot.Append(line).Append("\r\n");
+            Console.Write($"\r  {picked}/{rows.Count} téléchargés…");
+            Thread.Sleep(300);
+        }
+
+        Console.WriteLine();
+        File.WriteAllText(Path.Combine(folder, "lot.tsv"), lot.ToString(), new UTF8Encoding(false));
+        var summary = new StringBuilder();
+        summary.AppendLine($"MÊME LOT que le test précédent, retéléchargé le {DateTime.UtcNow:dd/MM/yyyy à HH:mm} UTC : {picked}/{rows.Count} échantillons " +
+                           "(mêmes empreintes, mêmes numéros)");
+        string origin = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(lotFile))!, Path.GetFileNameWithoutExtension(lotFile) + "-resume.txt");
+        if (File.Exists(origin))
+        {
+            foreach (string l in File.ReadAllLines(origin, Encoding.UTF8).Where(l => l.Trim().Length > 0))
+            {
+                summary.AppendLine(l);
+            }
+        }
+
+        foreach (string failure in failures.Take(10))
+        {
+            summary.AppendLine("  échec : " + failure);
+        }
+
+        File.WriteAllText(Path.Combine(folder, "resume-lot.txt"), summary.ToString(), new UTF8Encoding(false));
+        Console.WriteLine();
+        Console.Write(summary);
+        if (picked < rows.Count)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"ATTENTION : {rows.Count - picked} échantillon(s) n'ont pas pu être retéléchargés : la comparaison portera sur les {picked} autres.");
+        }
+
+        return picked > 0 ? 0 : 5;
+    }
+
+    /// <summary>Clé Auth-Key : celle gardée dans cette VM, sinon demandée (null si trop courte).</summary>
+    private static string? ObtainKey(out bool fromSaved)
+    {
+        string? saved = LoadSavedKey();
+        fromSaved = saved is { Length: >= 16 };
+        if (fromSaved)
+        {
+            Console.WriteLine("Clé Auth-Key : celle déjà enregistrée dans cette VM (chiffrée par Windows).");
+            Console.WriteLine($"(Pour qu'elle soit oubliée : supprime {SavedKeyFile})");
+            return saved!;
+        }
+
+        Console.WriteLine("Ta clé « Auth-Key » est sur https://auth.abuse.ch/ (connecté avec GitHub). Copie-la, puis colle-la ici");
+        Console.WriteLine("(clic droit, ou Ctrl+V). Elle ne s'affiche pas. Une fois acceptée, elle est gardée chiffrée dans cette VM");
+        Console.WriteLine("seulement : plus besoin de la recoller les fois suivantes.");
+        string key = ReadSecret("Clé Auth-Key : ");
+        if (key.Length < 16)
+        {
+            Console.WriteLine("Clé trop courte : copie toute la clé depuis https://auth.abuse.ch/ et relance.");
+            return null;
+        }
+
+        return key;
+    }
+
+    private static HttpClient NewClient(string key)
+    {
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(180) };
+        http.DefaultRequestHeaders.Add("Auth-Key", key);
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Rempart-Lab/1.0");
+        return http;
+    }
+
+    private static bool IsKeyRefused(int status, string queryStatus) =>
+        status is 401 or 403 || queryStatus is "no_api_key" or "unknown_auth_key" or "user_blacklisted" or "invalid_auth_key";
+
+    private static void ReportRefusedKey(bool fromSaved, int status, string queryStatus)
+    {
+        if (fromSaved)
+        {
+            ForgetSavedKey();
+            Console.WriteLine($"La clé enregistrée est refusée par MalwareBazaar (réponse {status} {queryStatus}) : elle est oubliée.");
+            Console.WriteLine("Relance, puis colle ta clé actuelle depuis https://auth.abuse.ch/.");
+        }
+        else
+        {
+            Console.WriteLine($"Clé refusée par MalwareBazaar (réponse {status} {queryStatus}). Recopie-la depuis https://auth.abuse.ch/ et relance.");
+        }
     }
 
     private static (int Status, byte[] Body) Post(HttpClient http, string api, params (string Key, string Value)[] form)

@@ -715,9 +715,15 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
 
+        // Outil de Windows (cmd, PowerShell, msiexec…) : le service l'autorise cette fois seulement, sans l'exclure.
+        string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+        bool windowsTool = alert.Path?.StartsWith(windowsDir, StringComparison.OrdinalIgnoreCase) == true;
         if (action == "allow" && !await ConfirmAsync("Autoriser ce programme ?",
-                Loc.F("{0} sera ajouté aux exclusions et ne sera plus surveillé par les boucliers comportementaux. Ne le faites que si vous êtes certain qu'il est légitime.",
-                      alert.ProcessName ?? alert.Path),
+                windowsTool
+                    ? Loc.F("{0} est un outil de Windows : il reprendra cette fois seulement et restera surveillé. Ne le faites que si vous venez de lancer vous-même ce qu'il exécute.",
+                        alert.ProcessName ?? alert.Path)
+                    : Loc.F("{0} sera ajouté aux exclusions et ne sera plus surveillé par les boucliers comportementaux. Ne le faites que si vous êtes certain qu'il est légitime.",
+                        alert.ProcessName ?? alert.Path),
                 "Autoriser"))
         {
             return;

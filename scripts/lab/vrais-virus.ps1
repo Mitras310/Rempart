@@ -1,6 +1,6 @@
 ﻿<#
   Rempart - test sur de VRAIS virus. UNIQUEMENT dans la VM ISOLÉE : réseau coupé, aucun dossier partagé, presse-papiers et
-  glisser-déposer coupés, instantané VirtualBox pris juste avant. Mode d'emploi pas à pas : C:\RempartLab\VRAIS-VIRUS\LISEZMOI.txt
+  glisser-déposer coupés, instantané VirtualBox propre pour tout effacer après. Mode d'emploi pas à pas : C:\RempartLab\VRAIS-VIRUS\LISEZMOI.txt
   Double-clic : C:\RempartLab\VRAIS-VIRUS\2-tester-vrais-virus.cmd
 
   Déroulement :
@@ -18,9 +18,10 @@
 
   Comparaison honnête : -Mesurer Defender rejoue EXACTEMENT le même déroulement (même lot, même ordre, mêmes délais) avec
   Microsoft Defender seul (Rempart désinstallé, Defender allumé). Ce mode lit seulement le journal de Defender : il ne change
-  aucun réglage de Defender. Lancé par 3-mesurer-defender-seul.cmd, après restauration de l'instantané « Avant vrais virus ».
-  -SansCerveaux rejoue le même lot avec Rempart dont les deux cerveaux sont éteints (modèle de détection et Fil d'attaque,
-  coupés à la main dans Paramètres) : ce que les cerveaux apportent, et rien d'autre. Lancé par 4-tester-sans-cerveaux.cmd.
+  aucun réglage de Defender. Lancé par 3-mesurer-defender-seul.cmd, en repartant de l'instantané habituel avec le MÊME lot
+  (retéléchargé à l'identique par 0b-retelecharger-meme-lot.cmd).
+  -SansCerveaux rejoue le même lot avec Rempart dont les trois cerveaux sont éteints (modèle de détection, Dépliage des
+  scripts et Fil d'attaque, coupés à la main dans Paramètres) : ce que les cerveaux apportent, et rien d'autre. Lancé par 4-tester-sans-cerveaux.cmd.
 #>
 param(
     [string]$Archive = '',
@@ -31,7 +32,7 @@ param(
     [switch]$VerifSeule,
     [string]$LabSim = '',
     [ValidateSet('Rempart', 'Defender')][string]$Mesurer = 'Rempart',
-    [switch]$SansCerveaux,   # Rempart avec ses deux cerveaux éteints (comparaison « ce que les cerveaux apportent »)
+    [switch]$SansCerveaux,   # Rempart avec ses trois cerveaux éteints (comparaison « ce que les cerveaux apportent »)
     [switch]$EssaiSurCePC   # développement seulement : essai du déroulement avec un lot de fichiers INOFFENSIFS « essai-inoffensif* »
 )
 
@@ -596,7 +597,7 @@ function Export-Results {
     Write-Line 'MAINTENANT, DANS CET ORDRE :' 'Yellow'
     Write-Line '  1. Retire le dossier partagé : même menu (Périphériques > Dossiers partagés > Réglages…), sélectionne « sortie », icône « - ».' 'White'
     Write-Line '  2. Éteins la VM : menu « Machine » > « Fermer… » > « Éteindre la machine » (PAS « Sauvegarder l''état »).' 'White'
-    Write-Line '  3. Dans VirtualBox : Instantanés > ton instantané « Avant vrais virus » > Restaurer (décoche « Créer un instantané de l''état actuel »).' 'White'
+    Write-Line '  3. Dans VirtualBox : Instantanés > ton instantané habituel (propre, d''avant le test) > Restaurer (décoche « Créer un instantané de l''état actuel »).' 'White'
     Write-Line '  4. Dis à Claude que c''est fini : il lira les résultats.' 'White'
     return $true
 }
@@ -676,6 +677,11 @@ if ($svc) {
     try { if ($exe) { $ver = (Get-Item ($exe -replace '"', '' -replace '\.exe.*$', '.exe')).VersionInfo.ProductVersion } } catch { }
     $rempartText = "$ver - service $($svc.Status)"
 }
+# Date du paquet du labo installé (un dossier partagé resté sur un ancien paquet ferait mesurer un ancien Rempart).
+# paquet.txt : à côté de ce script dans la VM (C:\RempartLab), un dossier au-dessus dans le paquet (scripts\lab).
+$stampFile = @((Join-Path $PSScriptRoot 'paquet.txt'), (Join-Path (Split-Path -Parent $PSScriptRoot) 'paquet.txt')) |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($stampFile) { $rempartText += " ; paquet du labo préparé le $("$(Get-Content $stampFile -TotalCount 1)".Trim())" }
 Write-Line "Rempart            : $rempartText"
 if ($Mesurer -eq 'Defender') {
     if ($svc -and $svc.Status -ne 'Stopped' -and -not $EssaiSurCePC) {
@@ -709,17 +715,20 @@ $settings = $null
 try { $settings = Get-Content (Join-Path $RempartData 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
 $mode = if ($settings) { "$($settings.responseMode) / sensibilité $($settings.sensitivity)" } else { 'réglages illisibles' }
 Write-Line "Mode de Rempart    : $mode"
-# Les deux cerveaux (réglages absents = allumés, comme dans Rempart) : allumés pour le test normal, éteints pour la comparaison.
+# Les trois cerveaux (réglages absents = allumés, comme dans Rempart) : allumés pour le test normal, éteints pour la comparaison.
 $brainOn = -not ($settings -and $settings.programBrain -eq $false)
+$scriptOn = -not ($settings -and $settings.scriptBrain -eq $false)
 $storyOn = -not ($settings -and $settings.attackStory -eq $false)
-$brainText = 'modèle de détection {0}, Fil d''attaque {1}' -f $(if ($brainOn) { 'allumé' } else { 'éteint' }), $(if ($storyOn) { 'allumé' } else { 'éteint' })
+$onOff = { param($b) if ($b) { 'allumé' } else { 'éteint' } }
+$brainText = 'modèle de détection {0}, Dépliage des scripts {1}, Fil d''attaque {2}' -f (& $onOff $brainOn), (& $onOff $scriptOn), (& $onOff $storyOn)
+$brainNames = '« Détection par apprentissage automatique », « Dépliage des scripts » ET « Fil d''attaque »'
 if ($Mesurer -eq 'Rempart') {
     Write-Line "Cerveaux           : $brainText"
-    if ($SansCerveaux -and ($brainOn -or $storyOn) -and -not $EssaiSurCePC) {
-        $blocking.Add('un cerveau de Rempart est encore allumé : Rempart > Paramètres, éteins « Détection par apprentissage automatique » ET « Fil d''attaque »')
+    if ($SansCerveaux -and ($brainOn -or $scriptOn -or $storyOn) -and -not $EssaiSurCePC) {
+        $blocking.Add("un cerveau de Rempart est encore allumé : Rempart > Paramètres, éteins $brainNames")
     }
-    elseif (-not $SansCerveaux -and -not ($brainOn -and $storyOn) -and -not $EssaiSurCePC) {
-        $blocking.Add('un cerveau de Rempart est éteint : Rempart > Paramètres, rallume « Détection par apprentissage automatique » ET « Fil d''attaque » (pour la comparaison sans cerveaux : 4-tester-sans-cerveaux.cmd)')
+    elseif (-not $SansCerveaux -and -not ($brainOn -and $scriptOn -and $storyOn) -and -not $EssaiSurCePC) {
+        $blocking.Add("un cerveau de Rempart est éteint : Rempart > Paramètres, rallume $brainNames (pour la comparaison sans cerveaux : 4-tester-sans-cerveaux.cmd)")
     }
 }
 if ($Mesurer -eq 'Rempart' -and $settings -and $settings.responseMode -eq 'AuditOnly') { $warnings.Add('Rempart est en « surveillance seule » : il signale mais ne bloque rien (mets-le en Automatique)') }
@@ -742,7 +751,7 @@ if (-not $resuming) {
     # téléchargé manque, c'est presque toujours qu'on a restauré un instantané pris AVANT le téléchargement, et le ZIP
     # trouvé dans Téléchargements est un ancien lot. On refuse plutôt que de mesurer autre chose sans le dire.
     if ($zipFallback -and ($SansCerveaux -or $Mesurer -ne 'Rempart') -and -not $EssaiSurCePC) {
-        $blocking.Add("le lot téléchargé ($LotDir) est absent de cette VM : une comparaison doit utiliser le MÊME lot que le test avec Rempart. Restaure l'instantané pris APRÈS 0-telecharger-echantillons.cmd (le ZIP trouvé, $(Split-Path $Archive -Leaf), est un ancien lot)")
+        $blocking.Add("le lot téléchargé ($LotDir) est absent de cette VM : une comparaison doit utiliser le MÊME lot que le test avec Rempart. Repars de ton instantané habituel et lance C:\RempartLab\VRAIS-VIRUS\0b-retelecharger-meme-lot.cmd, réseau branché, avant d'isoler la VM (le ZIP trouvé, $(Split-Path $Archive -Leaf), est un ancien lot)")
     }
     if (-not $Archive -or -not (Test-Path $Archive)) {
         $blocking.Add("aucun lot de virus : lance d'abord C:\RempartLab\VRAIS-VIRUS\0-telecharger-echantillons.cmd, réseau branché")
@@ -756,6 +765,26 @@ if (-not $resuming) {
             Write-Line ('Lot de virus       : {0} échantillons téléchargés de MalwareBazaar ({1:0} Mo), dans {2}' -f $count, ($size / 1MB), $Archive)
             $resumeLot = Join-Path $Archive 'resume-lot.txt'
             if (Test-Path $resumeLot) { Get-Content $resumeLot -Encoding UTF8 | ForEach-Object { Write-Line "                     $_" } }
+            # Comparaison : le lot doit être celui du test avec Rempart, retéléchargé à l'identique (ou gardé dans un instantané).
+            # Si le paquet contient la liste de ce lot (meme-lot.tsv), on compare les empreintes et on REFUSE un autre lot :
+            # une heure de test sur un lot différent ne compare rien (vu le 17/12 : 0-telecharger lancé au lieu de 0b).
+            $sameLotList = Join-Path $PSScriptRoot 'VRAIS-VIRUS\meme-lot.tsv'
+            if (($SansCerveaux -or $Mesurer -ne 'Rempart') -and -not $EssaiSurCePC -and (Test-Path $sameLotList) -and (Test-Path $lotFile)) {
+                $expected = @{}
+                foreach ($row in @(Import-Csv $sameLotList -Delimiter "`t" -Encoding UTF8)) { if ($row.sha256) { $expected[$row.sha256.ToLowerInvariant()] = $true } }
+                $got = @(Import-Csv $lotFile -Delimiter "`t" -Encoding UTF8 | Where-Object { $_.sha256 } | ForEach-Object { $_.sha256.ToLowerInvariant() })
+                $common = @($got | Where-Object { $expected.ContainsKey($_) }).Count
+                if ($got.Count -eq 0 -or $common -lt $got.Count) {
+                    $blocking.Add("ce lot n'est PAS celui du test avec Rempart ($common fichier(s) en commun sur $($got.Count)) : une comparaison doit utiliser le MÊME lot. Repars de ton instantané habituel et lance C:\RempartLab\VRAIS-VIRUS\0b-retelecharger-meme-lot.cmd (et non 0-telecharger-echantillons.cmd), réseau branché, avant d'isoler la VM")
+                }
+                elseif ($common -lt $expected.Count) {
+                    $warnings.Add("le lot ne contient que $common des $($expected.Count) fichiers du test avec Rempart : la comparaison portera sur ces $common fichiers")
+                }
+            }
+            elseif (($SansCerveaux -or $Mesurer -ne 'Rempart') -and -not $EssaiSurCePC -and
+                -not ((Test-Path $resumeLot) -and ((Get-Content $resumeLot -Raw -Encoding UTF8) -match 'MÊME LOT'))) {
+                $warnings.Add("ce lot n'a pas été retéléchargé par 0b-retelecharger-meme-lot.cmd : la comparaison n'est juste que s'il s'agit du MÊME lot que le test avec Rempart")
+            }
             if ($count -lt 10 -and -not $EssaiSurCePC) { $warnings.Add("seulement $count échantillons dans le lot : relance 0-telecharger-echantillons.cmd (réseau branché)") }
         }
         else {
@@ -796,7 +825,7 @@ if ($resuming -and $script:State.Phase -eq 'fini') {
 if (-not $resuming -and -not $EssaiSurCePC) {
     Write-Line ''
     Write-Line 'DERNIÈRE QUESTION AVANT DE COMMENCER (une fois commencé, plus de retour en arrière sans l''instantané) :' 'Yellow'
-    Write-Line '  - l''instantané VirtualBox « Avant vrais virus » est pris (après le téléchargement des échantillons) ;' 'Yellow'
+    Write-Line '  - tu as un instantané VirtualBox propre pour tout effacer après le test (ton instantané habituel) ;' 'Yellow'
     Write-Line '  - dans VirtualBox, le presse-papiers partagé et le glisser-déposer sont « Désactivé ».' 'Yellow'
     $answer = Read-Host 'Tape OUI (en majuscules) si les deux sont faits'
     if ($answer -cne 'OUI') {

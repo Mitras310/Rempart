@@ -124,8 +124,11 @@ public sealed class BehaviorJudge : IDisposable
         }
 
         // L'heure de l'ÉVÉNEMENT, pas celle de son examen : la file d'examen peut avoir du retard (Rempart occupé à analyser
-        // un gros programme), et un démarrage normal examiné 20 s plus tard ne doit pas passer pour une injection.
-        DateTime when = eventUtc ?? DateTime.UtcNow;
+        // un gros programme), et un démarrage normal examiné 20 s plus tard ne doit pas passer pour une injection. L'heure de
+        // réception (horloge du système, comme celle des lancements) est gardée aussi : l'horloge des événements du noyau
+        // peut s'écarter de celle du système (machine virtuelle remise à l'heure, horloge corrigée).
+        DateTime received = DateTime.UtcNow;
+        DateTime when = eventUtc ?? received;
 
         if (creatorPid != targetPid)
         {
@@ -142,7 +145,7 @@ public sealed class BehaviorJudge : IDisposable
                 return;
             }
 
-            Enqueue(() => CheckThread(creatorPid, targetPid, tid, startAddress, when, first));
+            Enqueue(() => CheckThread(creatorPid, targetPid, tid, startAddress, when, first, received));
             return;
         }
 
@@ -151,7 +154,7 @@ public sealed class BehaviorJudge : IDisposable
             return;
         }
 
-        Enqueue(() => CheckThread(creatorPid, targetPid, tid, startAddress, when));
+        Enqueue(() => CheckThread(creatorPid, targetPid, tid, startAddress, when, false, received));
     }
 
     /// <summary>Ouverture d'un processus avec les droits d'y écrire ou d'y créer des threads.</summary>
@@ -278,7 +281,7 @@ public sealed class BehaviorJudge : IDisposable
 
     // ------------------------------------------------------------------ Indices
 
-    private void CheckThread(int creatorPid, int targetPid, int tid, ulong start, DateTime eventUtc, bool first = false)
+    private void CheckThread(int creatorPid, int targetPid, int tid, ulong start, DateTime eventUtc, bool first = false, DateTime? receivedUtc = null)
     {
         var creator = GetDossier(creatorPid);
         EnsureReputation(creator);
@@ -331,7 +334,7 @@ public sealed class BehaviorJudge : IDisposable
             return;
         }
 
-        bool freshTarget = IsFreshTarget(eventUtc, target.StartUtc);
+        bool freshTarget = IsFreshTarget(eventUtc, receivedUtc ?? eventUtc, target.StartUtc, ProcessNative.GetStartTime(targetPid));
         bool inOwnImage = where.Backing == MemoryInspector.Backing.Image &&
                           string.Equals(where.Module, Path.GetFileName(target.ImagePath), StringComparison.OrdinalIgnoreCase);
         if (freshTarget && inOwnImage || first && IsLaunchThread(freshTarget, target.ParentPid, creatorPid, where.OutsideAnyFile || where.WritableImageCode))
@@ -375,6 +378,17 @@ public sealed class BehaviorJudge : IDisposable
     /// <summary>Le thread est né dans les 15 s qui suivent le démarrage du processus visé (mesuré à l'heure de l'événement).</summary>
     internal static bool IsFreshTarget(DateTime threadEventUtc, DateTime targetStartUtc) =>
         (threadEventUtc - targetStartUtc).TotalSeconds < 15;
+
+    /// <summary>
+    /// Processus visé tout neuf, d'après l'une des trois mesures faites chacune dans une seule horloge : heure de l'événement
+    /// contre heure du lancement noté, heure de réception contre heure du lancement noté (toutes deux horloge du système), et
+    /// heure de réception contre heure de création donnée par Windows (juste même si le numéro du processus a été réutilisé ou
+    /// si son lancement est arrivé après le thread). Comparer deux horloges différentes faisait passer pour une injection le
+    /// premier thread d'un programme qui vient d'être lancé (cmd.exe et sa console, msiexec et son assistant).
+    /// </summary>
+    internal static bool IsFreshTarget(DateTime threadEventUtc, DateTime receivedUtc, DateTime recordedStartUtc, DateTime? kernelStartUtc) =>
+        IsFreshTarget(threadEventUtc, recordedStartUtc) || IsFreshTarget(receivedUtc, recordedStartUtc) ||
+        kernelStartUtc is { } k && IsFreshTarget(receivedUtc, k);
 
     internal static bool IsLaunchThread(bool freshTarget, int targetParentPid, int creatorPid, bool hiddenCode) =>
         freshTarget && targetParentPid == creatorPid && !hiddenCode;

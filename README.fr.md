@@ -35,7 +35,9 @@ démonstration, sans rien installer.
 
 **Moteur** : 48 règles intégrées (Aho-Corasick ASCII + UTF-16) **+ ~4 800 règles YARA** (interpréteur YARA intégré, sans
 bibliothèque externe), analyse PE (empaqueteurs, entropie, importations d'injection, de keylogger, de rançongiciel…), analyse
-d'obfuscation des scripts, archives ZIP et documents Office (macros, modèles distants, Follina), heuristiques de nom (double
+d'obfuscation des scripts et **dépliage des scripts** (les scripts JScript, VBScript, PowerShell et Batch camouflés sont
+dépliés dès leur arrivée — texte découpé, Base64, codes de caractères, fragments de variables — puis jugés sur ce qu'ils
+feraient, avec les commandes cachées montrées dans l'alerte), archives ZIP et documents Office (macros, modèles distants, Follina), heuristiques de nom (double
 extension, RTLO), marque du Web, et vérification Authenticode hors-ligne (signature intégrée et catalogues Windows).
 
 ### Discernement : un jugement d'analyste

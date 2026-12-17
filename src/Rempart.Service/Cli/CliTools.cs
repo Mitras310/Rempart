@@ -67,6 +67,7 @@ public static class CliTools
             Console.WriteLine($"(moteur YARA : {engine.Yara.RuleCount} règles chargées en {sw.Elapsed.TotalSeconds:F1} s)");
         }
 
+        engine.ScriptBrainEnabled = !DisableBrain;
         engine.Brain = DisableBrain ? Rempart.Core.Engine.Ml.ProgramBrain.Empty
             : BrainModel is not null ? Rempart.Core.Engine.Ml.ProgramBrain.LoadFile(BrainModel)
             : Rempart.Core.Engine.Ml.ProgramBrain.LoadEmbedded();
@@ -168,6 +169,60 @@ public static class CliTools
         }
 
         return result.YaraRules > 0 || result.IpAddresses > 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Ce que le cerveau « scripts » voit dans un script : langage, procédés de camouflage, capacités (en clair / cachées),
+    /// couches décodées et commandes retrouvées (extraits courts), puis le verdict complet. Le script n'est jamais exécuté.
+    /// </summary>
+    public static int ScriptExplain(string? path)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        if (path is null || !File.Exists(path))
+        {
+            Console.Error.WriteLine("Usage : --script-explain <fichier>");
+            return 2;
+        }
+
+        static string Short(string s, int max = 160)
+        {
+            string flat = new(s.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+            return flat.Length <= max ? flat : flat[..max] + $"… ({flat.Length} caractères)";
+        }
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        string text = Rempart.Core.Engine.ScriptAnalyzer.DecodeText(File.ReadAllBytes(path));
+        var opinion = Rempart.Core.Engine.Scripts.ScriptBrain.Examine(text, Path.GetExtension(path));
+        var u = opinion.Unfold;
+        Console.WriteLine($"Langage : {u.Language} · dépliage en {sw.Elapsed.TotalMilliseconds:F0} ms{(u.Partial ? " (partiel)" : "")}, {u.Steps} chaînes reconstituées");
+        Console.WriteLine($"Procédés : {(u.Techniques.Count == 0 ? "aucun" : string.Join(", ", u.Techniques))}");
+        Console.WriteLine($"Capacités : {Rempart.Core.Engine.Scripts.ScriptBrain.Describe(opinion.Capabilities)}");
+        Console.WriteLine($"  dont cachées : {Rempart.Core.Engine.Scripts.ScriptBrain.Describe(opinion.Hidden)}");
+        foreach (var layer in u.Layers.Take(12))
+        {
+            Console.WriteLine($"Couche {layer.Depth} ({layer.How}, {layer.Language}) : {Short(layer.Text)}");
+        }
+
+        foreach (string command in u.Commands.Take(12))
+        {
+            Console.WriteLine($"Commande : {Short(command)}");
+        }
+
+        foreach (byte[] program in u.Programs)
+        {
+            Console.WriteLine($"Programme caché : {program.Length} octets, SHA-256 {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(program)).ToLowerInvariant()}");
+        }
+
+        Console.WriteLine($"Avis : {opinion.Finding?.Score.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "aucun"} {opinion.Finding?.Description}");
+        var engine = CreateEngine(quiet: true);
+        var r = engine.ScanFile(path, new ScanOptions { UseCache = false });
+        Console.WriteLine($"Verdict complet : {r.Verdict} ({r.Score}/100) {r.ThreatName}");
+        foreach (var f in r.Findings.Take(12))
+        {
+            Console.WriteLine($"  · [{f.Score,3}] {f.RuleId} {Short(f.Description, 200)}");
+        }
+
+        return 0;
     }
 
     /// <summary>
@@ -1239,6 +1294,7 @@ public static class CliTools
         MonitorTests.Run(Truth);
         HardeningTests.Run(engine, options, Truth);
         RuleHoldTests.Run(Truth);
+        ScriptBrainTests.Run(engine, options, Truth);
         FirewallTests.Run(Truth);
         FirewallTests.RunGuards(Truth);
         LaunchTests.RunOffline(Truth);
