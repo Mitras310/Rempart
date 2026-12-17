@@ -55,6 +55,12 @@ public sealed class AppSettings
     /// </summary>
     public bool MemoryBrain { get; set; } = true;
 
+    /// <summary>
+    /// Cerveau « Vigilance » : redouble d'attention aux moments à risque (archive téléchargée qu'on extrait, installateur ou
+    /// programme téléchargé qu'on lance, script reçu qu'on ouvre) et retient d'où vient chaque fichier qu'ils déposent.
+    /// </summary>
+    public bool VigilanceBrain { get; set; } = true;
+
     public int MaxFileSizeMB { get; set; } = 200;
 
     public bool Notifications { get; set; } = true;

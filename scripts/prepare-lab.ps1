@@ -650,8 +650,8 @@ B. ISOLER LA VM (VM eteinte, dans la fenetre principale de VirtualBox)
 C. LANCER LE TEST
 11. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Desactive.
 12. Rempart : mode Automatique. Page Sentinelles : au repos (interrupteur en haut a droite).
-    Page Parametres : "Detection par apprentissage automatique", "Lecture des scripts" et "Fil d'attaque" ALLUMES
-    (reglage normal).
+    Page Parametres : "Detection par apprentissage automatique", "Lecture des scripts", "Fil d'attaque" et "Vigilance"
+    ALLUMES (reglage normal).
 13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il doit dire "Tout est pret".
 14. Double-clic sur C:\RempartLab\VRAIS-VIRUS\2-tester-vrais-virus.cmd, puis tape OUI.
     Duree : environ 45 minutes pour 60 virus. Ne reponds a AUCUNE alerte de Rempart et ne touche a rien.

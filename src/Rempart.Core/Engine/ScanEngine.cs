@@ -474,6 +474,11 @@ public sealed class ScanEngine
                     findings.Add(new ThreatFinding("CTX.MOTW", "Rempart:Heur/DownloadedFromInternet", ThreatCategory.Heuristic, 10,
                         "Fichier téléchargé depuis Internet (marque du Web)."));
                 }
+                else if (InheritedOrigin(full) is { } lineage)
+                {
+                    // Vigilance : sorti d'une archive ou déposé par un programme venus d'Internet, sans la marque du Web.
+                    findings.Add(new ThreatFinding("CTX.LINEAGE", "Rempart:Heur/DownloadedFromInternet", ThreatCategory.Heuristic, 10, lineage.Sentence));
+                }
             }
 
             Finalize(result, findings, options, trust, location);
@@ -722,7 +727,7 @@ public sealed class ScanEngine
             return false;
         }
 
-        return HasInternetZone(path) || p.Contains(@"\downloads\") || p.Contains(@"\appdata\local\temp\") || p.Contains(@"\windows\temp\") ||
+        return HasInternetZone(path) || InheritedOrigin(path) is not null || p.Contains(@"\downloads\") || p.Contains(@"\appdata\local\temp\") || p.Contains(@"\windows\temp\") ||
                p.Contains(@"\users\public\") || p.Contains(@"\desktop\") || p.Contains(@"\inetcache\") || p.Contains(@"\content.outlook\") ||
                p.Contains(@"\$recycle.bin\");
     }
@@ -1382,6 +1387,24 @@ public sealed class ScanEngine
         return p.Contains(@"\appdata\local\temp\") || p.Contains(@"\downloads\") || p.Contains(@"\users\public\") ||
                p.Contains(@"\$recycle.bin\") || p.Contains(@"\windows\temp\") || p.Contains(@"\appdata\roaming\") ||
                p.Contains(@"\inetcache\") || p.Contains(@"\content.outlook\");
+    }
+
+    /// <summary>
+    /// Généalogie d'un fichier selon le cerveau Vigilance (branchée par le service, null ailleurs) : sorti d'une archive, déposé
+    /// par un installateur, un programme ou un script venus d'Internet. Il est alors traité comme un fichier venu d'Internet.
+    /// </summary>
+    public static Func<string, Investigation.Lineage?>? LineageOf { get; set; }
+
+    public static Investigation.Lineage? InheritedOrigin(string path)
+    {
+        try
+        {
+            return LineageOf?.Invoke(path);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public static bool HasInternetZone(string path)

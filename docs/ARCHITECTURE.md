@@ -127,6 +127,18 @@
   existante) — jamais assez pour agir seul. Un programme signalé est aussitôt oublié ; plafonds de 20 000 programmes et
   10 000 couples (les plus anciens s'effacent). Fichier `pc-memory.json` du dossier de données, effaçable depuis les
   Paramètres.
+* **Vigilance** (cerveau 7, `Engine/Investigation/Vigilance.cs` et `Shields/ProcessShield.Vigilance.cs`, désactivable) :
+  repère les moments à risque au lancement — un programme d'extraction (7-Zip, WinRAR, Bandizip…) qui ouvre une archive
+  venue d'Internet, msiexec qui installe un paquet MSI venu d'Internet sans signature reconnue, un programme ou un script
+  venus d'Internet sans signature reconnue — et y rattache tout ce qu'ils lancent (le service Windows Installer compris)
+  pendant 30 minutes. Chaque nouveau fichier qu'ils créent (événement « nouveau fichier » du noyau, ETW) et qui s'exécute ou
+  se charge (programmes, bibliothèques, scripts, scripts Python ou AutoIt, charges .dat/.bin/.tmp, fichiers sans extension)
+  est retenu avec sa généalogie 7 jours (`vigilance.json`, 20 000 fichiers et 5 000 par moment au plus) et remis aussitôt à
+  l'analyse. Sans marque du Web, il est traité comme venu d'Internet : contexte `CTX.LINEAGE` (+10, comme `CTX.MOTW`), bac à
+  sable des scripts, et pour le détective un indice de provenance décisif (15) le premier jour, léger (5) ensuite ; un
+  programme qui en est né garde son dossier d'enquête ouvert même sans indice, pour qu'un comportement s'y ajoute. Le chemin
+  parle aussi : pièce jointe d'un e-mail (15, comme Internet), clé USB ou disque externe (10, contexte). La provenance ne
+  condamne jamais seule. Seuls les fichiers et les programmes sont observés ; rien ne quitte le PC.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
@@ -195,6 +207,10 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   déjà ouverte ne peut pas être coupée (elle ne peut plus se rouvrir) ; la colonne « Disque » compte toutes les lectures et
   écritures d'un programme, pas seulement celles du disque.
 
+* **Vigilance** : elle ne voit que ce qu'un moment à risque crée lui-même ; un fichier copié ou déplacé ensuite dans un autre
+  dossier perd sa généalogie. 7-Zip, lancé depuis le menu de l'Explorateur, ne nomme pas l'archive sur sa ligne de
+  commande : Vigilance retient alors la plus récente archive venue d'Internet du dossier d'extraction. Les scripts Python ou
+  AutoIt sont suivis et analysés par les règles, pas encore dépliés ni lus comme les scripts Windows.
 * **Bac à sable des scripts** : seul JavaScript (JScript) est exécuté ; VBScript et PowerShell sont dépliés, pas exécutés. Un
   script qui attend longtemps, vérifie qu'il est dans une vraie machine ou exige une réponse précise de son serveur peut ne
   rien montrer dans le temps imparti : il reste jugé par le dépliage, les règles et le comportement au lancement.

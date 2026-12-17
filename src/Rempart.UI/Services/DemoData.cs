@@ -54,6 +54,7 @@ public static class DemoData
             },
             MemoryProgramCount = 214,
             MemoryStartedUtc = now.AddDays(-23),
+            VigilanceFileCount = 37,
             ResponseMode = ResponseMode.Automatic,
             Sensitivity = Sensitivity.Standard,
             StartedUtc = now.AddHours(-5),

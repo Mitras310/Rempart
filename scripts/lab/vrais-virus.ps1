@@ -720,15 +720,16 @@ Write-Line "Mode de Rempart    : $mode"
 $brainOn = -not ($settings -and $settings.programBrain -eq $false)
 $scriptOn = -not ($settings -and $settings.scriptBrain -eq $false)
 $storyOn = -not ($settings -and $settings.attackStory -eq $false)
+$vigilanceOn = -not ($settings -and $settings.vigilanceBrain -eq $false)
 $onOff = { param($b) if ($b) { 'allumé' } else { 'éteint' } }
-$brainText = 'modèle de détection {0}, Lecture des scripts {1}, Fil d''attaque {2}' -f (& $onOff $brainOn), (& $onOff $scriptOn), (& $onOff $storyOn)
-$brainNames = '« Détection par apprentissage automatique », « Lecture des scripts » ET « Fil d''attaque »'
+$brainText = 'modèle de détection {0}, Lecture des scripts {1}, Fil d''attaque {2}, Vigilance {3}' -f (& $onOff $brainOn), (& $onOff $scriptOn), (& $onOff $storyOn), $(if ($vigilanceOn) { 'allumée' } else { 'éteinte' })
+$brainNames = '« Détection par apprentissage automatique », « Lecture des scripts », « Fil d''attaque » ET « Vigilance »'
 if ($Mesurer -eq 'Rempart') {
     Write-Line "Cerveaux           : $brainText"
-    if ($SansCerveaux -and ($brainOn -or $scriptOn -or $storyOn) -and -not $EssaiSurCePC) {
+    if ($SansCerveaux -and ($brainOn -or $scriptOn -or $storyOn -or $vigilanceOn) -and -not $EssaiSurCePC) {
         $blocking.Add("un cerveau de Rempart est encore allumé : Rempart > Paramètres, éteins $brainNames")
     }
-    elseif (-not $SansCerveaux -and -not ($brainOn -and $scriptOn -and $storyOn) -and -not $EssaiSurCePC) {
+    elseif (-not $SansCerveaux -and -not ($brainOn -and $scriptOn -and $storyOn -and $vigilanceOn) -and -not $EssaiSurCePC) {
         $blocking.Add("un cerveau de Rempart est éteint : Rempart > Paramètres, rallume $brainNames")
     }
 }

@@ -204,6 +204,9 @@ public sealed class StatusSnapshot
     /// <summary>Mémoire du PC (cerveau 6) : programmes habituels retenus, et début de l'apprentissage (null si éteinte).</summary>
     public int MemoryProgramCount { get; set; }
     public DateTime? MemoryStartedUtc { get; set; }
+
+    /// <summary>Fichiers dont Vigilance retient la provenance (null : cerveau éteint).</summary>
+    public int? VigilanceFileCount { get; set; }
     public bool DriverConnected { get; set; }
     public string? DriverStatus { get; set; }
     public int QuarantineCount { get; set; }

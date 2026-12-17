@@ -52,9 +52,9 @@ public sealed partial class ProcessShield
                 return null;
             }
         }
-        else if ((image?.Score ?? 0) <= 0 && cmd.Score <= 0)
+        else if ((image?.Score ?? 0) <= 0 && cmd.Score <= 0 && LineageOf(rec.ImagePath) is null)
         {
-            return null;
+            return null; // sauf un programme né d'un moment à risque : son dossier reste ouvert, un comportement s'y ajoutera
         }
 
         string shown = subjectPath is null ? hostName : Path.GetFileName(subjectPath);
@@ -92,7 +92,7 @@ public sealed partial class ProcessShield
 
         if (subjectPath is not null)
         {
-            Provenance(file, subjectPath, subject, script: subject is null && hosted);
+            Provenance(file, subjectPath, subject, script: subject is null && hosted, Engine.Settings.VigilanceBrain ? Engine.Vigilance : null);
         }
 
         Lineage(file, rec);
@@ -188,14 +188,30 @@ public sealed partial class ProcessShield
         }
     }
 
-    /// <summary>Provenance du fichier en cause : Internet, dossier à risque, signature absente, arrivée récente.</summary>
-    internal static void Provenance(CaseFile file, string path, ScanResult? subject, bool script)
+    /// <summary>
+    /// Provenance du fichier en cause : Internet, dossier à risque, signature absente, arrivée récente ; avec Vigilance (null si
+    /// le cerveau est éteint), sa généalogie quand la marque du Web s'est perdue en route, et ce que dit son chemin (pièce
+    /// jointe d'un e-mail, clé USB). Une généalogie de plus d'un jour n'est plus qu'un contexte léger.
+    /// </summary>
+    internal static void Provenance(CaseFile file, string path, ScanResult? subject, bool script, Vigilance? vigilance = null)
     {
+        var now = DateTime.UtcNow;
         bool internet = ScanEngine.HasInternetZone(path);
         bool risky = ScanEngine.IsHighRiskLocation(path);
+        var lineage = internet ? null : vigilance?.Recall(path, now);
+        var pathClue = vigilance is null ? null : Vigilance.PathClue(path);
         if (internet)
         {
             file.Add(Lens.Origin, 15, "venu d'Internet (marque du Web)");
+        }
+        else if (lineage is not null)
+        {
+            file.Add(Lens.Origin, now - lineage.Utc <= Vigilance.FreshLineage ? Detective.DecisiveOrigin : 5, lineage.Clue);
+        }
+
+        if (pathClue is { } clue)
+        {
+            file.Add(Lens.Origin, clue.Weight, clue.Text);
         }
 
         if (risky)
@@ -210,7 +226,7 @@ public sealed partial class ProcessShield
 
         try
         {
-            if ((internet || risky) && DateTime.UtcNow - File.GetCreationTimeUtc(path) < TimeSpan.FromDays(1))
+            if ((internet || risky || lineage is not null || pathClue is not null) && now - File.GetCreationTimeUtc(path) < TimeSpan.FromDays(1))
             {
                 file.Add(Lens.Origin, 5, "arrivé il y a moins de 24 heures");
             }
@@ -234,9 +250,9 @@ public sealed partial class ProcessShield
         string? origin = ScriptHosts.Contains(parentName, StringComparer.OrdinalIgnoreCase)
             ? ScriptPathArgument(parent.CommandLine ?? ProcessNative.GetCommandLine(parent.Pid))
             : IsUserLocation(parent.ImagePath) ? parent.ImagePath : null;
-        if (origin is null || !ScanEngine.HasInternetZone(origin))
+        if (origin is null || !ScanEngine.HasInternetZone(origin) && LineageOf(origin) is null)
         {
-            return;
+            return; // donneur d'ordre ni marqué du Web, ni né d'un moment à risque (Vigilance)
         }
 
         bool scriptParent = !origin.Equals(parent.ImagePath, StringComparison.OrdinalIgnoreCase);

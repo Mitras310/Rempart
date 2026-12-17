@@ -542,6 +542,12 @@ public sealed class FileSystemShield : ShieldBase
             return true;
         }
 
+        // Vigilance : né pendant un moment à risque (sorti d'une archive, déposé par un programme venus d'Internet).
+        if (Engine.Settings.VigilanceBrain && Engine.Vigilance.FileCount > 0 && Engine.Vigilance.Recall(path, DateTime.UtcNow) is not null)
+        {
+            return true;
+        }
+
         // Dans les zones à risque, tout fichier est candidat (exécutables renommés, sans extension...).
         foreach (string root in _highRiskRoots)
         {

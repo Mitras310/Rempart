@@ -1335,6 +1335,7 @@ public static class CliTools
         ScriptEmulatorTests.Run(engine, options, Truth);
         DetectiveTests.Run(Truth);
         PcMemoryTests.Run(Truth);
+        VigilanceTests.Run(engine, options, Truth);
         FirewallTests.Run(Truth);
         FirewallTests.RunGuards(Truth);
         LaunchTests.RunOffline(Truth);

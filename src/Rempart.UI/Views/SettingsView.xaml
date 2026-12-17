@@ -457,6 +457,19 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Margin="0,0,20,0">
+                                <TextBlock Text="Vigilance" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}" Text="Redouble d'attention aux moments où un virus a le plus de chances d'arriver : une archive téléchargée qu'on extrait, un installateur ou un programme téléchargé qu'on lance, un script reçu qu'on ouvre. Chaque fichier qu'ils déposent est analysé aussitôt et garde sa provenance, même quand Windows l'a perdue ; lancé plus tard, il est surveillé de près. Seuls les fichiers et les programmes sont observés, jamais ce que vous tapez ou visitez. Rien ne quitte votre PC." />
+                                <TextBlock Text="{Binding VigilanceText}" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left" />
+                            </StackPanel>
+                            <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding VigilanceBrain, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Style="{StaticResource Separator}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,20,0">
                                 <TextBlock Text="Analyser les clés USB et disques externes" Style="{StaticResource SettingTitle}" />
                                 <TextBlock Style="{StaticResource Body}" Text="Surveillance temps réel des lecteurs amovibles et analyse de leur racine dès leur branchement." />
                             </StackPanel>

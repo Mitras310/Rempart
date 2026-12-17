@@ -35,6 +35,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _attackStory = true;
     private bool _scriptBrain = true;
     private bool _memoryBrain = true;
+    private bool _vigilanceBrain = true;
     private bool _scanRemovable;
     private bool _autoBlockNetwork;
     private bool _notifications;
@@ -75,6 +76,7 @@ public sealed class SettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(TrustedFiles));
                 OnPropertyChanged(nameof(HasTrustedFiles));
                 OnPropertyChanged(nameof(MemoryText));
+                OnPropertyChanged(nameof(VigilanceText));
                 CommandManager.InvalidateRequerySuggested();
             }
         };
@@ -390,6 +392,35 @@ public sealed class SettingsViewModel : ObservableObject
 
     public ICommand ClearMemoryCommand { get; }
 
+    public bool VigilanceBrain
+    {
+        get => _vigilanceBrain;
+        set
+        {
+            if (Set(ref _vigilanceBrain, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    /// <summary>Nombre de fichiers dont Vigilance retient la provenance.</summary>
+    public string VigilanceText
+    {
+        get
+        {
+            var s = _shell.Status;
+            if (!_shell.IsOnline || s.VigilanceFileCount is not { } count)
+            {
+                return "";
+            }
+
+            return count == 0
+                ? Loc.T("Aucun fichier suivi pour l'instant : la provenance est retenue 7 jours.")
+                : Loc.F("{0:N0} fichiers suivis depuis leur arrivée ; la provenance est retenue 7 jours.", count);
+        }
+    }
+
     private async Task ClearMemoryAsync()
     {
         if (_shell.DemoMode)
@@ -600,6 +631,7 @@ public sealed class SettingsViewModel : ObservableObject
             AttackStory = settings.AttackStory;
             ScriptBrain = settings.ScriptBrain;
             MemoryBrain = settings.MemoryBrain;
+            VigilanceBrain = settings.VigilanceBrain;
             ScanRemovableDrives = settings.ScanRemovableDrives;
             AutoBlockNetworkOnThreat = settings.AutoBlockNetworkOnThreat;
             Notifications = settings.Notifications;
@@ -627,6 +659,7 @@ public sealed class SettingsViewModel : ObservableObject
         settings.AttackStory = AttackStory;
         settings.ScriptBrain = ScriptBrain;
         settings.MemoryBrain = MemoryBrain;
+        settings.VigilanceBrain = VigilanceBrain;
         settings.ScanRemovableDrives = ScanRemovableDrives;
         settings.AutoBlockNetworkOnThreat = AutoBlockNetworkOnThreat;
         settings.Notifications = Notifications;

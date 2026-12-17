@@ -682,6 +682,11 @@ public sealed partial class ProcessShield : ShieldBase
     /// <summary>Le fichier suivi change de nom (« a.txt » renommé « a.exe ») : le suivi le suit.</summary>
     public void RenameDownload(string from, string to)
     {
+        if (Engine.Settings.VigilanceBrain)
+        {
+            Engine.Vigilance.Rename(from, to);
+        }
+
         if (!_downloads.IsEmpty && _downloads.TryGetValue(from, out var origin))
         {
             _downloads[to] = origin;
@@ -738,6 +743,11 @@ public sealed partial class ProcessShield : ShieldBase
     /// <summary>Nouveau fichier (événement noyau, thread ETW : rester rapide) : suivi s'il vient d'un processus qui télécharge.</summary>
     public void NoteNewFile(int pid, string ntPath)
     {
+        if (Engine.Settings.VigilanceBrain && Engine.Vigilance.HasMoments)
+        {
+            VigilanceNoteFile(pid, ntPath);
+        }
+
         if (_transfers.IsEmpty || !_transfers.TryGetValue(pid, out var transfer))
         {
             return;
@@ -1169,6 +1179,11 @@ public sealed partial class ProcessShield : ShieldBase
         var rec = Engine.Processes.OnStart(pid, ppid, image, DateTime.UtcNow);
         _judge?.OnProcessStarted(rec);
         Engine.Stories.OnLaunch(pid, ppid, image, rec.StartUtc);
+        if (Engine.Settings.VigilanceBrain && Engine.Vigilance.HasMoments)
+        {
+            VigilanceOnStart(pid, ppid, image);
+        }
+
         CountEvent();
         if (!_transfers.IsEmpty && _transfers.TryGetValue(ppid, out var inherited) && ProcessTracker.IsAbusable(image))
         {
@@ -1382,6 +1397,17 @@ public sealed partial class ProcessShield : ShieldBase
             int imageScore = image?.Score ?? 0;
             int total = Math.Min(100, imageScore + cmd.Score);
             Engine.Stories.OnLaunchAnalyzed(rec, cmd, image);
+            if (Engine.Settings.VigilanceBrain)
+            {
+                try
+                {
+                    VigilanceOnAnalyzed(rec, image);
+                }
+                catch (Exception ex)
+                {
+                    Log.LogDebug(ex, "Vigilance : lancement non évalué : {Image}", rec.ImagePath);
+                }
+            }
 
             // Course possible : l'événement ETW est arrivé avant la demande du pilote. Si le pilote a refusé la création,
             // le lancement est déjà traité : ne pas l'arrêter une 2e fois (double comptage du garde-fou anti-boucle).

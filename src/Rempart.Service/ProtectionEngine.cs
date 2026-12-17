@@ -60,6 +60,9 @@ public sealed class ProtectionEngine : IDisposable
         Scanner = new ScanEngine(Signatures, rules, Trust, Exclusions);
         Scanner.Hold = RuleHold.Load(RempartPaths.RuleHoldFile);
         Memory = PcMemory.Load(RempartPaths.PcMemoryFile, DateTime.UtcNow);
+        Vigilance = Vigilance.Load(RempartPaths.VigilanceFile, DateTime.UtcNow);
+        // Vigilance : un fichier sorti d'une archive ou déposé par un programme venus d'Internet est analysé comme tel.
+        ScanEngine.LineageOf = path => Settings.VigilanceBrain ? Vigilance.Recall(path, DateTime.UtcNow) : null;
         Quarantine = new QuarantineManager(RempartPaths.Quarantine);
         Processes = new ProcessTracker(Trust);
         History = new ThreatHistory(this);
@@ -139,6 +142,9 @@ public sealed class ProtectionEngine : IDisposable
 
     /// <summary>Cerveau 6, mémoire du PC : programmes habituels et qui les lance (sur ce PC seulement).</summary>
     public PcMemory Memory { get; }
+
+    /// <summary>Cerveau 7, Vigilance : moments à risque et généalogie des fichiers qu'ils déposent (sur ce PC seulement).</summary>
+    public Vigilance Vigilance { get; }
 
     /// <summary>Colonie de sentinelles qui patrouille dans le PC en arrière-plan (dans son propre programme, RempartSentinelles.exe).</summary>
     internal SentinelProxy Sentinels { get; }
@@ -940,17 +946,29 @@ public sealed class ProtectionEngine : IDisposable
 
     private DateTime _memorySavedUtc = DateTime.UtcNow;
 
-    /// <summary>Enregistre la mémoire du PC si elle a appris quelque chose (au plus toutes les 10 minutes, et à l'arrêt).</summary>
+    /// <summary>
+    /// Enregistre la mémoire du PC et les généalogies de Vigilance si elles ont changé (au plus toutes les 10 minutes, et à
+    /// l'arrêt).
+    /// </summary>
     private void SaveMemory(bool force = true)
     {
-        if (!Memory.IsDirty || !force && DateTime.UtcNow - _memorySavedUtc < TimeSpan.FromMinutes(10))
+        if (!Memory.IsDirty && !Vigilance.IsDirty || !force && DateTime.UtcNow - _memorySavedUtc < TimeSpan.FromMinutes(10))
         {
             return;
         }
 
         try
         {
-            Memory.Save(RempartPaths.PcMemoryFile);
+            if (Memory.IsDirty)
+            {
+                Memory.Save(RempartPaths.PcMemoryFile);
+            }
+
+            if (Vigilance.IsDirty)
+            {
+                Vigilance.Save(RempartPaths.VigilanceFile, DateTime.UtcNow);
+            }
+
             _memorySavedUtc = DateTime.UtcNow;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1079,6 +1097,7 @@ public sealed class ProtectionEngine : IDisposable
             RuleHold = GetRuleHoldInfo(),
             MemoryProgramCount = Memory.ProgramCount,
             MemoryStartedUtc = Settings.MemoryBrain ? Memory.StartedUtc : null,
+            VigilanceFileCount = Settings.VigilanceBrain ? Vigilance.FileCount : null,
             DriverConnected = Driver?.Connected == true,
             DriverStatus = Driver?.StatusText ?? "Pilote noyau non utilisé (mode non élevé)",
             QuarantineCount = Quarantine.Count,
