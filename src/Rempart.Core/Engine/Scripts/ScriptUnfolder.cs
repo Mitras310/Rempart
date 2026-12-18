@@ -42,6 +42,9 @@ public sealed class UnfoldResult
     /// <summary>Textes écrits chiffrés, octet par octet (« 0x8D,(100+67),… » et une opération XOR), remis en clair.</summary>
     public List<string> Deciphered { get; } = new();
 
+    /// <summary>Nombre de mots écrits en piochant leurs lettres, une à une, dans un texte mélangé.</summary>
+    public int Picked { get; set; }
+
     /// <summary>Plus grand nombre de morceaux recollés dans une même variable.</summary>
     public int Pieces { get; set; }
 
@@ -90,6 +93,7 @@ public static partial class ScriptUnfolder
     public const string TFormat = "texte réordonné";
     public const string TStride = "texte gardé un caractère sur plusieurs";
     public const string TXor = "texte chiffré octet par octet";
+    public const string TPicked = "lettres piochées une à une dans un texte mélangé";
 
     private static string U(string masked) => masked.Replace("{~}", "", StringComparison.Ordinal);
 
@@ -381,6 +385,7 @@ public static partial class ScriptUnfolder
         public int BatchExpansions;
         public int Carets;
         public int Strides;
+        public int Picked;
         public readonly HashSet<string> Seen = new(StringComparer.Ordinal);
 
         public bool OutOfTime => Clock.Elapsed > TotalBudget;
@@ -443,6 +448,12 @@ public static partial class ScriptUnfolder
                 t.Add(TXor);
             }
 
+            if (Picked >= 2)
+            {
+                t.Add(TPicked);
+            }
+
+            Result.Picked = Picked;
             Result.Pieces = Accumulations;
 
             if (Result.Padding)
@@ -1336,6 +1347,35 @@ public static partial class ScriptUnfolder
         return make(ctx, after);
     }
 
+    /// <summary>Mot recomposé à partir des numéros de ses lettres dans un texte mélangé (null si un numéro en sort).</summary>
+    private static string? Picked(Ctx ctx, Match m)
+    {
+        string alphabet = ctx.Get(m, "a");
+        if (m.Groups["b"].Success && ctx.Get(m, "b").Length > 0)
+        {
+            return null; // collé avec un séparateur : ce n'est pas un mot
+        }
+
+        var word = new StringBuilder();
+        foreach (string item in m.Groups["n"].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (Evaluate(item) is not { } index || index < 0 || index >= alphabet.Length)
+            {
+                return null;
+            }
+
+            word.Append(alphabet[(int)index]);
+        }
+
+        if (word.Length < 2)
+        {
+            return null;
+        }
+
+        ctx.Run.Picked++;
+        return ctx.New(word.ToString()) is { } p ? " " + p : null;
+    }
+
     private static string? Reversed(Ctx ctx, string value)
     {
         ctx.Run.Reversals++;
@@ -1515,6 +1555,11 @@ public static partial class ScriptUnfolder
         new(R(@"-join\s*\[char\[\]\]\s*\(\s*(?<n>[0-9a-fx\s,]+?)\s*\)"), (c, m) => CharList(c, m.Groups["n"].Value) is { } p ? " " + p : null),
         new(R(@"-join\s*\(\s*(?<o>\()?\s*(?<n>[0-9a-fx\s,]+?)\s*(?(o)\))\s*\|\s*(?:%|foreach-object|foreach)\s*\{\s*\[char\]\s*(?:\[int\]\s*)?\$_\s*\}\s*\)"), (c, m) =>
             CharList(c, m.Groups["n"].Value) is { } p ? " " + p : null),
+        // « -join(@(0,2,18,25)|%{$x[$_]}) », « -join $x[0,2,18,25] », « $x[0,2,18,25] -join '' » : lettres piochées dans un texte mélangé.
+        new(R(@"-join\s*\(\s*(?:@?\(\s*)?(?<n>[0-9a-fx\s,]+?)\s*\)?\s*\|\s*(?:%|foreach-object|foreach)\s*\{\s*@P(a)\s*\[\s*\$_\s*\]\s*\}\s*\)"), Picked),
+        new(R(@"\(?\s*@?\(?\s*(?<n>\d{1,5}(?:\s*,\s*\d{1,5}){2,})\s*\)?\s*\|\s*(?:%|foreach-object|foreach)\s*\{\s*@P(a)\s*\[\s*\$_\s*\]\s*\}\s*\)?\s*-join\s*@P(b)"), Picked),
+        new(R(@"-join\s*\(?\s*@P(a)\s*\[\s*@?\(?\s*(?<n>\d{1,5}(?:\s*,\s*\d{1,5})+)\s*\)?\s*\]\s*\)?"), Picked),
+        new(R(@"\(?\s*@P(a)\s*\[\s*@?\(?\s*(?<n>\d{1,5}(?:\s*,\s*\d{1,5})+)\s*\)?\s*\]\s*\)?\s*-join\s*@P(b)"), Picked),
         new(R(@"@P(a)\s*\.\s*replace\s*\(\s*@P(b)\s*,\s*@P(c)\s*\)"), (c, m) =>
         {
             string a = c.Get(m, "a"), b = c.Get(m, "b");

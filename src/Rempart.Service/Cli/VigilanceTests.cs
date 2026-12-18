@@ -86,6 +86,9 @@ internal static class VigilanceTests
             Directory.CreateDirectory(folder);
             string msi = Path.Combine(folder, "outil.msi");
             File.WriteAllBytes(msi, new byte[16]);
+            ScanResult Installer(Verdict verdict, int score) => new() { Path = msi, Verdict = verdict, Score = score, ThreatName = "Rempart:Essai", Findings = { new ThreatFinding("ESSAI", "Rempart:Essai", ThreatCategory.Backdoor, score, "essai") } };
+            truth("Installateur suspect mis en pause au lancement", ProcessShield.PackageFinding(Installer(Verdict.Clean, 45)) is null && ProcessShield.PackageFinding(Installer(Verdict.Suspicious, 54)) is { Score: 54 } &&
+                  ProcessShield.PackageFinding(Installer(Verdict.Malicious, 82)) is { Score: >= 85 }, "sain : rien ; suspect : pause ; malveillant : arrêt");
             truth("Vigilance : paquet désigné à msiexec", ProcessShield.PackageArgument($"\"C:\\Windows\\System32\\msiexec.exe\" /i \"{msi}\" /qn") == msi &&
                   ProcessShield.PackageArgument("msiexec.exe /x {12345678-1234-1234-1234-123456789012} /qn") is null, "« /i paquet.msi » ; une désinstallation n'en a pas");
 

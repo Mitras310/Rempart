@@ -245,6 +245,14 @@ public static partial class CommandLineAnalyzer
                 }
 
                 analysis.Findings.AddRange(ScriptAnalyzer.Analyze(payload, ".ps1"));
+
+                // Dépliée aussi par le cerveau des scripts : un code bâti lettre par lettre (« -join(@(0,2,18)|%{$x[$_]}) ») n'a rien de
+                // lisible pour les règles (labo du 18/12 : fichier .bat dont la commande n'était que notée).
+                if (Scripts.ScriptBrain.Examine(payload, ".ps1").Finding is { } opinion && analysis.Findings.All(f => f.RuleId != opinion.RuleId))
+                {
+                    opinion.Description = "Commande encodée : " + opinion.Description;
+                    analysis.Findings.Add(opinion);
+                }
             }
         }
 

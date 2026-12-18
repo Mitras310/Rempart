@@ -214,6 +214,27 @@
   * *Démarrage* : script venu d'Internet inscrit au démarrage, jugé avec ses voisins (fichier suspect à côté, nom tiré au hasard
     mesuré par `NameShape`, inscriptions répétées) ; un service de prise de contrôle à distance est mis en pause et soumis à
     l'utilisateur.
+* **Ajouts du 18/12, lot de 19 h 56** (57/60 ; défauts vus sur ce lot et trois fausses alertes sur des fichiers de Windows) :
+  * *Fichiers que Windows installe* : un programme encore en cours d'écriture (la signature qu'il annonce manque) ou qui
+    appartient à TrustedInstaller sans signature enregistrée est relu plus tard, dix minutes au plus (`UnfinishedFile`) ; un
+    lancement est toujours jugé tout de suite. Un constat « sans signature » dans le dossier Windows ne vaut que deux minutes.
+  * *Copies compilées par Windows* (`NativeImages_…`, jamais signées) : l'original signé est retrouvé par son nom et la clé de son
+    éditeur ; seules les règles que l'original ne déclenche pas lui aussi sont retenues (`NativeImage`).
+  * *mofcomp* : le fichier .mof est lu. De simples définitions sont notées (30) ; un abonnement, une bibliothèque branchée sur WMI
+    ou un fichier illisible restent refusés (80). Windows Defender s'enregistre ainsi à chaque mise à jour.
+  * *Scripts venus d'Internet* (.js, .vbs, .bat, .ps1, .hta, .lnk…) notés 65 ou plus, dont 50 au moins pour leur seul contenu : mis de côté dès leur arrivée, en
+    quarantaine restaurable, au lieu d'être seulement signalés (mode automatique). Parmi les scripts sains mesurés, seuls nos propres
+    scripts de test du labo atteignent 50.
+  * *Script d'origine* : quand un programme est jugé malveillant, le script venu d'Internet qui l'a lancé est arrêté et isolé
+    aussi (`ResponseManager.StopOrderingScript`).
+  * *Installateurs au lancement* : `msiexec /i paquet.msi` est jugé sur le contenu du paquet (`CMD.PACKAGE`) : suspect, il est mis
+    en pause avant l'installation.
+  * *Prise de contrôle à distance* : un accès permanent relié à un nom de site pose la question si le fichier arrive d'Internet,
+    même signé par l'éditeur de l'outil ; le service est mis en pause en attendant la réponse.
+  * *Signature fabriquée* : certificat au nom de Microsoft (ou d'un autre grand éditeur, s'il s'est signé lui-même) que personne
+    n'a délivré (`TRUST.FORGED`, 70).
+  * *Scripts* : mots piochés lettre par lettre dans un texte mélangé (`TPicked`), y compris dans une commande encodée ; fichier
+    .bat qui vérifie sa propre taille ; page HTA réglée pour rester invisible ; script gonflé qui se recopie sans fenêtre.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
@@ -292,9 +313,9 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   ou un vrai chiffrement (AES), non.
 * **Scripts Node et web** : le faux Node et la fausse page imitent les modules et les objets courants, pas tous ; un script qui
   exige un module rare ou une vraie page peut ne rien montrer.
-* **Outils de prise de contrôle à distance signés** : un outil peu connu, installé sous un nom ordinaire et relié à un site
-  ordinaire, ressemble à un vrai logiciel de dépannage ; seuls son déguisement et un accès permanent vers une simple adresse IP
-  sont reconnus.
+* **Outils de prise de contrôle à distance signés** : rien ne distingue, dans le fichier, l'installateur d'un vrai service de
+  dépannage de celui d'un escroc (même outil, même signature). Rempart pose donc la question à l'utilisateur ; il ne tranche pas.
+  Un outil dont les réglages ne sont pas écrits dans l'installateur passe pour un logiciel ordinaire.
 * **Faux composants de Windows** : le virus est retiré, mais un code déjà injecté dans un programme de Windows en marche
   (l'Explorateur, par exemple) y reste jusqu'au redémarrage du PC.
 * **Bac à sable des scripts** : seul JavaScript (JScript, Node, page web) est exécuté ; VBScript et PowerShell sont dépliés, pas exécutés. Un

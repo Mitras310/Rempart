@@ -121,7 +121,7 @@ public sealed partial class ProcessShield
     }
 
     /// <summary>Venu d'Internet : marque du Web, téléchargé par un script, pièce jointe, ou né d'un moment à risque.</summary>
-    private bool FromInternet(string path, DateTime now) =>
+    internal bool FromInternet(string path, DateTime now) =>
         ScanEngine.HasInternetZone(path) || IsRecentDownload(path, out _) || Engine.Vigilance.Recall(path, now) is not null ||
         Vigilance.PathClue(path) is { Weight: >= Detective.DecisiveOrigin };
 

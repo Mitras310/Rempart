@@ -137,6 +137,24 @@ internal static class ToolTests
             S("sc create OutilMateriel type= ker", @"nel bin", @"Path= ""C:\Program Files\Outil\outil.sys"""), cmd);
         Legit(Sys + "SecEdit.exe", @"secedit /export /cfg C:\Temp\a.inf", cmd);
         Legit(Sys + @"wbem\mofcomp.exe", @"mofcomp C:\Windows\System32\wbem\cimwin32.mof", cmd);
+
+        // Fichier WMI d'un dossier ordinaire : c'est son contenu qui compte (Windows Defender enregistre ainsi ses définitions).
+        string mof = Path.Combine(Path.GetTempPath(), "rempart-essai-" + Guid.NewGuid().ToString("N") + ".mof");
+        try
+        {
+            File.WriteAllText(mof, "#pragma namespace(\"\\\\\\\\.\\\\root\\\\essai\")\r\nclass Essai_Outil { [key] string Nom; uint32 Version; };\r\n", System.Text.Encoding.Unicode);
+            Noted("mofcomp enregistre de simples définitions", Sys + @"wbem\mofcomp.exe", $"mofcomp.exe \"{mof}\"", cmd);
+            File.WriteAllText(mof, S("#pragma namespace(\"\\\\\\\\.\\\\root\\\\subscription\")\r\ninstance of __Event", "Filter as $f { Name = \"essai\"; };\r\ninstance of Command", "LineEvent", "Consumer as $c { Name = \"essai\"; };\r\n"), System.Text.Encoding.Unicode);
+            Blocked("mofcomp installe une tâche cachée", Sys + @"wbem\mofcomp.exe", $"mofcomp.exe \"{mof}\"", cmd);
+            File.WriteAllText(mof, S("class Essai_Outil { [key] string Nom; };\r\ninstance of __Win32", "Provider as $p { Name = \"essai\"; };\r\n"));
+            Blocked("mofcomp branche une bibliothèque sur WMI", Sys + @"wbem\mofcomp.exe", $"mofcomp.exe \"{mof}\"", cmd);
+            File.WriteAllBytes(mof, [0x46, 0x4F, 0x4D, 0x42, 0, 0, 1, 2]);
+            Blocked("mofcomp : fichier illisible", Sys + @"wbem\mofcomp.exe", $"mofcomp.exe \"{mof}\"", cmd);
+        }
+        finally
+        {
+            File.Delete(mof);
+        }
         Legit(cmd, "cmd /c echo %date:~6,4%", @"C:\Windows\explorer.exe");
 
         // Tâche d'administration ordinaire : un fichier de commandes qui redémarre le PC (secours du labo, maintenance).

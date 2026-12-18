@@ -711,9 +711,15 @@ public sealed partial class PersistenceShield : ShieldBase
             verdict = verdict with { Score = Math.Max(verdict.Score, Math.Min(100, suspicious + clues.Weight)), Reason = $"{verdict.Reason} ; {clues.Reason}" };
         }
 
-        // Logiciel de prise de contrôle à distance réglé pour entrer sans demander, relié à une simple adresse IP : l'outil est
-        // honnête et signé, c'est son réglage qui ne l'est peut-être pas. La décision revient à l'utilisateur.
+        // Logiciel de prise de contrôle à distance réglé pour entrer sans demander : l'outil est honnête et signé, c'est son réglage qui
+        // ne l'est peut-être pas. La décision revient à l'utilisateur. Relié à un nom de site (cas ordinaire d'un service de dépannage),
+        // la question n'est posée que s'il vient d'arriver d'Internet.
         var relay = change.Kind == PersistenceKind.Service && (verdict.Target is null || !exclusions.IsExcluded(verdict.Target)) ? RemoteControl.Unattended(entry.Data) : null;
+        if (relay is { Named: true } && (verdict.Target is null || FreshFromInternet(verdict.Target) is null))
+        {
+            relay = null;
+        }
+
         if (relay is not null)
         {
             verdict = verdict with { Score = Math.Max(verdict.Score, Math.Min(malicious - 1, suspicious + 20)), Reason = relay.Text };

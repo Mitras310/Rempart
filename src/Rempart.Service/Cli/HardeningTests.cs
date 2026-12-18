@@ -12,8 +12,106 @@ internal static class HardeningTests
 {
     private static string S(params string[] parts) => string.Concat(parts);
 
+    /// <summary>Fausses alertes du 18/12 : fichiers que Windows est en train d'installer ou de compiler lui-même.</summary>
+    private static void WindowsFileTests(ScanEngine engine, ScanOptions options, Action<string, bool, string> truth)
+    {
+        // Copie compilée par Windows d'une bibliothèque signée : seul ce que l'original ne contient pas est retenu.
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string images = Path.Combine(windows, "assembly", "NativeImages_v4.0.30319_64");
+        string? native = null;
+        try
+        {
+            native = Directory.Exists(images)
+                ? Directory.EnumerateDirectories(images, "System.Mana*").SelectMany(d => Directory.EnumerateFiles(d, "System.Management.Automation.ni.dll", SearchOption.AllDirectories)).FirstOrDefault()
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // dossier illisible : essai sauté
+        }
+
+        if (native is not null)
+        {
+            var scan = engine.ScanFile(native, options);
+            truth($"Copie de PowerShell compilée par Windows ({scan.Score})", NativeImage.SignedSource(native, engine.Trust) is not null && scan.Verdict == Verdict.Clean, "original signé retrouvé, aucune alerte");
+        }
+
+        truth("Copie compilée : seulement dans le dossier de Windows", !NativeImage.IsPath(@"C:\Users\essai\AppData\Local\outil.ni.dll") &&
+            NativeImage.SignedSource(Path.Combine(Environment.SystemDirectory, "kernel32.dll"), engine.Trust) is null, "ailleurs, rien n'est excusé");
+
+        // Programme encore en cours d'écriture : la signature qu'il annonce n'est pas encore là.
+        string folder = Path.Combine(Path.GetTempPath(), "rempart-essai-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            byte[] Program(int length, uint offset, uint size, bool filled)
+            {
+                byte[] b = new byte[length];
+                b[0] = (byte)'M';
+                b[1] = (byte)'Z';
+                b[0x3C] = 0x80;
+                b[0x80] = (byte)'P';
+                b[0x81] = (byte)'E';
+                BitConverter.GetBytes((ushort)0x20B).CopyTo(b, 0x98);
+                BitConverter.GetBytes(offset).CopyTo(b, 0x98 + 112 + 32);
+                BitConverter.GetBytes(size).CopyTo(b, 0x98 + 112 + 36);
+                if (filled)
+                {
+                    b[offset] = 0x40;
+                }
+
+                return b;
+            }
+
+            bool Waits(byte[] content)
+            {
+                string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".exe");
+                File.WriteAllBytes(path, content);
+                return UnfinishedFile.AwaitsSignature(path);
+            }
+
+            truth("Programme encore en cours d'écriture", Waits(Program(8192, 16000, 4000, false)) && Waits(Program(8192, 4096, 2000, false)) &&
+                !Waits(Program(8192, 4096, 2000, true)) && !Waits(Program(8192, 0, 0, false)), "signature annoncée mais absente : relu plus tard");
+
+            string partial = Path.Combine(folder, "outil.exe");
+            File.WriteAllBytes(partial, Program(8192, 16000, 4000, false));
+            var now = DateTime.UtcNow;
+            var threat = new ScanResult { Path = partial, Kind = FileKind.PE, Trust = TrustLevel.Unsigned, Verdict = Verdict.Malicious, Score = 95 };
+            truth("Patience limitée", FileSystemShield.IsTooEarly(partial, threat, true, now, now) is not null && FileSystemShield.IsTooEarly(partial, threat, true, now.AddMinutes(-11), now) is null &&
+                FileSystemShield.IsTooEarly(partial, threat, false, now.AddMinutes(-3), now) is null, "dix minutes au plus, et seulement tant que le fichier s'écrit");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        truth("Fichier installé par Windows", UnfinishedFile.IsInstalledByWindows(Path.Combine(Environment.SystemDirectory, "kernel32.dll")) &&
+            !UnfinishedFile.IsInstalledByWindows(Path.Combine(Path.GetTempPath(), "kernel32.dll")), "reconnu à son propriétaire");
+
+        // Script venu d'Internet : mis de côté pour ce qu'il contient, jamais pour sa seule provenance.
+        ScanResult Script(int content) => new()
+        {
+            Verdict = Verdict.Suspicious, Score = content + 20,
+            Findings = { new ThreatFinding("SCRIPT.ESSAI", "Rempart:Essai", ThreatCategory.Script, content, "essai"), new ThreatFinding("CTX.LOCATION", "Rempart:Essai", ThreatCategory.Heuristic, 10, "essai"), new ThreatFinding("CTX.MOTW", "Rempart:Essai", ThreatCategory.Heuristic, 10, "essai") }
+        };
+        truth("Script venu d'Internet mis de côté", FileSystemShield.DeservesIsolation(Script(55), "facture.js") && !FileSystemShield.DeservesIsolation(Script(45), "bibliotheque.min.js") &&
+            !FileSystemShield.DeservesIsolation(Script(55), "notes.txt"), "pour son contenu ; une bibliothèque web téléchargée reste en place");
+
+        // Signature fabriquée au nom de Microsoft ou d'un autre grand éditeur.
+        truth("Signature fabriquée", TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Microsoft Windows Production PCA 2011", 3) && TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Google LLC", 1) &&
+            !TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Google LLC", 3) && !TrustVerifier.IsForged(0, "Microsoft Corporation", 3) &&
+            !TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Essai SARL", 1), "grand nom sans autorité reconnue ; un petit éditeur non reconnu n'est pas accusé");
+
+        // Modules de sécurité : un chemin avec des espaces reste entier.
+        string client = @"C:\Program Files (x86)\Outil (1a2b)\Module.dll";
+        truth("Modules LSA : chemin avec des espaces", PersistenceAnalyzer.PackageNames("msv1_0\0" + client).SequenceEqual(["msv1_0", client]) &&
+            PersistenceAnalyzer.PackageNames("kerberos msv1_0, schannel").SequenceEqual(["kerberos", "msv1_0", "schannel"]), "lu en un seul morceau");
+    }
+
     public static void Run(ScanEngine engine, ScanOptions options, Action<string, bool, string> truth)
     {
+        WindowsFileTests(engine, options, truth);
+
         // Cache : un fichier modifié puis redaté doit être réanalysé.
         string file = Path.Combine(Path.GetTempPath(), "rempart-essai-" + Guid.NewGuid().ToString("N") + ".txt");
         try
@@ -179,9 +277,11 @@ internal static class HardeningTests
         truth("Installateur qui inscrit un script au démarrage", InstallerLaunch.ScriptAtStartup([Start("\"C:\\Program Files\\Essai\\essai.exe\" --reduit")]) is null &&
             InstallerLaunch.ScriptAtStartup([Start("wscript.exe //B //Nologo \"C:\\x\\lance.vbs\" \"C:\\x\\helper.exe\"")]) is not null, "un script oui, un programme non");
         truth("Prise de contrôle à distance", RemoteControl.Unattended("\"C:\\x\\Client.exe\" \"?e=Access&y=Guest&h=203.0.113.7&p=443&s=1\"") is { Host: "203.0.113.7" } &&
-            RemoteControl.Unattended("?h=203.0.113.7&amp;p=8041&amp;k=BgIA&amp;e=Access&amp;y=Guest") is not null && RemoteControl.Unattended("?e=Access&y=Guest&h=assistance.essai.invalid&p=443") is null &&
+            RemoteControl.Unattended("?h=203.0.113.7&amp;p=8041&amp;k=BgIA&amp;e=Access&amp;y=Guest") is not null && RemoteControl.Unattended("?e=Access&y=Guest&h=assistance.essai.invalid&p=443") is { Named: true } &&
+            RemoteControl.Unattended("?e=Access&y=Guest&h=assistance&p=443") is null && RemoteControl.Unattended("?e=Access&y=Guest&h=srv.local&p=443") is null &&
+            RemoteControl.Unattended("?e=Support&y=Guest&h=assistance.essai.invalid&p=443") is null &&
             RemoteControl.Unattended("?e=Access&y=Guest&h=192.168.1.4&p=443") is null && RemoteControl.Unattended("?e=Support&y=Guest&h=203.0.113.7&p=443") is null,
-            "accès permanent vers une adresse IP publique seulement");
+            "accès permanent vers une adresse publique ; un nom de site ne compte que pour un fichier venu d'Internet");
         const string dropped = @"C:\Users\essai\AppData\Local\xHD7n564\wmj5id1y\jjkosRHCgziz.vbs", ordinary = @"C:\Users\essai\AppData\Local\Essai\lance.vbs";
         truth("Script venu d'Internet inscrit au démarrage", PersistenceShield.ScriptClues(dropped, "postinstall.cmd", 1) is { Weight: >= 30 } && PersistenceShield.ScriptClues(dropped, null, 2) is { Weight: >= 30 } &&
             PersistenceShield.ScriptClues(dropped, null, 1) is { Weight: < 30 } && PersistenceShield.ScriptClues(ordinary, null, 1) is null, "deux indices pour l'annuler, un seul pour prévenir");

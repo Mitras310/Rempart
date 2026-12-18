@@ -35,6 +35,7 @@ internal static partial class RealSamples
 
     public static int Download(string folder, int count, int perFamily, int unknownMax, string? api, string? excludeFile = null)
     {
+        ConsoleWindow.IgnoreClicks();
         api ??= DefaultApi;
         var alreadyTested = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (excludeFile is not null && File.Exists(excludeFile))

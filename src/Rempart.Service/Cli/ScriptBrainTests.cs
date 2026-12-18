@@ -228,6 +228,41 @@ internal static class ScriptBrainTests
         var elsewhere = Scan(Tools("https://community.chocolatey.org.essai.invalid/install.ps1"), "install_tools.bat");
         truth($"Installation officielle d'un outil connu ({official.Score}, ailleurs {elsewhere.Score})", official.Verdict == Verdict.Clean && elsewhere.Score >= 75, "permise à l'adresse de l'éditeur seulement");
 
+        // 15. Défauts vus au labo le 18/12 au soir (2) : mots piochés lettre par lettre, fichier de commandes qui vérifie sa taille,
+        // page HTA invisible, VBScript gonflé qui se recopie.
+        void Doubted(string label, string script, string name)
+        {
+            var r = Scan(script, name);
+            truth($"Cerveau scripts : {label} ({r.Score})", r.Score >= Rempart.Service.Shields.FileSystemShield.ScriptIsolation && r.Findings.Any(f => f.RuleId == ScriptBrain.RuleId),
+                "mis de côté s'il vient d'Internet, avec explication");
+        }
+
+        const string alphabet = "TgoubsStr^n47%=x97BG-irety5uIcNWCdmDlaSvhpMEk.wf ";
+        string Pick(string word) => string.Join(",", word.Select(c => alphabet.IndexOf(c, StringComparison.Ordinal)));
+        string picked = "$xhj='" + alphabet + "';\r\n" + string.Concat(new[] { "Substring", "Get-Item", "bonjour".Replace("j", "t", StringComparison.Ordinal), "Content" }
+            .Select((w, k) => $"$m{k}=-join(@({Pick(w)})|%{{$xhj[$_]}});\r\n")) + "& $m1 'C:\\essai.txt'\r\n";
+        Doubted("mots piochés lettre par lettre dans un texte mélangé", picked, "outil.ps1");
+        Calm("mot de passe tiré au hasard dans un alphabet", "$a='abcdefghijkmnpqrstuvwxyz23456789'\r\n$mdp = -join (1..12 | ForEach-Object { $a[(Get-Random -Maximum $a.Length)] })\r\nWrite-Output $mdp\r\n", "motdepasse.ps1");
+        Calm("trois premières lettres d'un nom", "$nom = 'Bonjour'\r\n$court = -join $nom[0,1,2]\r\nWrite-Output $court\r\n", "nom.ps1");
+
+        string steps = string.Concat(Enumerable.Range(1, 30).Select(k => $"if !xa51c! equ {k} call :_{k % 10}s{k * 3 % 10}f{k}m\r\n"));
+        Caught("fichier de commandes qui vérifie sa taille", "@echo off\r\nsetlocal enabledelayedexpansion\r\nif %~z0 lss 4000 exit /b\r\nset xa51c=1\r\n" + steps, "facture.bat");
+        Calm("fichier de commandes qui vérifie la taille d'un autre", "@echo off\r\nfor %%f in (*.log) do if %%~zf gtr 1000000 del \"%%f\"\r\nif \"%1\"==\"\" goto aide\r\nif %niveau% equ 1 call :un\r\nif %niveau% equ 2 call :deux\r\ngoto :eof\r\n:aide\r\necho usage\r\n", "menage.bat");
+
+        Calm("grand menu", "@echo off\r\nset /p choix=Choix : \r\n" + string.Concat(Enumerable.Range(1, 40).Select(k => $"if %choix%=={k} goto :menu{k}\r\n")) + "goto :eof\r\n", "menu.bat");
+
+        string tag = "<html><head><hta:application id=\"a\" showintaskbar=\"no\" windowstate=\"minimize\" caption=\"no\" border=\"none\"/><script language=\"VBScript\">\r\n";
+        Doubted("page HTA invisible aux milliers de blancs", tag + new string('\t', 3000) + "\r\nx = 1\r\n</script></head></html>", "propre.hta");
+        Calm("application HTA ordinaire", "<html><head><hta:application id=\"outil\" applicationname=\"Inventaire\" singleinstance=\"yes\" showintaskbar=\"yes\"/><script language=\"VBScript\">\r\nSub Bonjour\r\nMsgBox \"Bonjour\"\r\nEnd Sub\r\n</script></head><body onload=\"Bonjour\"></body></html>", "inventaire.hta");
+
+        string unused = string.Concat(Enumerable.Range(1, 3500).Select(k => $"inutile{k * 31}x = \"{k * 7919:X}\"\r\n"));
+        Doubted("VBScript gonflé qui se recopie sans fenêtre", unused + S("Set f = CreateObject(\"Scripting.FileSystemObject\")\r\nf.Copy", "File WScript.Script", "FullName, \"C:\\Users\\Public\\essai.vbs\", True\r\nSet w = CreateObject(\"WScript.Shell\")\r\nw.Run \"notepad.exe\", 0, False\r\n"), "photo.vbs");
+
+        // Commande encodée : ce qu'elle cache est déplié aussi (labo du 18/12 : fichier .bat dont la commande n'était que notée).
+        string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(picked));
+        var line = CommandLineAnalyzer.Analyze(engine.Rules, @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", S("powershell.exe -nop -", "enc ") + encoded, @"C:\Windows\System32\cmd.exe");
+        truth($"Commande encodée aux mots piochés lettre par lettre ({line.Score})", line.Score >= o.MaliciousThreshold, "dépliée puis arrêtée");
+
         // 13. Défauts vus au labo le 18/12 : gros VBScript qui bâtit sa commande, batch aux noms en émojis, image qui devient
         // programme, adresses dans un texte encodé, code noyé sous des calculs inutiles.
         string parentheses = "Function Duis ([String]$Con){$Eff='';For($Orn=4;$Orn -lt $Con.Length-1;$Orn+=(4+1)){$Eff+=$Con.'Substring'($Orn,1)}$Eff}";

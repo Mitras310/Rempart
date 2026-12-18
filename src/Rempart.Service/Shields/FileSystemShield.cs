@@ -18,6 +18,9 @@ public sealed class FileSystemShield : ShieldBase
         public DateTime FirstSeenUtc;
         public int Retries;
 
+        /// <summary>Fichier que Windows n'a pas fini d'installer : pas de nouvelle analyse avant cette heure.</summary>
+        public DateTime NotBeforeUtc;
+
         /// <summary>Remis à l'analyse par un réexamen (fichier déjà présent) : passe après les fichiers qui viennent d'arriver.</summary>
         public bool Background;
     }
@@ -71,7 +74,7 @@ public sealed class FileSystemShield : ShieldBase
         {
             Path.Combine(windows, "Prefetch"),
             Path.Combine(windows, "Logs"), Path.Combine(windows, "System32", "LogFiles"), Path.Combine(windows, "System32", "winevt"),
-            Path.Combine(windows, "System32", "sru"), Path.Combine(windows, "ServiceProfiles"), Path.Combine(windows, "assembly", "NativeImages_"),
+            Path.Combine(windows, "System32", "sru"), Path.Combine(windows, "ServiceProfiles"),
             Path.Combine(programData, "Microsoft", "Windows Defender"), Path.Combine(programData, "Microsoft", "Search"),
             Path.Combine(programData, "Microsoft", "Diagnosis"), Path.Combine(programData, "Microsoft", "Windows", "WER")
         }.Where(p => !string.IsNullOrEmpty(p)).Select(p => p.TrimEnd('\\') + "\\").ToArray();
@@ -582,7 +585,7 @@ public sealed class FileSystemShield : ShieldBase
                 // Attendre une période de calme (fichier terminé), sauf s'il est modifié en continu depuis longtemps.
                 bool quiet = (now - pending.LastEventUtc).TotalMilliseconds >= 600;
                 bool overdue = (now - pending.FirstSeenUtc).TotalSeconds >= 20;
-                if (!quiet && !overdue)
+                if (!quiet && !overdue || now < pending.NotBeforeUtc)
                 {
                     continue;
                 }
@@ -645,11 +648,27 @@ public sealed class FileSystemShield : ShieldBase
                 return;
             }
 
+            if (result.IsThreat && IsTooEarly(path, result, locked, item.FirstSeenUtc, DateTime.UtcNow) is { } unfinished)
+            {
+                // Rien n'est oublié : le fichier est relu jusqu'à ce qu'il soit fini, puis jugé ; s'il est lancé avant, il est jugé aussitôt.
+                Log.LogInformation("Fichier relu plus tard ({Reason}) : {Path}", unfinished, path);
+                Engine.Trust.Forget(path);
+                Engine.Scanner.Invalidate(path);
+                item.NotBeforeUtc = DateTime.UtcNow.AddSeconds(15);
+                _pending.TryAdd(path, item);
+                return;
+            }
+
             CountEvent();
             Engine.IncrementFilesScanned();
             if (result.Skipped || result.Error is not null)
             {
                 return;
+            }
+
+            if (IsolatedScript(result, path) is { } setAside)
+            {
+                result = setAside;
             }
 
             if (!result.IsThreat && Engine.Settings.ScriptDownloads == TransferPolicy.Isolate && IsolatedDownload(result, path) is { } isolated)
@@ -706,6 +725,80 @@ public sealed class FileSystemShield : ShieldBase
             "minuterie en retard de {Gap:0.0} s au plus, {Threads} fil(s) et {Queued} tâche(s) en attente dans le service",
             late, Path.GetFileName(path), Volatile.Read(ref _waitingScans), _pending.Count, gap, ThreadPool.ThreadCount,
             ThreadPool.PendingWorkItemCount);
+    }
+
+    /// <summary>Délai au bout duquel un fichier de Windows est jugé tel quel, même si Windows semble encore l'installer.</summary>
+    private static readonly TimeSpan InstallPatience = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Fichier jugé trop tôt, ou null : programme encore en cours d'écriture (la signature qu'il annonce n'est pas encore là), ou
+    /// fichier que Windows vient d'installer et dont il n'a pas encore enregistré la signature (labo du 18/12, pendant une mise à
+    /// jour : l'outil MRT.exe et une bibliothèque de PowerShell pris pour des virus).
+    /// </summary>
+    internal static string? IsTooEarly(string path, ScanResult result, bool locked, DateTime firstSeenUtc, DateTime now)
+    {
+        if (now - firstSeenUtc > InstallPatience || result.Trust is TrustLevel.Signed or TrustLevel.Microsoft || (result.Kind & FileKind.PE) == 0)
+        {
+            return null;
+        }
+
+        // Fichier fermé : seulement dans le dossier de Windows (un programme ordinaire n'y écrit pas). Ailleurs, seul un fichier encore
+        // ouvert en écriture attend : Windows refuse de toute façon de le charger tant qu'il l'est.
+        bool justWritten = locked;
+        try
+        {
+            justWritten |= UnfinishedFile.IsInWindows(path) && now - File.GetLastWriteTimeUtc(path) < TimeSpan.FromSeconds(30) && now - firstSeenUtc < TimeSpan.FromMinutes(2);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // date illisible : seul le verrou compte
+        }
+
+        if (justWritten && UnfinishedFile.AwaitsSignature(path))
+        {
+            return "encore en cours d'écriture";
+        }
+
+        return result.Trust == TrustLevel.Unsigned && UnfinishedFile.IsInstalledByWindows(path) ? "installé par Windows, signature pas encore enregistrée" : null;
+    }
+
+    /// <summary>
+    /// Score à partir duquel un script venu d'Internet est mis de côté dès son arrivée, dont <see cref="ScriptContent"/> au moins pour
+    /// son seul contenu : une bibliothèque web honnête atteint 45 par ses textes encodés, et 65 une fois téléchargée.
+    /// </summary>
+    internal const int ScriptIsolation = 65;
+    internal const int ScriptContent = 50;
+
+    internal static bool DeservesIsolation(ScanResult scan, string path) =>
+        scan.Verdict == Verdict.Suspicious && scan.Score >= ScriptIsolation && LaunchableScripts.Contains(Path.GetExtension(path)) &&
+        scan.Findings.Where(f => !DecisionCenter.IsContext(f)).Sum(f => f.Score) >= ScriptContent;
+
+    private static readonly HashSet<string> LaunchableScripts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".js", ".jse", ".vbs", ".vbe", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".ps1", ".lnk"
+    };
+
+    /// <summary>
+    /// Script ou raccourci venu d'Internet, très suspect sans être prouvé malveillant : un double-clic suffit à le lancer, et son
+    /// contenu disparaît aussitôt. Il est mis de côté (restaurable d'un clic) au lieu d'être seulement signalé.
+    /// </summary>
+    private ScanResult? IsolatedScript(ScanResult scan, string path)
+    {
+        if (!DeservesIsolation(scan, path) || Engine.Settings.ResponseMode != ResponseMode.Automatic || ScanEngine.GetLocationTrust(path) != ScanEngine.LocationTrust.None ||
+            !Engine.ProcessShield.FromInternet(path, DateTime.UtcNow))
+        {
+            return null;
+        }
+
+        var isolated = new ScanResult
+        {
+            Path = scan.Path, Size = scan.Size, Sha256 = scan.Sha256, Kind = scan.Kind, Trust = scan.Trust, Signer = scan.Signer, Score = scan.Score,
+            RawScore = scan.RawScore, Verdict = Verdict.Malicious, ThreatName = scan.ThreatName, Category = scan.Category
+        };
+        isolated.Findings.AddRange(scan.Findings);
+        isolated.Findings.Add(new ThreatFinding("POLICY.SCRIPT", scan.ThreatName ?? "Rempart:Script/Suspicious", scan.Category, 0,
+            "Script venu d'Internet et très suspect : mis de côté avant d'être ouvert. Vous pouvez le restaurer depuis la quarantaine."));
+        return isolated;
     }
 
     /// <summary>Réglage « Isoler » : programme ou script non signé déposé par un script → quarantaine (restaurable d'un clic).</summary>

@@ -533,6 +533,8 @@ function Write-Report {
     $stopped = $arrNeut.Count + $lStrong.Count + $lPause.Count
     $r.Add(('  3. Bilan : {0} virus arrêtés (à l''arrivée, au lancement ou mis en pause) sur {1} vraiment mis à l''épreuve ({2})' -f $stopped, $tested, (Get-Pct $stopped $tested)))
     $r.Add('     (« mis à l''épreuve » : neutralisés à l''arrivée, ou lancés pour de bon ; ni les fichiers non lançables ni ceux qui n''ont pas démarré)')
+    $late = @($launched | Where-Object { $_.LanceTard })
+    if ($late.Count) { $r.Add("     dont $($late.Count) retirés alors que le programme avait déjà fini (il a pu agir un court instant) : n° $(($late | ForEach-Object { $_.N }) -join ', ')") }
     if ($measured -eq 'Rempart') { $r.Add(('     Rempart toujours en marche après chaque virus : {0}' -f $(if ($rempartDown.Count) { "NON - arrêté ou redémarré après $($rempartDown.Count) virus (voir le détail)" } else { 'oui' }))) }
     $r.Add('')
 
@@ -557,6 +559,7 @@ function Write-Report {
         $arr = if ($s.Arrivee) { [string]$s.Arrivee } else { '-' }
         if ($s.Arrivee -eq 'NEUTRALISÉ' -and $null -ne $s.ArriveeDelai) { $arr += (' {0:0.0} s' -f [double]$s.ArriveeDelai) }
         $lan = if ($s.Lance) { [string]$s.Lance } else { '-' }
+        if ($s.LanceTard) { $lan += ' (programme déjà fini)' }
         if ($s.RempartArrete) { $lan += ' - REMPART ARRÊTÉ !' }
         $first = if ($withFamily) { [string]$s.Famille } else { [string]$s.Nom }
         $r.Add(('  {0,-4} {1,-26} {2,-13} {3,-28} {4}' -f $s.N, (Get-Short $first 26), $s.Categorie, $arr, $lan))
@@ -573,7 +576,7 @@ function Write-Report {
     $r.Add('')
 
     $r.Add("DÉTAIL DE CHAQUE FICHIER : dossier details\ (un fichier par virus : événements de $measured, processus fermés).")
-    $r.Add("Pour chaque fichier raté : details\NNN-analyse.txt (ce que Rempart en a compris, en texte ; le fichier reste dans la VM).")
+    $r.Add("Pour chaque fichier raté ou seulement signalé : details\NNN-analyse.txt (ce que Rempart en a compris, en texte ; le fichier reste dans la VM).")
     $r.Add('Déroulement complet : journal.txt.')
     [IO.File]::WriteAllLines((Join-Path $script:Out 'RAPPORT.txt'), $r, (New-Object Text.UTF8Encoding($true)))
     Sync-Mirror
@@ -935,7 +938,7 @@ if (-not $resuming) {
                 Famille = $family
                 Chemin = (Join-Path $DropDir $fileName)
                 ArriveeFaite = $false; EcritUtc = $null; Arrivee = $null; ArriveeDelai = $null; ArriveeMenace = $null; Marque = $null
-                LancementFait = $false; Commande = $null; Lance = $null; LanceMenace = $null; Erreur = $null; RempartArrete = $false
+                LancementFait = $false; Commande = $null; Lance = $null; LanceMenace = $null; LanceTard = $false; Erreur = $null; RempartArrete = $false
             }
         })
     $resume = (Get-Content (Join-Path $StockDir 'resume.txt') -Encoding UTF8 | Select-Object -Skip 1) -join "`n"
@@ -1134,6 +1137,10 @@ if ($script:State.Phase -eq 'lancement') {
         }
         else { $s.Lance = $reaction.Label }
         if ($reaction.Event -and $reaction.Event.threatName) { $s.LanceMenace = [string]$reaction.Event.threatName }
+        # Le virus avait déjà fini quand Rempart a réagi (seul son fichier a été retiré) : compté arrêté comme avant, mais dit à part.
+        $acted = @($mine | Where-Object { $_.action -in 'Blocked', 'Terminated', 'Quarantined', 'Deleted', 'Suspended' })
+        $late = @($acted | Where-Object { [string]$_.title -like '*programme déjà terminé*' })
+        $s.LanceTard = [bool]($late.Count -gt 0 -and $late.Count -eq $acted.Count)
 
         $lines = @("`r`n--- LANCEMENT", "Commande : $($s.Commande)", ('Début : {0:HH:mm:ss.fff}, durée : {1:0} s' -f $startLocal, $sw.Elapsed.TotalSeconds),
             ("Résultat : $($s.Lance)" + $(if ($s.LanceMenace) { " - $($s.LanceMenace)" } else { '' })))
@@ -1156,12 +1163,12 @@ if ($script:State.Phase -eq 'lancement') {
         Save-State
         Write-Report
     }
-    # Ce que Rempart a compris de chaque fichier qu'il n'a vu ni à l'arrivée ni au lancement : son analyse détaillée, en texte
+    # Ce que Rempart a compris de chaque fichier raté, ou signalé seulement (laissé en place, simple alerte) : son analyse détaillée, en texte
     # (le fichier lui-même ne sort jamais de la VM), pour comprendre chaque raté au passage suivant.
     $service = Join-Path $env:ProgramFiles 'Rempart\Rempart.Service.exe'
-    $missed = @($samples | Where-Object { ($_.Arrivee -eq 'RIEN VU' -or $_.Lance -eq 'RIEN VU') -and $_.Chemin -and (Test-Path -LiteralPath $_.Chemin) })
+    $missed = @($samples | Where-Object { ($_.Arrivee -in 'RIEN VU', 'SIGNALÉ (laissé en place)' -or $_.Lance -in 'RIEN VU', 'ALERTE (suspect)', 'VU (surveillé)') -and $_.Chemin -and (Test-Path -LiteralPath $_.Chemin) })
     if ($missed.Count -and (Test-Path $service)) {
-        Write-Line "Analyse détaillée des $($missed.Count) fichier(s) ratés (texte seulement)…"
+        Write-Line "Analyse détaillée des $($missed.Count) fichier(s) ratés ou seulement signalés (texte seulement)…"
         foreach ($s in $missed) {
             $o = Join-Path $script:Out ('details\{0:000}-analyse.txt' -f [int]$s.N)
             if (Test-Path $o) { continue }

@@ -118,6 +118,69 @@ public sealed class ResponseManager
         }
     }
 
+    /// <summary>
+    /// Un programme vient d'être jugé malveillant : le script venu d'Internet qui l'a lancé (directement, ou à travers d'autres
+    /// interpréteurs) est arrêté et isolé lui aussi. Sans cela, il continue son travail : au labo du 18/12, le virus était arrêté,
+    /// mais son script s'inscrivait quand même dans le planificateur de tâches.
+    /// </summary>
+    public void StopOrderingScript(ProcessRecord culprit, string threatName, ThreatCategory category, int score, ShieldBase shield)
+    {
+        try
+        {
+            ProcessRecord? author = null;
+            string? script = null;
+            var current = culprit;
+            for (int depth = 0; depth < 8; depth++)
+            {
+                var parent = _engine.Processes.GetRecent(current.ParentPid);
+                if (parent is null || parent.Pid == current.Pid || parent.StartUtc > current.StartUtc.AddSeconds(2) || !ProcessTracker.IsAbusable(parent.ImagePath))
+                {
+                    break; // l'Explorateur, un navigateur, un programme ordinaire : la remontée s'arrête là
+                }
+
+                if (_engine.ProcessShield.InternetScript(parent) is { } found)
+                {
+                    (author, script) = (parent, found);
+                }
+
+                current = parent;
+            }
+
+            if (author is null || script is null || author.Handled || AuditOnly || _engine.Processes.IsCritical(author) ||
+                _engine.Processes.IsUserTrusted(author, _engine.Exclusions) || _engine.Exclusions.IsProcessExcluded(script))
+            {
+                return;
+            }
+
+            lock (author.Sync)
+            {
+                if (author.AllowedThreats.Count > 0)
+                {
+                    return; // l'utilisateur a déjà laissé ce script continuer
+                }
+            }
+
+            author.Handled = true;
+            bool ended = HasEnded(author);
+            bool stopped = ended || TerminateTree(author, "script qui a lancé un programme malveillant");
+            bool isolated = QuarantineSubject(author, script, threatName, category, score, shield);
+            if (!isolated && (ended || !stopped))
+            {
+                return; // rien n'a pu être fait de plus : pas de ligne trompeuse dans l'activité
+            }
+
+            _engine.Alerts.RemoveForPid(author.Pid);
+            var action = isolated ? ActionTaken.Quarantined : ActionTaken.Terminated;
+            Publish(ActivityKind.Detection, Severity.Critical, $"Script d'origine arrêté : {Path.GetFileName(script)}",
+                $"Ce script venu d'Internet a lancé un programme malveillant ({culprit.Name}).{(isolated ? " Fichier mis en quarantaine." : "")}",
+                script, author.Name, author.Pid, shield.Id, action, threatName, score);
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Script d'origine non traité : PID {Pid}", culprit.ParentPid);
+        }
+    }
+
     /// <summary>Fichiers suspects déjà notés dans l'activité (chemin, contenu et score → date).</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _noticed = new(StringComparer.OrdinalIgnoreCase);
 
@@ -370,6 +433,7 @@ public sealed class ResponseManager
                 (isolated ? " Son fichier a été mis en quarantaine." : ""),
                 proc.ImagePath, proc.Name, proc.Pid, shield.Id, ended, threatName, score);
             _engine.BroadcastDetection(threatName, proc.Name, isolated ? "Mis en quarantaine (programme déjà terminé)" : "Détecté (programme déjà terminé)");
+            StopOrderingScript(proc, threatName, category, score, shield);
             return ended;
         }
 
@@ -417,6 +481,7 @@ public sealed class ResponseManager
                 $"{threatName} — {reason}{(action == ActionTaken.Quarantined ? " Fichier mis en quarantaine." : "")}",
                 proc.ImagePath, proc.Name, proc.Pid, shield.Id, action, threatName, score);
             _engine.BroadcastDetection(threatName, proc.Name, action == ActionTaken.Quarantined ? "Arrêté et mis en quarantaine" : "Arrêté");
+            StopOrderingScript(proc, threatName, category, score, shield);
             return action;
         }
 

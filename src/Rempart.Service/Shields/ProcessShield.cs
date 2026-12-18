@@ -599,6 +599,15 @@ public sealed partial class ProcessShield : ShieldBase
             changed = true;
         }
 
+        // Installateur donné à msiexec : même règle. Suspect, il n'était signalé qu'à son arrivée ; il est désormais mis en pause
+        // avant que Windows ne commence l'installation (labo du 18/12).
+        if (Path.GetFileName(image).Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) && PackageArgument(commandLine) is { } package &&
+            PackageFinding(Engine.Scanner.ScanFile(package, Engine.CurrentScanOptions())) is { } installer)
+        {
+            cmd.Findings.Add(installer);
+            changed = true;
+        }
+
         // Outil de vidage de mémoire lancé contre LSASS : refusé avant qu'il ne gèle LSASS pour le copier.
         if (SpywareShield.IsLsassDumpLaunch(image, commandLine, Engine.Processes.LsassPid))
         {
@@ -806,6 +815,12 @@ public sealed partial class ProcessShield : ShieldBase
 
         return null;
     }
+
+    /// <summary>Ce que vaut l'installateur que l'on lance : malveillant = arrêt, suspect = pause et question, sain = rien.</summary>
+    internal static ThreatFinding? PackageFinding(ScanResult package) => !package.IsThreat ? null
+        : new ThreatFinding("CMD.PACKAGE", package.ThreatName ?? "Rempart:Heur/Suspicious.Installer", package.Category,
+            package.Verdict == Verdict.Malicious ? Math.Max(85, package.Score) : Math.Min(79, package.Score),
+            $"Lance l'installateur « {Path.GetFileName(package.Path)} » : {package.Findings.OrderByDescending(f => f.Score).FirstOrDefault()?.Description ?? "contenu suspect"}");
 
     private static readonly string[] ScriptRunners = { "wscript.exe", "cscript.exe", "mshta.exe", "powershell.exe", "pwsh.exe", "cmd.exe" };
     private static readonly string[] ScriptExtensions =
@@ -1431,6 +1446,7 @@ public sealed partial class ProcessShield : ShieldBase
                 // Image malveillante : arrêt + quarantaine (gère aussi les autres instances).
                 Engine.Response.HandleFileThreat(image, this, "Blocage au lancement");
                 rec.Handled = true;
+                Engine.Response.StopOrderingScript(rec, image.ThreatName ?? "Rempart:Unknown", image.Category, image.Score, this);
                 CountThreat();
                 return;
             }
@@ -1496,8 +1512,12 @@ public sealed partial class ProcessShield : ShieldBase
                     }
                 }
 
+                // Script ou installateur venu d'Internet, jugé malveillant pour son contenu : il est isolé avec l'arrêt, sinon il
+                // resterait prêt à être relancé.
+                string? guilty = file?.SubjectPath is { } subject && cmd.Findings.Any(f => f.RuleId is "CMD.SCRIPT" or "CMD.PACKAGE" && f.Score >= malicious) &&
+                                 FromInternet(subject, DateTime.UtcNow) ? subject : null;
                 var action = Engine.Response.HandleProcessThreat(rec, total, threat, category, reason, this, quarantine, suspendOnSuspicious,
-                    storyFact: false);
+                    storyFact: false, subjectPath: guilty);
                 keepSuspended = action == ActionTaken.Suspended;
             }
 

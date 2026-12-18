@@ -2844,5 +2844,22 @@
   "même dossier inscrit plusieurs fois au démarrage": "same folder registered to run at startup several times",
   "{0} : travaille dans le dossier d'un script malveillant inscrit au démarrage.": "{0}: works in the folder of a malicious script registered to run at startup.",
   "dossier Démarrage": "Startup folder",
-  "clé Run": "Run key"
+  "clé Run": "Run key",
+  "L'installateur contient un logiciel de prise de contrôle à distance, réglé pour un accès permanent sans votre accord (relié à {0}) : celui qui l'envoie pourra voir et utiliser ce PC à tout moment ; à n'accepter que si vous l'avez demandé vous-même.": "The installer contains remote-control software, set up for permanent access without your consent (tied to {0}): whoever sent it will be able to see and use this PC at any time; accept it only if you asked for it yourself.",
+  "logiciel de prise de contrôle à distance, réglé pour un accès permanent sans votre accord (relié à {0}) : celui qui l'envoie pourra voir et utiliser ce PC à tout moment ; à n'accepter que si vous l'avez demandé vous-même": "remote-control software, set up for permanent access without your consent (tied to {0}): whoever sent it will be able to see and use this PC at any time; accept it only if you asked for it yourself",
+  "Signature fabriquée : le certificat porte le nom « {0} », mais aucune autorité reconnue ne l'a délivré.": "Forged signature: the certificate bears the name “{0}”, but no recognised authority issued it.",
+  "Mofcomp enregistre des définitions WMI ; le fichier a été lu : il n'installe aucune tâche cachée.": "Mofcomp registers WMI definitions; the file was read: it installs no hidden task.",
+  "lettres piochées une à une dans un texte mélangé": "letters picked one by one from a scrambled text",
+  "cache {0} de ses mots en piochant leurs lettres une à une dans un texte mélangé": "hides {0} of its words by picking their letters one by one from a scrambled text",
+  "refuse de travailler si sa propre taille a changé": "refuses to run if its own size has changed",
+  "refuse de travailler si sa propre taille a changé, et cache sa marche à suivre derrière {0} étapes mélangées": "refuses to run if its own size has changed, and hides what it does behind {0} shuffled steps",
+  "cache sa marche à suivre derrière {0} étapes mélangées": "hides what it does behind {0} shuffled steps",
+  "page HTA réglée pour rester invisible (fenêtre réduite, absente de la barre des tâches)": "HTA page set up to stay invisible (minimised window, missing from the taskbar)",
+  "page HTA réglée pour rester invisible (fenêtre réduite, absente de la barre des tâches), qui contient {0} caractères invisibles à la suite": "HTA page set up to stay invisible (minimised window, missing from the taskbar), containing {0} invisible characters in a row",
+  "script gonflé de code inutile, qui travaille sans fenêtre et se recopie": "script padded with useless code that works without a window and copies itself",
+  "Script venu d'Internet et très suspect : mis de côté avant d'être ouvert. Vous pouvez le restaurer depuis la quarantaine.": "Very suspicious script from the Internet: set aside before being opened. You can restore it from quarantine.",
+  "Script d'origine arrêté : {0}": "Originating script stopped: {0}",
+  "Ce script venu d'Internet a lancé un programme malveillant ({0}).": "This script from the Internet launched a malicious program ({0}).",
+  "Ce script venu d'Internet a lancé un programme malveillant ({0}). Fichier mis en quarantaine.": "This script from the Internet launched a malicious program ({0}). File quarantined.",
+  "Lance l'installateur « {0} » : {1}": "Runs the installer “{0}”: {1}"
 }

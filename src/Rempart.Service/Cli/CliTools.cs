@@ -478,6 +478,19 @@ public static class CliTools
         var sb = new StringBuilder();
         int run = 0;
         bool blank = false;
+        var invisible = new Dictionary<char, int>();
+        void Describe()
+        {
+            int total = invisible.Values.Sum();
+            if (total >= 60)
+            {
+                sb.Append(System.Globalization.CultureInfo.InvariantCulture, $"[{total} caractères invisibles : ")
+                    .Append(string.Join(", ", invisible.OrderByDescending(i => i.Value).Take(4).Select(i => $"U+{(int)i.Key:X4} ×{i.Value}"))).Append("] ");
+            }
+
+            invisible.Clear();
+        }
+
         foreach (char c in text)
         {
             if (sb.Length >= 1500)
@@ -486,16 +499,22 @@ public static class CliTools
                 break;
             }
 
-            if (char.IsWhiteSpace(c) || char.IsControl(c))
+            if (Rempart.Core.Engine.Scripts.ScriptTells.IsInvisible(c))
             {
                 if (!blank)
                 {
                     sb.Append(' ');
                 }
 
+                invisible[c] = invisible.GetValueOrDefault(c) + 1;
                 blank = true;
                 run = 0;
                 continue;
+            }
+
+            if (blank)
+            {
+                Describe();
             }
 
             blank = false;
@@ -511,6 +530,7 @@ public static class CliTools
             }
         }
 
+        Describe();
         return sb.ToString().Replace("http", "hxxp", StringComparison.OrdinalIgnoreCase).Replace("://", "[:]//", StringComparison.Ordinal);
     }
 

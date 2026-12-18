@@ -149,7 +149,9 @@ public static partial class ToolAbuse
         ["rundll32"] = Rundll32,
         ["mofcomp"] = c => c.Args.Select(a => a.Trim('"')).FirstOrDefault(a => SafeExtension(a).ToLowerInvariant() is ".mof" or ".mfl") is { } mof &&
                            !IsSystemLocation(mof)
-            ? Bad("Persistence.Wmi{~}Mof", "mofcomp compile un fichier WMI (.mof) venu d'un dossier ordinaire : c'est ainsi qu'on installe un abonnement WMI permanent caché", 80)
+            ? IsPlainMof(mof)
+                ? Note("Wmi.Mof", 30, "mofcomp enregistre des définitions WMI ; le fichier a été lu : il n'installe aucune tâche cachée")
+                : Bad("Persistence.Wmi{~}Mof", "mofcomp compile un fichier WMI (.mof) venu d'un dossier ordinaire : c'est ainsi qu'on installe un abonnement WMI permanent caché", 80)
             : null,
         ["secedit"] = c => c.Opt("configure") && !IsSystemLocation(c.After("db") ?? c.After("cfg") ?? "")
             ? Bad("Security.Secedit{~}Configure", "secedit applique en silence un modèle de sécurité personnalisé : il peut affaiblir la sécurité ou inscrire un programme au démarrage", 80)
@@ -511,6 +513,56 @@ public static partial class ToolAbuse
     {
         string p = path.Trim('"', ' ').ToLowerInvariant();
         return p.Length > 3 && p[1] == ':' && (p[2..].StartsWith(@"\windows\", StringComparison.Ordinal) || p[2..].StartsWith(@"\program files", StringComparison.Ordinal));
+    }
+
+    private const long MaxMofBytes = 4 * 1024 * 1024;
+
+    /// <summary>Ce qui donne une action à un fichier WMI : abonnements, consommateurs qui lancent quelque chose, autre fichier appelé.</summary>
+    private static readonly string[] MofActions =
+    {
+        U("__event{~}filter"), U("__filterto{~}consumerbinding"), U("event{~}consumer"), U("__timer{~}instruction"), U("win32_{~}process"), U("script{~}text"),
+        U("commandline{~}template"), "#pragma include"
+    };
+
+    /// <summary>Définitions que Windows Defender enregistre à chaque mise à jour : dossier fermé aux programmes ordinaires.</summary>
+    private static readonly string DefenderPlatform =
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData).TrimEnd('\\') + @"\Microsoft\Windows Defender\Platform\";
+
+    /// <summary>
+    /// Ce fichier .mof a-t-il pu être lu en entier, sans rien y trouver qui se déclenche tout seul ? Windows Defender enregistre ainsi
+    /// ses définitions à chaque mise à jour, depuis ProgramData (arrêté à tort au labo le 18/12). Illisible, compilé, absent ou
+    /// trop gros : non, et la commande reste refusée.
+    /// </summary>
+    internal static bool IsPlainMof(string path)
+    {
+        try
+        {
+            string full = path.Trim('"', ' ');
+            if (full.Length < 4 || full[1] != ':' || full[2] != '\\' || new FileInfo(full) is not { Exists: true, Length: > 0 and <= MaxMofBytes })
+            {
+                return false;
+            }
+
+            using var reader = new StreamReader(full, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            string text = reader.ReadToEnd();
+            // Zéros entre les lettres (UTF-16 sans marque, fichier compilé) ou caractères illisibles : ce texte n'est pas celui que Windows lira.
+            if (text.Contains('\0') || text.Contains('\uFFFD'))
+            {
+                return false;
+            }
+
+            string lower = text.ToLowerInvariant();
+            string tight = string.Join(' ', lower.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace("# pragma", "#pragma", StringComparison.Ordinal);
+            return (lower.Contains("class ", StringComparison.Ordinal) || lower.Contains("instance of", StringComparison.Ordinal) || lower.Contains("#pragma", StringComparison.Ordinal)) &&
+                   !MofActions.Any(a => tight.Contains(a, StringComparison.Ordinal)) &&
+                   // Une bibliothèque branchée sur WMI se charge toute seule, elle aussi : seul Defender y a droit, depuis son dossier.
+                   (!lower.Contains(U("__win32{~}provider"), StringComparison.Ordinal) ||
+                    Path.GetFullPath(full).StartsWith(DefenderPlatform, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

@@ -349,15 +349,26 @@ public static class PersistenceAnalyzer
         "negossp", "credssp", "dpapisrv"
     };
 
+    /// <summary>
+    /// Noms d'une liste de modules. Windows les sépare par des zéros : un chemin complet peut contenir des espaces et reste entier
+    /// (« C:\Program Files (x86)\… » était lu en trois morceaux, d'où une explication fausse au labo du 18/12).
+    /// </summary>
+    internal static string[] PackageNames(string? data)
+    {
+        const StringSplitOptions clean = StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
+        return (data ?? "").Split('\0', clean)
+            .SelectMany(part => part.Contains('\\') ? new[] { part.Trim('"') } : part.Split(new[] { ' ', ',' }, clean)).ToArray();
+    }
+
     /// <summary>Modules de sécurité (LSA) : un nom inconnu doit au moins être une bibliothèque signée de System32.</summary>
     private static PersistenceVerdict EvaluatePackages(PersistenceChange change, ScanEngine scanner)
     {
-        var old = new HashSet<string>((change.OldData ?? "").Split(' ', '\0', ','), StringComparer.OrdinalIgnoreCase);
+        var old = new HashSet<string>(PackageNames(change.OldData), StringComparer.OrdinalIgnoreCase);
         int score = 0;
         string? target = null;
         var trust = TrustLevel.Unknown;
         var reasons = new List<string>();
-        foreach (string name in (change.NewData ?? "").Split(new[] { ' ', '\0', ',' }, StringSplitOptions.RemoveEmptyEntries))
+        foreach (string name in PackageNames(change.NewData))
         {
             if (KnownPackages.Contains(name) || old.Contains(name))
             {

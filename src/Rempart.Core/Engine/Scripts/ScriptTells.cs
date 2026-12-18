@@ -179,6 +179,90 @@ public static class ScriptTells
         return null;
     }, null);
 
+    // ------------------------------------------------------------------ Fichier de commandes qui vérifie sa propre taille
+
+    /// <summary>« if %~z0 lss 1647989 exit /b » : le fichier s'arrête si sa propre taille n'est pas celle prévue.</summary>
+    private static readonly Regex OwnSize = new(
+        @"\bif\s+(?:/i\s+)?(?:not\s+)?[""']?%~z0[""']?\s*(?:lss|leq|gtr|geq|equ|neq|==)\s*[""']?(?<n>\d{3,12})[""']?", Opt, Budget);
+
+    /// <summary>« if !x51c500f! equ 4 call :_2sa8fm » : marche à suivre coupée en étapes numérotées, appelées par des noms sans sens.</summary>
+    private static readonly Regex NumberedStep = new(@"^\s*@?if\s+[!%](?<v>\w{2,40})[!%]\s*(?:equ|==)\s*\d{1,5}\s+(?:call\s+|goto\s+)?:(?<l>\w{3,60})", Opt | RegexOptions.Multiline, Budget);
+
+    /// <summary>
+    /// Fichier .bat ou .cmd qui se méfie qu'on l'ait modifié : il compare sa taille à un nombre écrit d'avance et s'arrête si elle a
+    /// changé (copie raccourcie par une analyse, texte remis en clair). Un fichier de commandes honnête se laisse modifier.
+    /// </summary>
+    public static ScriptTell? GuardedBatch(string text) => Guarded(() =>
+    {
+        string t = Head(text, 4_000_000);
+        // Un grand menu (« if %choix%==12 goto :imprimer ») n'est pas un camouflage : seules comptent les étapes aux noms sans sens.
+        int steps = NumberedStep.Matches(t).Where(m => IsScrambled(m.Groups["l"].Value)).GroupBy(m => m.Groups["v"].Value, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.Count()).DefaultIfEmpty(0).Max();
+        if (t.Contains("%~z0", StringComparison.OrdinalIgnoreCase) && OwnSize.IsMatch(t))
+        {
+            return new ScriptTell(steps >= 8 ? 80 : 60, "Rempart:Script/SelfGuarded",
+                "refuse de travailler si sa propre taille a changé" + (steps >= 8 ? $", et cache sa marche à suivre derrière {steps} étapes mélangées" : ""), Models.ThreatCategory.Dropper);
+        }
+
+        return steps >= 20 ? new ScriptTell(55, "Rempart:Script/Obfuscated.Steps", $"cache sa marche à suivre derrière {steps} étapes mélangées", Models.ThreatCategory.Script) : null;
+    }, null);
+
+    /// <summary>Nom où lettres et chiffres s'entremêlent (« _2sa8fm ») ; « menu12 » ou « etape_3b » n'en sont pas.</summary>
+    private static bool IsScrambled(string name)
+    {
+        int turns = 0;
+        for (int i = 0; i + 1 < name.Length; i++)
+        {
+            turns += char.IsAsciiLetter(name[i]) && char.IsAsciiDigit(name[i + 1]) || char.IsAsciiDigit(name[i]) && char.IsAsciiLetter(name[i + 1]) ? 1 : 0;
+        }
+
+        return turns >= 3;
+    }
+
+    // ------------------------------------------------------------------ Page HTA faite pour ne pas se voir
+
+    private static readonly Regex HtaTag = new(@"<hta:application\b(?<a>[^>]{0,2000})>", Opt, Budget);
+    private static readonly Regex NoTaskbar = new(@"\bshowintaskbar\s*=\s*[""']?\s*(?:no|false|0)\b", Opt, Budget);
+    private static readonly Regex Minimized = new(@"\bwindowstate\s*=\s*[""']?\s*minimi[sz]ed?\b", Opt, Budget);
+    private static readonly Regex MovedAway = new(U(@"\bmove{~}To\s*\(\s*-\s*\d{3,}|\bresize{~}To\s*\(\s*[01]\s*,\s*[01]\s*\)"), Opt, Budget);
+
+    /// <summary>
+    /// Application HTA réduite d'office et absente de la barre des tâches (ou rejetée hors de l'écran) : une application est faite
+    /// pour qu'on la voie, celle-ci pour travailler en cachette. S'y ajoute parfois un script noyé dans des milliers de blancs.
+    /// </summary>
+    public static ScriptTell? InvisibleHta(string text) => Guarded(() =>
+    {
+        string t = Head(text, 1_000_000);
+        var tag = HtaTag.Match(t);
+        if (!tag.Success || !NoTaskbar.IsMatch(tag.Groups["a"].Value) || !(Minimized.IsMatch(tag.Groups["a"].Value) || MovedAway.IsMatch(t)))
+        {
+            return null;
+        }
+
+        int blank = LongestBlank(t);
+        return new ScriptTell(blank >= 1_000 ? 70 : 55, "Rempart:Script/Hta.Invisible",
+            "page HTA réglée pour rester invisible (fenêtre réduite, absente de la barre des tâches)" +
+            (blank >= 1_000 ? $", qui contient {blank} caractères invisibles à la suite" : ""), Models.ThreatCategory.Trojan);
+    }, null);
+
+    /// <summary>Plus longue suite de caractères qui ne se voient pas (espaces, tabulations, caractères de commande ou de largeur nulle).</summary>
+    public static int LongestBlank(string text)
+    {
+        int best = 0, run = 0;
+        foreach (char c in text)
+        {
+            run = IsInvisible(c) && c is not ('\r' or '\n') ? run + 1 : 0;
+            best = Math.Max(best, run);
+        }
+
+        return best;
+    }
+
+    /// <summary>Caractère qui ne se voit pas à l'écran.</summary>
+    public static bool IsInvisible(char c) =>
+        char.IsWhiteSpace(c) || char.IsControl(c) || c is >= '\u200B' and <= '\u200F' or >= '\u202A' and <= '\u202E' or >= '\u2060' and <= '\u2064' or
+            '\uFEFF' or '\u3164' or '\uFFA0' or '\u115F' or '\u1160' or '\u00AD' or >= '\uFE00' and <= '\uFE0F';
+
     // ------------------------------------------------------------------ Installations officielles
 
     /// <summary>Scripts d'installation publiés par leur éditeur, à leur adresse officielle (chiffrée : « https » seulement).</summary>

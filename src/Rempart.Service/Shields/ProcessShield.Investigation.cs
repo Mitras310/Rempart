@@ -52,6 +52,12 @@ public sealed partial class ProcessShield
                 return null;
             }
         }
+        else if (hostName.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) && cmd.Score > 0 && PackageArgument(rec.CommandLine) is { } package)
+        {
+            subjectPath = package; // l'installateur est le fichier en cause, pas l'outil de Windows qui l'ouvre (contenu : CMD.PACKAGE)
+            hosted = true;
+            subject = null;
+        }
         else if ((image?.Score ?? 0) <= 0 && cmd.Score <= 0 && LineageOf(rec.ImagePath) is null)
         {
             return null; // sauf un programme né d'un moment à risque : son dossier reste ouvert, un comportement s'y ajoutera
@@ -80,7 +86,7 @@ public sealed partial class ProcessShield
         // Lancement : la commande (outil détourné, fenêtre cachée…) ; le script désigné, lui, est un contenu.
         foreach (var finding in cmd.Findings)
         {
-            file.Add(finding.RuleId == "CMD.SCRIPT" ? Lens.Content : Lens.Execution, finding.Score, finding.Description);
+            file.Add(finding.RuleId is "CMD.SCRIPT" or "CMD.PACKAGE" ? Lens.Content : Lens.Execution, finding.Score, finding.Description);
         }
 
         // Bizarrerie qu'un logiciel honnête montre aussi (outils d'administration, installateurs) : poids faible, elle ne
@@ -112,7 +118,7 @@ public sealed partial class ProcessShield
 
         TrustLevel trust = scan?.Trust ?? TrustLevel.Unknown;
         string? signer = scan?.Signer;
-        if (scan is null && File.Exists(path) && IsProgramFile(path))
+        if (scan is null && File.Exists(path) && (IsProgramFile(path) || path.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)))
         {
             var info = Engine.Trust.Verify(path);
             trust = info.Level;
@@ -301,6 +307,18 @@ public sealed partial class ProcessShield
         }
 
         return null;
+    }
+
+    /// <summary>Script venu d'Internet que cet interpréteur exécute, ou null (autre programme, script de l'utilisateur, commande tapée).</summary>
+    internal string? InternetScript(ProcessRecord rec)
+    {
+        if (!ScriptHosts.Contains(Path.GetFileName(rec.ImagePath), StringComparer.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        string? script = ScriptPathArgument(rec.CommandLine ?? ProcessNative.GetCommandLine(rec.Pid));
+        return script is not null && FromInternet(script, DateTime.UtcNow) ? script : null;
     }
 
     /// <summary>PowerShell lancé à la fois fenêtre cachée et en contournant la stratégie d'exécution (abréviations comprises).</summary>

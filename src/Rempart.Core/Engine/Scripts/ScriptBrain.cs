@@ -263,7 +263,8 @@ public static class ScriptBrain
         {
             Disguise = DisguisedProgram(raw + "\n" + revealedText), HiddenHosts = HiddenHosts(raw, unfold), Junk = UselessSteps(text) >= ManyUselessSteps,
             EncodedPieces = ScriptTells.EncodedPieces(text), Xor = raw.Contains("-bxor", StringComparison.Ordinal) || raw.Contains(" xor ", StringComparison.Ordinal),
-            RawAddress = ScriptTells.HasRawAddress(raw), Cloud = ScriptTells.CloudSecrets(text), DisguisedNumbers = DisguisedNumbers(text) >= ManyDisguisedNumbers
+            RawAddress = ScriptTells.HasRawAddress(raw), Cloud = ScriptTells.CloudSecrets(text), DisguisedNumbers = DisguisedNumbers(text) >= ManyDisguisedNumbers,
+            Precise = language == ScriptLanguage.Batch ? ScriptTells.GuardedBatch(text) : extension.Equals(".hta", StringComparison.OrdinalIgnoreCase) ? ScriptTells.InvisibleHta(text) : null
         };
         return new ScriptOpinion
         {
@@ -299,6 +300,9 @@ public static class ScriptBrain
         public bool RawAddress { get; init; }
 
         public ScriptTell? Cloud { get; init; }
+
+        /// <summary>Procédé propre à un type de fichier (.bat qui vérifie sa taille, page HTA invisible).</summary>
+        public ScriptTell? Precise { get; init; }
 
         /// <summary>Nombres écrits en masse sous forme de petits calculs (« (100+67) » au lieu de 167).</summary>
         public bool DisguisedNumbers { get; init; }
@@ -698,6 +702,25 @@ public static class ScriptBrain
         if (wsh && unfold.Padding && acts)
         {
             Consider(45, "Rempart:Script/Padded", "script gonflé de code inutile", ThreatCategory.Script);
+        }
+
+        // Gonflé de code inutile, sans fenêtre, et qui se recopie ailleurs : ce qu'il lance est trop bien caché pour se lire, mais un
+        // script honnête n'a aucune raison de réunir ces trois précautions (labo du 18/12 : deux scripts de 300 et 700 Ko, muets).
+        if ((wsh || batch) && unfold.Padding && all.HasFlag(ScriptCapability.Hide | ScriptCapability.SelfCopy))
+        {
+            Consider(70, "Rempart:Script/Padded.SelfCopy", "script gonflé de code inutile, qui travaille sans fenêtre et se recopie", ThreatCategory.Dropper);
+        }
+
+        // Mots écrits en piochant leurs lettres une à une dans un texte mélangé : rien d'honnête ne s'écrit ainsi.
+        if (unfold.Picked >= 3)
+        {
+            Consider(hiddenSerious || unfold.Picked >= 8 ? 85 : 75, "Rempart:Script/Obfuscated.Picked",
+                $"cache {unfold.Picked} de ses mots en piochant leurs lettres une à une dans un texte mélangé", ThreatCategory.Script);
+        }
+
+        if (context.Precise is { } precise)
+        {
+            Consider(precise.Score, precise.Name, precise.Text, precise.Category);
         }
 
         // Script qui transporte un gros contenu encodé, le décode, l'enregistre ou le charge, puis l'exécute : le contenu

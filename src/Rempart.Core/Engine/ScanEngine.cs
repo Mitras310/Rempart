@@ -267,7 +267,8 @@ public sealed class ScanEngine
         // Empreinte d'identité prise AVANT la lecture : un fichier modifié pendant l'analyse sera réanalysé.
         bool stamped = FileStamp.TryGet(full, out var stamp);
         if (options.UseCache && stamped && _cache.TryGetValue(full, out var cached) && cached.Stamp == stamp &&
-            (DateTime.UtcNow - cached.CachedUtc).TotalHours < 24)
+            (DateTime.UtcNow - cached.CachedUtc).TotalHours < 24 &&
+            (cached.Result.Verdict == Verdict.Clean || !TrustVerifier.IsProvisional(full, cached.Result.Trust) || (DateTime.UtcNow - cached.CachedUtc).TotalMinutes < 2))
         {
             return cached.Result;
         }
@@ -440,6 +441,12 @@ public sealed class ScanEngine
                 trust = Trust.Verify(full);
             }
 
+            if (trust is { Forged: true })
+            {
+                findings.Add(new ThreatFinding("TRUST.FORGED", "Rempart:Trojan/ForgedSignature", ThreatCategory.Trojan, 70,
+                    $"Signature fabriquée : le certificat porte le nom « {trust.Signer} », mais aucune autorité reconnue ne l'a délivré."));
+            }
+
             // Règles YARA : traitées comme des heuristiques, donc inutiles là où les heuristiques ne peuvent pas changer
             // le verdict (binaire Microsoft, application du Store, logiciel signé ou Program Files hors sensibilité élevée).
             var location = GetLocationTrust(full);
@@ -492,6 +499,31 @@ public sealed class ScanEngine
                     {
                         findings.Add(finding);
                     }
+                }
+            }
+
+            // Copie compilée par Windows d'un programme signé (dossier NativeImages) : elle n'est jamais signée, mais elle contient les
+            // mêmes textes que l'original. Seul ce que l'original ne contient pas est retenu.
+            if (findings.Count > 0 && trust?.Level == TrustLevel.Unsigned && NativeImage.SignedSource(full, Trust) is { } original)
+            {
+                var same = ScanFile(original, options, ct).Findings.Select(f => f.RuleId).ToHashSet(StringComparer.Ordinal);
+                findings.RemoveAll(f => same.Contains(f.RuleId));
+            }
+
+            // Accès à distance permanent. Relié à un nom de site : question posée seulement pour un fichier qui arrive d'Internet.
+            // Signé par l'éditeur de l'outil (c'est presque toujours le cas) : la signature dit qui a fait l'outil, pas qui l'envoie ;
+            // le poids est réglé pour que la question reste posée malgré elle, sans jamais aller jusqu'à la quarantaine.
+            if (findings.Find(f => f.RuleId is NamedRemoteControl or RemoteControlInside) is { } remote)
+            {
+                bool arrived = HasInternetZone(full) || InheritedOrigin(full) is not null;
+                if (arrived || remote.RuleId == NamedRemoteControl)
+                {
+                    findings.Remove(remote);
+                }
+
+                if (arrived)
+                {
+                    findings.Add(new ThreatFinding(RemoteControlInside, remote.Name, remote.Category, trust?.Level == TrustLevel.Signed ? 72 : 55, remote.Description));
                 }
             }
 
@@ -1209,9 +1241,10 @@ public sealed class ScanEngine
 
                 // Logiciel de prise de contrôle à distance réglé pour un accès permanent, relié à une simple adresse IP.
                 if (data.Length <= 256 * 1024 && entryExt is ".config" or ".xml" or ".json" or ".ini" or ".txt" &&
-                    RemoteControl.Unattended(Encoding.UTF8.GetString(data)) is { } relay && findings.All(f => f.RuleId != RemoteControlInside))
+                    RemoteControl.Unattended(Encoding.UTF8.GetString(data)) is { } relay && findings.All(f => f.RuleId is not (RemoteControlInside or NamedRemoteControl)))
                 {
-                    findings.Add(new ThreatFinding(RemoteControlInside, "Rempart:RemoteAccess/Unattended", ThreatCategory.Backdoor, 55, $"L'installateur contient un {relay.Text}."));
+                    findings.Add(new ThreatFinding(relay.Named ? NamedRemoteControl : RemoteControlInside, "Rempart:RemoteAccess/Unattended", ThreatCategory.Backdoor,
+                        relay.Named ? 0 : 55, $"L'installateur contient un {relay.Text}."));
                 }
 
                 if (isVba || isMacroSource)
@@ -1416,6 +1449,9 @@ public sealed class ScanEngine
 
     /// <summary>Règle « prise de contrôle à distance permanente, reliée à une adresse IP brute » : la signature est celle de l'outil détourné.</summary>
     private const string RemoteControlInside = "ARCHIVE.REMOTECONTROL";
+
+    /// <summary>Même constat, relié à un nom de site : retenu seulement si le fichier arrive d'Internet (sinon effacé).</summary>
+    private const string NamedRemoteControl = "ARCHIVE.REMOTEACCESS";
 
     /// <summary>Règle « installateur qui lance un programme au nom, ou vers une adresse, imitant Windows ou Microsoft ».</summary>
     private const string DisguisedByInstaller = "ARCHIVE.DISGUISED";
