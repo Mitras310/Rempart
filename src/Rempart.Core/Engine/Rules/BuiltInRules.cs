@@ -571,7 +571,9 @@ public static class BuiltInRules
 
             AnyOf("BACKDOOR.REVSHELL.GENERIC", "Rempart:Backdoor/ReverseShell", ThreatCategory.Backdoor, 70, AnyKind,
                 "Commande de shell inversé.", 1, true,
-                "/b{~}in/sh -i", "b{~}ash -i >& /dev/tcp/", "n{~}c -e cmd.exe", "n{~}c.exe -e cmd", "n{~}cat -e cmd",
+                // « -i » seul (shell interactif relié au réseau) : « /bin/sh -ilc commande », courant dans les éditeurs de code, n'en est pas un.
+                "/b{~}in/sh -i ", "/b{~}in/sh -i\"", "/b{~}in/sh -i'", "/b{~}in/sh -i`", "/b{~}in/sh -i>", "/b{~}in/sh -i<", "/b{~}in/sh -i|",
+                "/b{~}in/sh -i;", "/b{~}in/sh -i&", "/b{~}in/sh -i)", "/b{~}in/sh -i\r", "/b{~}in/sh -i\n", "b{~}ash -i >& /dev/tcp/", "n{~}c -e cmd.exe", "n{~}c.exe -e cmd", "n{~}cat -e cmd",
                 "n{~}cat.exe -e cmd", "-e c{~}md.exe ", "n{~}c64.exe -e"),
 
             // Deux marqueurs distincts exigés, et uniquement des chaînes longues et distinctives : les noms courts

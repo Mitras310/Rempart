@@ -1476,6 +1476,26 @@ public sealed partial class ProcessShield : ShieldBase
                 }
 
                 bool quarantine = image is { Verdict: not Verdict.Clean } && !ProcessTracker.IsAbusable(rec.ImagePath);
+                if (cmd.Findings.Any(f => f.RuleId.EndsWith("MASQUERADE", StringComparison.Ordinal)))
+                {
+                    // Programme qui prend le nom d'un composant de Windows hors de son dossier : l'arrêter ne suffit pas, il est
+                    // relancé sans fin tant que son fichier reste là. S'il n'est pas de Microsoft, il part en quarantaine ; si c'est
+                    // une vraie copie, c'est la bibliothèque déposée à côté d'elle qui agit (voir RemoveSideLoaded).
+                    if (Engine.Processes.GetTrust(rec).Level != TrustLevel.Microsoft)
+                    {
+                        quarantine = true;
+                    }
+                    else if (total >= malicious)
+                    {
+                        RemoveSideLoaded(rec.ImagePath, total);
+                    }
+
+                    if (!string.IsNullOrEmpty(parentImage))
+                    {
+                        reason += $" · Lancé par « {Path.GetFileName(parentImage)} »";
+                    }
+                }
+
                 var action = Engine.Response.HandleProcessThreat(rec, total, threat, category, reason, this, quarantine, suspendOnSuspicious,
                     storyFact: false);
                 keepSuspended = action == ActionTaken.Suspended;
@@ -1503,6 +1523,40 @@ public sealed partial class ProcessShield : ShieldBase
             }
         }
     }
+
+    /// <summary>
+    /// Vraie copie d'un programme de Windows déposée dans un dossier de l'utilisateur : elle sert à charger une bibliothèque
+    /// piégée rangée à côté d'elle, sous le nom d'une bibliothèque de Windows. Seules celles-là (non signées, même nom que
+    /// dans System32, hors de Windows et de Program Files) sont mises en quarantaine.
+    /// </summary>
+    private void RemoveSideLoaded(string imagePath, int score)
+    {
+        if (Engine.Settings.ResponseMode == ResponseMode.AuditOnly || Path.GetDirectoryName(imagePath) is not { Length: > 3 } folder ||
+            !IsUserLocation(imagePath))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (string library in SideLoaded(folder, p => Engine.Trust.Verify(p).Level).Where(l => !Engine.Exclusions.IsPathExcluded(l)))
+            {
+                Engine.Quarantine.Quarantine(library, "Rempart:Trojan/SideLoaded", ThreatCategory.Trojan, score, Name, null);
+                Log.LogWarning("Bibliothèque piégée mise en quarantaine à côté de {Image} : {Library}", imagePath, library);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Log.LogWarning(ex, "Bibliothèques voisines non vérifiées : {Image}", imagePath);
+        }
+    }
+
+    /// <summary>Bibliothèques non signées d'un dossier qui portent le nom d'une bibliothèque de System32.</summary>
+    internal static List<string> SideLoaded(string folder, Func<string, TrustLevel> trustOf) =>
+        Directory.EnumerateFiles(folder, "*.dll").Take(200)
+            .Where(l => File.Exists(Path.Combine(Environment.SystemDirectory, Path.GetFileName(l))) &&
+                        trustOf(l) is TrustLevel.Unsigned or TrustLevel.InvalidSignature or TrustLevel.UntrustedSignature)
+            .ToList();
 
     /// <summary>
     /// Ligne de commande d'un lancement : celle que le noyau a figée à la création (session ETW dédiée), sinon celle lue dans

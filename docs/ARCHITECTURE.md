@@ -155,6 +155,28 @@
   installations : il n'est jamais mis en pause ni arrêté (le geler bloquait les installations suivantes) ; ce qu'il
   inscrit au démarrage est rattaché au programme inscrit. Un programme sans signature arrivé d'Internet depuis moins d'un
   jour (marque du Web ou lignée Vigilance) qui s'inscrit au démarrage depuis un dossier de l'utilisateur est signalé.
+* **Ajouts du 18/12** :
+  * *Scripts Node et pages web* (`ScriptEmulator.Web.cs`) : un script qui ne fait rien sous Windows Script Host est rejoué dans
+    un faux Node (modules `fs`, `http(s)`, `child_process`, `os`, `crypto`… et les clients courants ; `import` et `await`
+    compris), puis dans une fausse page web. Les réponses d'Internet imaginaires portent une marque : si elle se retrouve dans
+    du code exécuté ou une commande, le script exécute ce qu'il reçoit. Jugé sur des enchaînements sans usage ordinaire : code
+    reçu exécuté (85), mots de passe ou portefeuilles lus puis connexion (85), commande placée dans le presse-papiers (85),
+    description du PC envoyée et commandes (70 à 85), téléchargement lancé depuis Temp ou AppData (70). Les `.mjs` et `.cjs`
+    sont désormais analysés comme les `.js`.
+  * *Pages HTA* : un script distant, ou un téléchargement suivi d'une écriture ou d'un lancement (70) ; une page de quelques
+    lignes qui écrit ou lance (40, ne suffit pas seul).
+  * *Installateurs .msi* : un programme du paquet lancé avec un fichier de données du paquet au type inhabituel
+    (`ARCHIVE.CARRIER`, 55) ; un programme sans signature que le modèle juge malveillant (95 % ou plus) et que l'installateur
+    lance aussitôt (`ARCHIVE.LAUNCHED`, 20) : dans ce seul cas, un paquet **signé** garde 75 % de ses indices, plafonnés à 60
+    (alerte, jamais la quarantaine). Vigilance suit aussi les paquets signés venus d'Internet, sauf ceux de Microsoft.
+  * *Programme qui s'installe tout seul* : copie conforme (même empreinte) d'un programme venu d'Internet, inscrite au
+    démarrage : alerte ; sous un nom qui imite Windows (« windows.exe »), inscription retirée et copie en quarantaine, même
+    signée (sauf Microsoft). Un programme signé au nom honnête n'est pas concerné.
+  * *Faux composant de Windows* : un programme qui porte le nom d'un composant de Windows hors de sa place n'est plus seulement
+    arrêté, son fichier part en quarantaine ; si c'est une vraie copie de Microsoft, ce sont les bibliothèques sans signature
+    rangées à côté sous un nom de System32 qui partent.
+  * *Fil d'attaque* : un programme qui agit avant que sa ligne de commande soit lue est jugé seul ; ses gestes ne sont plus
+    attribués au script qui l'a lancé.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
@@ -230,7 +252,11 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
 * **Scripts** : le décodeur « un caractère sur N » ne reconnaît que les fonctions dont le départ et le pas sont des nombres
   écrits dans la fonction ; un contenu chiffré transporté par un script est jugé sur le geste (décoder, enregistrer,
   lancer), jamais lu.
-* **Bac à sable des scripts** : seul JavaScript (JScript) est exécuté ; VBScript et PowerShell sont dépliés, pas exécutés. Un
+* **Scripts Node et web** : le faux Node et la fausse page imitent les modules et les objets courants, pas tous ; un script qui
+  exige un module rare ou une vraie page peut ne rien montrer.
+* **Faux composants de Windows** : le virus est retiré, mais un code déjà injecté dans un programme de Windows en marche
+  (l'Explorateur, par exemple) y reste jusqu'au redémarrage du PC.
+* **Bac à sable des scripts** : seul JavaScript (JScript, Node, page web) est exécuté ; VBScript et PowerShell sont dépliés, pas exécutés. Un
   script qui attend longtemps, vérifie qu'il est dans une vraie machine ou exige une réponse précise de son serveur peut ne
   rien montrer dans le temps imparti : il reste jugé par le dépliage, les règles et le comportement au lancement.
 * **Blocage au lancement** : sans pilote noyau, quelques millisecondes séparent la création du processus de sa suspension

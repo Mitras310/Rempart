@@ -216,7 +216,8 @@ public static class ScriptBrain
         bool ran = emulation is { UsedWindows: true };
         if (unfold.Language == ScriptLanguage.WebScript && !ran)
         {
-            return new ScriptOpinion { Unfold = unfold, Emulation = emulation };
+            // Script pour Node ou pour un navigateur : Windows Script Host ne l'exécute pas, seuls ses gestes sont jugés.
+            return new ScriptOpinion { Unfold = unfold, Emulation = emulation, Finding = emulation is null ? null : JudgeWeb(text, emulation) };
         }
 
         var language = unfold.Language == ScriptLanguage.WebScript ? ScriptLanguage.JScript : unfold.Language;
@@ -250,7 +251,9 @@ public static class ScriptBrain
         // (bibliothèque web minifiée sans marque reconnaissable) : seuls ses programmes cachés sont jugés.
         bool host = language != ScriptLanguage.JScript || ran || ScriptUnfolder.HasWshObjects(text) || ScriptUnfolder.HasWshObjects(revealedText);
         var context = new Context(Math.Max(LongestBase64Run(text), unfold.Steps > 0 ? LongestBase64Run(unfold.Normalized) : 0),
-            TargetsUserFolder(raw) || TargetsUserFolder(revealedText));
+            TargetsUserFolder(raw) || TargetsUserFolder(revealedText),
+            extension.Equals(".hta", StringComparison.OrdinalIgnoreCase), text.Length,
+            extension.Equals(".hta", StringComparison.OrdinalIgnoreCase) && ScriptUnfolder.HtaLoadsRemoteScript(text));
         return new ScriptOpinion
         {
             Unfold = unfold,
@@ -265,7 +268,109 @@ public static class ScriptBrain
     private static readonly string[] FakePcMarks = { "desktop-7q2m4kd", "7q2m4kd", "1784342095", "optiplex", "windows 11 pro", "3c:7c:3f:12:9a:4e" };
 
     /// <summary>Repères du texte entier : plus gros contenu Base64 transporté, dossier de l'utilisateur visé.</summary>
-    private readonly record struct Context(int Base64Run, bool UserFolder);
+    private readonly record struct Context(int Base64Run, bool UserFolder, bool Hta, int Length, bool RemoteScript);
+
+    /// <summary>Taille sous laquelle une page HTA n'a rien d'une application : quelques lignes, juste un geste.</summary>
+    private const int TinyHtaChars = 4096;
+
+    /// <summary>Noms fabriqués par les camoufleurs de JavaScript (« _0x3fa2b1 ») : au-delà de ce nombre, le script est camouflé.</summary>
+    private const int ManyMangledNames = 30;
+
+    private static readonly Regex MangledName = new(@"\b_0x[0-9a-f]{4,8}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>Commande qu'une page web n'a aucune raison de placer dans le presse-papiers (fausse vérification « Windows + R »).</summary>
+    private static readonly Regex PastedCommand = new(
+        U(@"\b(?:power{~}shell|pwsh|ms{~}hta|cmd(?:\.exe)?\s+/|curl(?:\.exe)?\s|cert{~}util|bits{~}admin|rundll{~}32|regsvr{~}32|msi{~}exec|wscript|cscript|finger(?:\.exe)?\s|conhost)"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Script pour Node ou pour un navigateur, jugé sur ses seuls gestes dans le bac à sable. Un programme ou un outil honnête
+    /// peut télécharger, écrire et lancer : il faut un enchaînement sans usage ordinaire (code reçu d'Internet exécuté,
+    /// mots de passe ou portefeuilles lus, description du PC envoyée puis commandes, commande placée dans le presse-papiers).
+    /// </summary>
+    private static ThreatFinding? JudgeWeb(string text, EmulationEvidence ev)
+    {
+        int score = 0;
+        string name = "";
+        string title = "";
+        var category = ThreatCategory.Script;
+
+        void Consider(int s, string n, string t, ThreatCategory c)
+        {
+            if (s > score)
+            {
+                (score, name, title, category) = (s, n, t, c);
+            }
+        }
+
+        bool obfuscated;
+        try
+        {
+            obfuscated = MangledName.Count(text.Length > 2_000_000 ? text[..2_000_000] : text) >= ManyMangledNames;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            obfuscated = false;
+        }
+
+        bool describesPc = ev.Report.Events.Any(e => e.Kind is "send" or "fetch" &&
+            FakePcMarks.Any(m => (e.Detail + " " + e.Text).Contains(m, StringComparison.OrdinalIgnoreCase)));
+        bool online = ev.Urls.Count > 0;
+        var saved = ev.Files.Select(f => Path.GetFileName(f.Path)).Where(n => n.Length > 2).ToList();
+
+        if (ev.Clipboard.Any(c => PastedCommand.IsMatch(c)))
+        {
+            Consider(85, "Rempart:Script/PastedCommand", "place une commande dans le presse-papiers (fausse vérification à coller dans Windows)", ThreatCategory.Trojan);
+        }
+
+        if (ev.RunsRemoteCode)
+        {
+            // Une page web charge couramment du code d'ailleurs (bibliothèques) : seul un programme Node, ou une page camouflée, est jugé dessus.
+            bool page = ev.Report.World == "browser";
+            Consider(!page ? 85 : obfuscated ? 70 : 0, "Rempart:Script/RemoteCode", "exécute du code reçu d'une adresse Internet", ThreatCategory.Backdoor);
+        }
+
+        if (ev.Secrets.Count > 0 && online)
+        {
+            Consider(85, "Rempart:Script/Stealer", "lit des mots de passe ou des portefeuilles puis se connecte à Internet", ThreatCategory.Infostealer);
+        }
+
+        if (describesPc && (ev.Commands.Count > 0 || ev.Code.Count > 0 || ev.Persistence.Count > 0))
+        {
+            Consider(obfuscated ? 85 : 70, "Rempart:Script/Backdoor", "envoie la description du PC à une adresse Internet et lance des commandes", ThreatCategory.Backdoor);
+        }
+
+        if (online && saved.Count > 0 && ev.Commands.Any(c => saved.Any(n => c.Contains(n, StringComparison.OrdinalIgnoreCase))))
+        {
+            // L'installation d'un outil Node fait pareil dans son propre dossier ; dans Temp ou AppData, c'est le geste d'un virus.
+            bool tucked = obfuscated || ev.Files.Any(f => f.Path.Contains("\\AppData\\", StringComparison.OrdinalIgnoreCase) ||
+                                                          f.Path.Contains("\\Users\\Public\\", StringComparison.OrdinalIgnoreCase));
+            Consider(tucked ? 70 : 50, "Rempart:Script/Downloader", "télécharge un fichier, l'enregistre puis le lance", ThreatCategory.Downloader);
+        }
+
+        if (obfuscated && (online || ev.Commands.Count > 0 || ev.Secrets.Count > 0))
+        {
+            Consider(65, "Rempart:Script/Obfuscated.Launcher", "script camouflé qui se connecte à Internet ou lance des commandes", ThreatCategory.Script);
+        }
+
+        if (describesPc)
+        {
+            Consider(50, "Rempart:Script/Profiler", "envoie la description du PC à une adresse Internet", ThreatCategory.Infostealer);
+        }
+
+        if (score == 0)
+        {
+            return null;
+        }
+
+        var parts = new List<string> { $"Script ({(ev.Report.World == "browser" ? "page web" : "Node.js")}) : {title}" };
+        if (ev.Summary() is { Length: > 0 } seen)
+        {
+            parts.Add("exécuté dans le bac à sable : " + seen);
+        }
+
+        return new ThreatFinding(RuleId, name, category, score, string.Join(" · ", parts));
+    }
 
     /// <summary>Contenu encodé assez gros pour être un programme ou un script complet (et non une icône ou une clé).</summary>
     private const int CarriedPayloadChars = 4000;
@@ -406,6 +511,27 @@ public static class ScriptBrain
             ((wsh || batch) && (covert || context.UserFolder) || ps && covert))
         {
             Consider(70, "Rempart:Script/Downloader", "télécharge une archive, la décompresse puis lance son contenu", ThreatCategory.Downloader);
+        }
+
+        // Page HTA (ouverte par mshta, sans aucune des protections d'un navigateur) : télécharger puis écrire ou lancer n'y a pas
+        // d'usage ordinaire, et une page de quelques lignes qui ne fait qu'écrire un fichier est un déposeur.
+        if (context.Hta)
+        {
+            if (context.RemoteScript)
+            {
+                Consider(70, "Rempart:Script/Hta.RemoteScript", "page HTA qui va chercher son script sur Internet", ThreatCategory.Downloader);
+            }
+
+            if (all.HasFlag(ScriptCapability.Download) &&
+                (all & (ScriptCapability.WriteFile | ScriptCapability.Launch | ScriptCapability.DynamicCode)) != 0)
+            {
+                Consider(70, "Rempart:Script/Hta.Downloader", "page HTA qui télécharge puis enregistre ou lance", ThreatCategory.Downloader);
+            }
+
+            if (context.Length <= TinyHtaChars && (all & (ScriptCapability.WriteFile | ScriptCapability.Launch)) != 0)
+            {
+                Consider(40, "Rempart:Script/Hta.Dropper", "page HTA de quelques lignes qui écrit des fichiers ou lance des commandes", ThreatCategory.Script);
+            }
         }
 
         if (batch && all.HasFlag(ScriptCapability.Launch | ScriptCapability.Download) && (covert || context.UserFolder))

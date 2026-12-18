@@ -689,6 +689,16 @@ public sealed partial class PersistenceShield : ShieldBase
             verdict = verdict with { Score = suspicious, Reason = $"{verdict.Reason} ; {arrival}" };
         }
 
+        // Copie d'un programme venu d'Internet, inscrite au démarrage : il s'est installé tout seul. Une signature ne l'excuse pas
+        // (un certificat s'achète ou se vole) : seule celle de Microsoft écarte cette règle.
+        bool selfInstalled = false;
+        if (verdict.Target is { } settled && verdict.TargetTrust != TrustLevel.Microsoft && PersistenceAnalyzer.IsUserWritable(settled) &&
+            !exclusions.IsExcluded(settled) && SelfInstalled(settled, verdict.TargetTrust == TrustLevel.Signed) is { } copy)
+        {
+            selfInstalled = true;
+            verdict = verdict with { Score = Math.Max(verdict.Score, Math.Min(100, suspicious + copy.Weight)), Reason = $"{verdict.Reason} ; {copy.Reason}" };
+        }
+
         int writerPid = entry.FilePath is null && entry.Task is null ? FindWriter(entry.SubKey, entry.ValueName) : 0;
         var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
         string who = writer is not null ? $" par {writer.Name} (PID {writer.Pid})" : "";
@@ -707,7 +717,7 @@ public sealed partial class PersistenceShield : ShieldBase
         // Sauf services.exe pour un service : il écrit TOUS les services, à la demande de n'importe quel programme (virus compris).
         bool serviceProxy = writer is not null && change.Kind == PersistenceKind.Service &&
                             writer.Name.Equals("services.exe", StringComparison.OrdinalIgnoreCase);
-        if (writer is not null && !serviceProxy && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky)
+        if (writer is not null && !serviceProxy && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky && !selfInstalled)
         {
             verdict = verdict with { Score = Math.Min(verdict.Score, suspicious - 1) };
         }
@@ -724,7 +734,7 @@ public sealed partial class PersistenceShield : ShieldBase
             bool reverted = Revert(entry, previous);
             string extra = "";
             if (verdict.Target is not null && File.Exists(verdict.Target) &&
-                verdict.TargetTrust is not (TrustLevel.Microsoft or TrustLevel.Signed) &&
+                (verdict.TargetTrust is not (TrustLevel.Microsoft or TrustLevel.Signed) || selfInstalled) &&
                 (verdict.TargetMalicious || verdict.TargetRisky || PersistenceAnalyzer.IsUserWritable(verdict.Target) ||
                  PersistenceAnalyzer.IsWindowsFolder(verdict.Target)) &&
                 !Engine.Exclusions.IsBuiltInExcluded(verdict.Target))
@@ -740,7 +750,8 @@ public sealed partial class PersistenceShield : ShieldBase
                 }
             }
 
-            if (writer is not null && !writer.Handled && ProcessNative.IsAlive(writer.Pid) && !Engine.Processes.IsTrustedForBehavior(writer) &&
+            if (writer is not null && !writer.Handled && ProcessNative.IsAlive(writer.Pid) &&
+                (selfInstalled || !Engine.Processes.IsTrustedForBehavior(writer)) &&
                 !Engine.Processes.IsMicrosoftSigned(writer))
             {
                 Engine.Response.HandleProcessThreat(writer, verdict.Score, "Rempart:Persistence/MaliciousAutoStart", ThreatCategory.Persistence,
@@ -781,6 +792,73 @@ public sealed partial class PersistenceShield : ShieldBase
         Publish(ActivityKind.System, Severity.Low, $"{(previous is null ? "Nouveau" : "Modifié")} au démarrage de Windows : {DisplayName(entry)}",
             $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.None, verdict.Score);
         return false;
+    }
+
+    /// <summary>Copies déjà inscrites au démarrage (chemin → dernière fois et nombre d'inscriptions) : s'inscrire deux fois aggrave.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Utc, int Count)> _selfInstalled = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Le programme inscrit est-il la copie conforme (même empreinte) d'un programme lancé récemment depuis un AUTRE endroit, et
+    /// venu d'Internet ? Poids ajouté au seuil d'alerte : nom qui imite Windows (+30), deuxième inscription de la même copie (+15).
+    /// Un programme signé qui garde un nom honnête s'installe souvent ainsi : rien à signaler.
+    /// </summary>
+    private (int Weight, string Reason)? SelfInstalled(string path, bool signed)
+    {
+        try
+        {
+            bool disguised = PersistenceAnalyzer.IsWindowsLikeName(path);
+            var info = new FileInfo(path);
+            if ((signed && !disguised) || !info.Exists || info.Length > 512L * 1024 * 1024)
+            {
+                return null;
+            }
+
+            var now = DateTime.UtcNow;
+            var source = CopySource(path, info.Length, Engine.Processes.All, p => Engine.Scanner.ScanFile(p, Engine.CurrentScanOptions()).Sha256,
+                p => Rempart.Core.Engine.ScanEngine.HasInternetZone(p) || FreshFromInternet(p) is not null, now);
+            if (source is null)
+            {
+                return null;
+            }
+
+            int count = _selfInstalled.AddOrUpdate(path, (now, 1), (_, old) => now - old.Utc < TimeSpan.FromHours(1) ? (now, old.Count + 1) : (now, 1)).Count;
+            return ((disguised ? 30 : 0) + (count > 1 ? 15 : 0),
+                $"copie de « {source.Name} », un programme venu d'Internet qui s'est installé tout seul" +
+                (disguised ? " ; nom choisi pour ressembler à Windows" : "") + (count > 1 ? " ; inscrit plusieurs fois" : ""));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Programme lancé depuis moins d'une heure, ailleurs, venu d'Internet et dont « path » est la copie conforme (sinon null).</summary>
+    internal static ProcessRecord? CopySource(string path, long length, IEnumerable<ProcessRecord> processes, Func<string, string?> hashOf,
+        Func<string, bool> fromInternet, DateTime now)
+    {
+        string? hash = null;
+        foreach (var p in processes)
+        {
+            // Même taille d'abord : l'empreinte n'est calculée que pour un vrai candidat.
+            if (now - p.StartUtc >= TimeSpan.FromHours(1) || p.ImagePath.Equals(path, StringComparison.OrdinalIgnoreCase) ||
+                !PersistenceAnalyzer.IsUserWritable(p.ImagePath) || new FileInfo(p.ImagePath) is not { Exists: true } image || image.Length != length)
+            {
+                continue;
+            }
+
+            hash ??= hashOf(path);
+            if (hash is null)
+            {
+                return null;
+            }
+
+            if (hash.Equals(p.ImageSha256 ?? hashOf(p.ImagePath), StringComparison.OrdinalIgnoreCase) && fromInternet(p.ImagePath))
+            {
+                return p;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Provenance récente d'un programme inscrit au démarrage, s'il vient d'arriver d'Internet (sinon null).</summary>

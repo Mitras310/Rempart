@@ -89,6 +89,9 @@ public sealed class StoryBook
         public string CommandLine { get; init; } = "";
         public DateTime StartUtc { get; init; }
         public bool InteractiveShell { get; init; }
+
+        /// <summary>Ligne de commande lue. Faux entre la création du processus et son analyse (quelques millisecondes ou plus).</summary>
+        public bool CommandKnown { get; init; }
         public bool? Boundary { get; set; }
         public DateTime? EndUtc { get; set; }
         internal NodeKind? Kind { get; set; }
@@ -156,22 +159,30 @@ public sealed class StoryBook
         }
     }
 
-    public void Launch(int pid, int parentPid, string image, DateTime startUtc, string? commandLine)
+    /// <summary>
+    /// Processus lancé, puis (second appel) sa ligne de commande lue. Un programme peut agir avant cette lecture : ses indices
+    /// restent alors les siens, et ne rejoignent l'acteur qui l'a lancé que si sa commande se révèle être l'œuvre de celui-ci
+    /// (le verdict de l'histoire rejointe est rendu). Sans cela, le geste d'un virus serait reproché au script qui l'a lancé.
+    /// </summary>
+    public StoryVerdict? Launch(int pid, int parentPid, string image, DateTime startUtc, string? commandLine)
     {
         var node = new Node
         {
             Pid = pid, ParentPid = parentPid, Image = image ?? "", CommandLine = commandLine ?? "", StartUtc = startUtc,
-            InteractiveShell = ReconCommands.IsInteractiveShell(image ?? "", commandLine)
+            InteractiveShell = ReconCommands.IsInteractiveShell(image ?? "", commandLine), CommandKnown = !string.IsNullOrEmpty(commandLine)
         };
         lock (_lock)
         {
+            bool late = false;
             if (_nodes.TryGetValue(pid, out var old) && old.StartUtc == startUtc)
             {
                 node.EndUtc = old.EndUtc;
-                if (commandLine is null && old.CommandLine.Length > 0)
+                if (old.CommandKnown && (!node.CommandKnown || old.CommandLine == node.CommandLine))
                 {
-                    return; // déjà connu, avec sa ligne de commande
+                    return null; // déjà connu, avec sa ligne de commande
                 }
+
+                late = !old.CommandKnown && node.CommandKnown;
             }
 
             _nodes[pid] = node;
@@ -179,7 +190,45 @@ public sealed class StoryBook
             {
                 Prune(force: true);
             }
+
+            return late ? Rehome(node) : null;
         }
+    }
+
+    /// <summary>Commande enfin lue : les indices notés entre-temps rejoignent leur véritable acteur, s'il n'est pas ce processus.</summary>
+    private StoryVerdict? Rehome(Node node)
+    {
+        var actor = ActorOf(node);
+        var root = RootOf(node);
+        if (Same(actor, node) || !_families.TryGetValue((root.Pid, root.StartUtc.Ticks), out var held))
+        {
+            return null;
+        }
+
+        var early = held.Where(h => IsActor(h, node)).ToList();
+        if (early.Count == 0)
+        {
+            return null;
+        }
+
+        held.RemoveAll(h => IsActor(h, node));
+        foreach (var h in early)
+        {
+            int same = held.FindIndex(o => IsActor(o, actor) && o.Fact.Key == h.Fact.Key && o.Fact.Stage == h.Fact.Stage);
+            if (same >= 0 && held[same].Fact.Weight >= h.Fact.Weight)
+            {
+                continue;
+            }
+
+            if (same >= 0)
+            {
+                held.RemoveAt(same);
+            }
+
+            held.Add(new Held(h.Fact, actor.Pid, actor.StartUtc.Ticks));
+        }
+
+        return JudgeFor(actor, root, held);
     }
 
     public void Exit(int pid)
@@ -448,7 +497,8 @@ public sealed class StoryBook
         }
     }
 
-    private static bool RunsFile(Node n) => n.RunsFile ??= RunsFileOf(n.Image, n.CommandLine);
+    /// <summary>Commande pas encore lue : on suppose un fichier (le processus répond de ses propres gestes), sans le retenir.</summary>
+    private static bool RunsFile(Node n) => !n.CommandKnown || (n.RunsFile ??= RunsFileOf(n.Image, n.CommandLine));
 
     /// <summary>Un hôte exécute-t-il un fichier (script, bibliothèque, paquet), plutôt qu'une commande écrite par son parent ?</summary>
     internal static bool RunsFileOf(string image, string? commandLine)

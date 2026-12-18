@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+﻿﻿using System.Diagnostics;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -268,6 +268,8 @@ public static class CliTools
             }
         }
 
+        var signature = engine.Trust.Verify(path);
+        Console.WriteLine($"Signature : {signature.Level}{(signature.Signer is { Length: > 0 } by ? " · " + Short(by, 100) : "")} · {signature.Detail}");
         var r = engine.ScanFile(path, options);
         Console.WriteLine($"Verdict complet : {r.Verdict} ({r.Score}/100) {r.ThreatName}");
         foreach (var f in r.Findings.OrderByDescending(f => f.Score).Take(16))
@@ -276,6 +278,72 @@ public static class CliTools
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// Contrôle des scripts Node et web SAINS (dossier, ou @liste) : chacun passe par les trois décors du bac à sable, dans ce
+    /// programme même (fichiers de confiance seulement), pendant une minute au plus. Aucun ne doit recevoir d'avis.
+    /// </summary>
+    public static int WebCheck(string? target)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        if (target is null)
+        {
+            Console.Error.WriteLine("Usage : --web-check <dossier | @liste>");
+            return 2;
+        }
+
+        bool Wanted(string f) => Path.GetExtension(f).ToLowerInvariant() is ".js" or ".mjs" or ".cjs";
+        var files = (target.StartsWith('@')
+            ? File.ReadLines(target[1..]).Select(l => l.Trim()).Where(l => Wanted(l) && File.Exists(l))
+            : Directory.EnumerateFiles(target, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Where(Wanted)).ToList();
+        var random = new Random(20261218);
+        var sample = files.OrderBy(_ => random.Next()).ToList();
+        var sw = Stopwatch.StartNew();
+        int done = 0, gestures = 0, stopped = 0;
+        var opinions = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Parallel.ForEach(sample, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 3, 1, 8) }, (file, state) =>
+        {
+            if (sw.Elapsed > TimeSpan.FromSeconds(55))
+            {
+                state.Stop();
+                return;
+            }
+
+            try
+            {
+                var info = new FileInfo(file);
+                if (info.Length is < 24 or > 3_000_000)
+                {
+                    return;
+                }
+
+                string text = Rempart.Core.Engine.ScriptAnalyzer.DecodeText(File.ReadAllBytes(file));
+                string ext = Path.GetExtension(file);
+                var report = Rempart.Core.Engine.Scripts.ScriptEmulator.Emulate(text, ext, Path.GetFileName(file));
+                var evidence = Rempart.Core.Engine.Scripts.ScriptEmulator.Evidence(report);
+                var opinion = Rempart.Core.Engine.Scripts.ScriptBrain.Examine(text, ext, evidence);
+                Interlocked.Increment(ref done);
+                _ = report.Events.Count > 0 ? Interlocked.Increment(ref gestures) : 0;
+                _ = report.TimedOut ? Interlocked.Increment(ref stopped) : 0;
+                if (opinion.Finding is { } finding)
+                {
+                    opinions.Add($"{finding.Score,3}  {file}\n       {finding.Description}");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // fichier occupé ou protégé
+            }
+        });
+
+        Console.WriteLine($"{done} script(s) sain(s) exécuté(s) sur {files.Count} en {sw.Elapsed.TotalSeconds:F0} s ; {gestures} avec des gestes, {stopped} arrêté(s) par le temps ; {opinions.Count} avis :");
+        foreach (string line in opinions.OrderByDescending(o => o))
+        {
+            Console.WriteLine(line);
+        }
+
+        return opinions.IsEmpty ? 0 : 1;
     }
 
     public static int ScriptExplain(string? path)
@@ -324,6 +392,7 @@ public static class CliTools
         if (ran is not null)
         {
             var rep = ran.Report;
+            Console.WriteLine($"Décor : {rep.World}");
             string how = rep.Completed ? "exécuté jusqu'au bout" : rep.TimedOut ? "arrêté (temps écoulé)" : rep.Crashed ? "arrêté brutalement" : "arrêté : " + rep.Error;
             Console.WriteLine($"Bac à sable : {how} en {rep.ElapsedMs} ms, {rep.Events.Count} gestes");
             foreach (var e in rep.Events.Where(e => e.Kind is not ("member" or "call" or "set")).Take(30))
@@ -352,7 +421,58 @@ public static class CliTools
             Console.WriteLine($"  · [{f.Score,3}] {f.RuleId} {Short(f.Description, 200)}");
         }
 
+        if (r.Verdict == Verdict.Clean)
+        {
+            Console.WriteLine("Squelette (textes coupés, adresses désamorcées, inutilisable tel quel) :");
+            Console.WriteLine("  " + Skeleton(text));
+        }
+
         return 0;
+    }
+
+    /// <summary>
+    /// Allure d'un script non reconnu, pour comprendre pourquoi sans sortir le fichier du labo : les mots gardent leur place, mais
+    /// chaque texte ou suite de plus de 24 caractères est coupé, les adresses sont désamorcées et le tout s'arrête à 1 500 caractères.
+    /// </summary>
+    internal static string Skeleton(string text)
+    {
+        var sb = new StringBuilder();
+        int run = 0;
+        bool blank = false;
+        foreach (char c in text)
+        {
+            if (sb.Length >= 1500)
+            {
+                sb.Append('…');
+                break;
+            }
+
+            if (char.IsWhiteSpace(c) || char.IsControl(c))
+            {
+                if (!blank)
+                {
+                    sb.Append(' ');
+                }
+
+                blank = true;
+                run = 0;
+                continue;
+            }
+
+            blank = false;
+            run = char.IsLetterOrDigit(c) || c is '+' or '/' or '=' or '_' or '-' ? run + 1 : 0;
+            if (run == 25)
+            {
+                sb.Append('…');
+            }
+
+            if (run < 25)
+            {
+                sb.Append(c);
+            }
+        }
+
+        return sb.ToString().Replace("http", "hxxp", StringComparison.OrdinalIgnoreCase).Replace("://", "[:]//", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -806,6 +926,8 @@ public static class CliTools
     /// des règles (scripts\marge-sains.ps1) : séparateur tabulation, une ligne par fichier.
     /// </summary>
     public static string? ScoresOut { get; set; }
+    /// <summary>Part à analyser (« 2/6 »), pour plusieurs analyses côte à côte.</summary>
+    public static string? Shard { get; set; }
 
     public static int Scan(string target, bool allFiles)
     {
@@ -842,6 +964,12 @@ public static class CliTools
         if (FileLimit > 0 && files.Count > FileLimit)
         {
             files = files.Take(FileLimit).ToList();
+        }
+
+        // « --shard 2/6 » : la 2e part sur 6 de la même liste (plusieurs analyses côte à côte, chaque fichier vu une seule fois).
+        if (Shard?.Split('/') is [var partText, var ofText] && int.TryParse(partText, out int part) && int.TryParse(ofText, out int of) && part >= 1 && part <= of)
+        {
+            files = files.Where((_, i) => i % of == part - 1).ToList();
         }
 
         var sw = Stopwatch.StartNew();

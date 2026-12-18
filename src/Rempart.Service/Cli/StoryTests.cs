@@ -122,6 +122,35 @@ internal static class StoryTests
                 !family.Contains(elevator), $"histoire de {v.Story.RootName}, {family.Count} processus visés");
         }
 
+        {
+            // Rejeu du 18/12 (labo) : le virus agit AVANT que sa ligne de commande soit lue. Son geste ne doit pas être mis sur
+            // le compte du script qui l'a lancé, sinon ce script est « en cause » et tous ses programmes se mélangent.
+            var sim = new Sim(engine);
+            string dl = @"C:\Users\a\Downloads\vrais-virus\";
+            int harness = LabHarness(sim, out _, out _);
+            sim.Run(harness, Sys + "rundll32.exe", S("rundll", "32.exe \"", dl, "a.exe\",#1"));
+            int js = sim.Run(harness, Sys + "wscript.exe", $"wscript.exe //B //Nologo \"{dl}b.js\"");
+            sim.Trace(js, "SCRIPT.BASE64", "Rempart:Heur/Script.Base64Payload", ThreatCategory.Script, 65, "bloc encodé");
+            int early = sim.Begin(harness, Sys + "rundll32.exe");
+            sim.Threat(early, "Rempart:Behavior/HiddenCodeExecution", ThreatCategory.Injector, 63, "code caché en mémoire");
+            sim.Analyze(early, S("rundll", "32.exe \"", dl, "c.exe\",#1"));
+            var hit = sim.Verdicts.FirstOrDefault(v => sim.Family(v).Contains(harness) && StoryJudge.Decide(v, 80, 50).Level > 0);
+            truth("Fil : un virus qui agit avant la lecture de sa commande est jugé seul", hit is null && StoryJudge.Decide(sim.Last!, 80, 50).Level == 2,
+                hit is null ? "le script qui l'a lancé n'est pas visé" : hit.Narrative);
+        }
+
+        {
+            // L'inverse : une simple commande écrite par un script (pas de fichier) reste l'œuvre du script, même lue en retard.
+            var sim = new Sim(engine);
+            int ws = sim.Run(sim.Explorer, Sys + "wscript.exe", "wscript.exe \"C:\\Users\\a\\Downloads\\facture.js\"");
+            sim.Trace(ws, "CMD.TOOL.Script.Download", "Rempart:Tool/Script.Download", ThreatCategory.Downloader, 35, "charge téléchargée");
+            int ps = sim.Begin(ws, Sys + @"WindowsPowerShell\v1.0\powershell.exe");
+            sim.Threat(ps, "Rempart:Infostealer/CredentialAccess", ThreatCategory.Infostealer, 65, "identifiants lus");
+            sim.Analyze(ps, S("power", "shell -c Get-Item x"));
+            truth("Fil : une commande lue en retard reste rattachée au script qui l'a écrite",
+                sim.Last is { } late && late.Story.RootPid == ws && late.Stages.Count >= 2, sim.Last?.Narrative ?? "aucune histoire");
+        }
+
         // 2. Vie normale : aucune action en sensibilité standard.
         var normal = new List<(string Name, Sim Sim)>
         {
@@ -390,6 +419,7 @@ internal static class StoryTests
         private readonly StoryBook _book;
         private readonly HashSet<int> _trusted = new();
         private readonly Dictionary<int, string> _images = new();
+        private readonly Dictionary<int, (int Parent, DateTime Start)> _parents = new();
         private readonly List<StoryVerdict> _verdicts = new();
         private DateTime _now = new(2026, 12, 15, 9, 0, 0, DateTimeKind.Utc);
         private int _next = 1000;
@@ -441,6 +471,34 @@ internal static class StoryTests
             }
 
             return pid;
+        }
+
+        /// <summary>Processus créé dont la ligne de commande n'est pas encore connue (événement du noyau).</summary>
+        public int Begin(int parent, string image)
+        {
+            _now = _now.AddSeconds(3);
+            int pid = _next += 4;
+            _images[pid] = image;
+            _parents[pid] = (parent, _now);
+            _book.Launch(pid, parent, image, _now, null);
+            return pid;
+        }
+
+        /// <summary>Suite de <see cref="Begin"/> : la ligne de commande est lue et analysée.</summary>
+        public void Analyze(int pid, string commandLine)
+        {
+            var (parent, start) = _parents[pid];
+            string image = _images[pid];
+            if (_book.Launch(pid, parent, image, start, commandLine) is { } moved)
+            {
+                _verdicts.Add(moved);
+            }
+
+            var cmd = CommandLineAnalyzer.Analyze(_engine.Rules, image, commandLine, _images.GetValueOrDefault(parent));
+            foreach (var fact in StoryStages.FromLaunch(_now, pid, image, commandLine, cmd, null))
+            {
+                Add(fact);
+            }
         }
 
         public void Threat(int pid, string threat, ThreatCategory category, int score, string text) =>

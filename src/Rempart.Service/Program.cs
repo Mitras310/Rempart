@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+﻿﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Rempart.Core.Util;
@@ -42,6 +42,7 @@ CliTools.DisableBrain = args.Any(a => a.Equals("--no-brain", StringComparison.Or
 CliTools.BrainModel = ArgValue("--brain-model");
 CliTools.FileLimit = int.TryParse(ArgValue("--limit"), out int limit) ? limit : 0;
 CliTools.ScoresOut = ArgValue("--scores-out");
+CliTools.Shard = ArgValue("--shard");
 CliTools.Sensitivity = ArgValue("--sensitivity")?.ToLowerInvariant() switch
 {
     "high" or "elevee" or "élevée" => Rempart.Core.Models.Sensitivity.High,
@@ -57,6 +58,11 @@ if (args.Any(a => a.Equals("--update-signatures", StringComparison.OrdinalIgnore
 if (args.Any(a => a.Equals("--script-explain", StringComparison.OrdinalIgnoreCase)))
 {
     return CliTools.ScriptExplain(ArgValue("--script-explain"));
+}
+
+if (args.Any(a => a.Equals("--web-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.WebCheck(ArgValue("--web-check"));
 }
 
 if (args.Any(a => a.Equals("--inspect", StringComparison.OrdinalIgnoreCase)))

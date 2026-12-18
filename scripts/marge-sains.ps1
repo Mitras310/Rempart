@@ -10,7 +10,8 @@
   Avec -Reference (tableau d'une version precedente des regles ou du modele), compare les fichiers identiques (meme
   empreinte, meme chemin) et ECHOUE (code 1) si :
     - le score final le plus haut d'un fichier sain monte, ou
-    - un fichier de plus atteint un score brut de 80 (seuil de quarantaine par defaut),
+    - un fichier de plus atteint un score brut de 80 (seuil de quarantaine par defaut), ou
+    - un fichier absent de la reference atteint le seuil d'alerte,
   meme sans aucune fausse alerte : la marge compte, pas seulement le zero.
 
   Les fichiers reconnus par empreinte (HASH.*, ex. pilote vulnerable connu) sont des detections voulues : exclus.
@@ -30,6 +31,7 @@ param(
     [string]$Reference,
     [string]$Nouveau,
     [string[]]$Cibles = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:windir 'System32'), (Join-Path $env:LOCALAPPDATA 'Programs')),
+    [ValidateRange(1, 12)][int]$Parts = 6,
     [int]$SeuilAlerte = 50,
     [int]$SeuilBrut = 80
 )
@@ -65,32 +67,40 @@ if (-not $Nouveau) {
     New-Item -ItemType Directory -Force $Dossier | Out-Null
     $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
     $Nouveau = Join-Path $Dossier "$stamp.tsv"
-    $parts = @()
+    $morceaux = @()
     $i = 0
     foreach ($cible in $Cibles) {
         if (-not $cible -or -not (Test-Path $cible)) { continue }
         $i++
-        $part = Join-Path $Dossier "$stamp-$i.tsv"
-        Write-Output ("{0} analyse de {1}..." -f (Get-Date -Format HH:mm:ss), $cible)
-        $p = Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Dossier "$stamp-$i.log") `
-            -ArgumentList '--scan', "`"$cible`"", '--sensitivity', 'maximum', '--scores-out', "`"$part`""
-        $p.PriorityClass = 'BelowNormal'
-        $p.WaitForExit()
-        if (-not (Test-Path $part)) { throw "Analyse sans tableau : $cible (voir $stamp-$i.log)" }
-        $parts += $part
+        Write-Output ("{0} analyse de {1} ({2} parts)..." -f (Get-Date -Format HH:mm:ss), $cible, $Parts)
+        # Le dossier est analyse par plusieurs programmes cote a cote (chacun sa part de la meme liste), en priorite basse.
+        $encours = foreach ($n in 1..$Parts) {
+            $part = Join-Path $Dossier "$stamp-$i-$n.tsv"
+            $p = Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Dossier "$stamp-$i-$n.log") `
+                -ArgumentList '--scan', "`"$cible`"", '--shard', "$n/$Parts", '--sensitivity', 'maximum', '--scores-out', "`"$part`""
+            $null = $p.Handle
+            $p.PriorityClass = 'BelowNormal'
+            [pscustomobject]@{ Processus = $p; Tableau = $part; Journal = "$stamp-$i-$n.log" }
+        }
+        foreach ($e in $encours) {
+            $e.Processus.WaitForExit()
+            # 0 : rien trouve, 1 : elements signales ; tout autre code est un arret brutal, donc un tableau incomplet.
+            if ($e.Processus.ExitCode -notin 0, 1 -or -not (Test-Path $e.Tableau)) { throw "Analyse incomplete : $cible (code $($e.Processus.ExitCode), voir $($e.Journal))" }
+            $morceaux += $e.Tableau
+        }
     }
 
     $out = New-Object IO.StreamWriter($Nouveau, $false, (New-Object Text.UTF8Encoding($false)))
     try {
         $out.WriteLine("#sha256`tfinal`tbrut`tconfiance`tverdict`tindices`tchemin")
-        foreach ($part in $parts) {
+        foreach ($part in $morceaux) {
             foreach ($line in [IO.File]::ReadLines($part)) {
                 if (-not $line.StartsWith('#')) { $out.WriteLine($line) }
             }
         }
     }
     finally { $out.Dispose() }
-    $parts | Remove-Item -Force
+    $morceaux | Remove-Item -Force
     Write-Output "Tableau : $Nouveau"
 }
 
@@ -137,6 +147,12 @@ $newBrut = @($newRows | Where-Object { $_.Brut -ge $SeuilBrut }).Count
 $fail = @()
 if ($newMax -gt $oldMax) { $fail += "score final le plus haut en hausse ($oldMax -> $newMax)" }
 if ($newBrut -gt $oldBrut) { $fail += "fichiers au-dessus du score brut ${SeuilBrut} : $oldBrut -> $newBrut" }
+# Fichiers absents de la reference (logiciel mis a jour, type de fichier lu depuis peu) : aucun ne doit donner d'alerte.
+$inconnus = @($new.Keys | Where-Object { -not $old.ContainsKey($_) -and $new[$_].Final -ge $SeuilAlerte })
+if ($inconnus.Count -gt 0) {
+    $fail += "$($inconnus.Count) fichier(s) nouveau(x) au-dessus du seuil d'alerte"
+    $inconnus | Select-Object -First 15 | ForEach-Object { Write-Output ("   nouveau : final {0,3}  {1}  ({2})" -f $new[$_].Final, $new[$_].Chemin, $new[$_].Indices) }
+}
 Write-Output ''
 if ($fail.Count -gt 0) {
     Write-Output ('CONTROLE ECHOUE : ' + ($fail -join ' ; '))

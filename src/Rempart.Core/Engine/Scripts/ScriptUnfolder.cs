@@ -302,6 +302,28 @@ public static partial class ScriptUnfolder
         return result;
     }
 
+    /// <summary>Blocs JavaScript d'une page HTA (mshta les exécute) ; vide si la page n'en a pas (VBScript seulement).</summary>
+    internal static string HtaJavaScript(string text)
+    {
+        var sb = new StringBuilder();
+        foreach (Match m in ScriptBlock().Matches(text.Length > 4_000_000 ? text[..4_000_000] : text))
+        {
+            string attributes = m.Groups["attr"].Value;
+            if (!attributes.Contains("vbs", StringComparison.OrdinalIgnoreCase) && m.Groups["body"].Value.Trim().Length > 0)
+            {
+                sb.Append(m.Groups["body"].Value).Append("\n;\n");
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>La page HTA va-t-elle chercher son script à une adresse Internet ?</summary>
+    internal static bool HtaLoadsRemoteScript(string text) => RemoteScriptTag().IsMatch(text.Length > 1_000_000 ? text[..1_000_000] : text);
+
+    [GeneratedRegex(@"<script\b[^>]*\bsrc\s*=\s*[""']?\s*(?:https?:)?//", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RemoteScriptTag();
+
     [GeneratedRegex(@"<script\b(?<attr>[^>]*)>(?<body>.*?)</script\s*>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex ScriptBlock();
 
@@ -2173,7 +2195,7 @@ public static partial class ScriptUnfolder
         return result;
     }
 
-    private static readonly Regex PowerShellCallRegex = new(U(@"(?:^|[\s&|(""'])(?:power{~}shell|pwsh)(?:\.exe)?(?=[\s""'])(?<rest>[^\r\n]{12,})"),
+    private static readonly Regex PowerShellCallRegex = new(U(@"(?:^|[\s&|(""'\\/@,;=^])(?:power{~}shell|pwsh)(?:\.exe)?(?=[\s""'])(?<rest>[^\r\n]{12,})"),
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline, RegexBudget);
 
     private static Regex PowerShellCall() => PowerShellCallRegex;
@@ -2196,6 +2218,11 @@ public static partial class ScriptUnfolder
         foreach (Match m in PowerShellCall().Matches(batch.Length > 2_000_000 ? batch[..2_000_000] : batch))
         {
             string rest = m.Groups["rest"].Value.Trim();
+            if (rest.Length > 1 && rest[0] is '"' or '\'' && char.IsWhiteSpace(rest[1]))
+            {
+                rest = rest[1..].TrimStart(); // fin des guillemets qui entourent le chemin complet du programme
+            }
+
             bool skip = false;
             while (rest.Length > 1 && rest[0] is '-' or '/')
             {
@@ -2232,7 +2259,9 @@ public static partial class ScriptUnfolder
                 rest = end > 0 ? rest[1..end] : rest[1..];
             }
 
-            string script = rest.Replace("\\\"", "\"", StringComparison.Ordinal).Replace("\"\"", "\"", StringComparison.Ordinal).Trim();
+            // Dans un fichier batch, « %% » s'écrit pour « % » (reste d'une division en PowerShell).
+            string script = rest.Replace("\\\"", "\"", StringComparison.Ordinal).Replace("\"\"", "\"", StringComparison.Ordinal)
+                .Replace("%%", "%", StringComparison.Ordinal).Trim();
             if (script.Length >= 30)
             {
                 yield return script;

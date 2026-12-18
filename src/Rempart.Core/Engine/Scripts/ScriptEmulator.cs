@@ -12,7 +12,7 @@ namespace Rempart.Core.Engine.Scripts;
 /// <summary>Un geste observé pendant l'exécution d'un script dans le bac à sable.</summary>
 public sealed class EmulationEvent
 {
-    /// <summary>object, launch, fetch, send, store, write, copy, delete, registry, regread, shortcut, task, code, remote, wmi, call, member, set, read, mkdir, keys.</summary>
+    /// <summary>object, launch, fetch, send, store, write, copy, delete, registry, regread, shortcut, task, code, remote, wmi, call, member, set, read, mkdir, keys, secret, remotecode, clip.</summary>
     public string Kind { get; set; } = "";
 
     public string Detail { get; set; } = "";
@@ -41,6 +41,9 @@ public sealed class EmulationReport
     public bool Crashed { get; set; }
 
     public string? Error { get; set; }
+
+    /// <summary>Faux décor où le script a tourné : « windows » (Windows Script Host, mshta), « node » ou « browser ».</summary>
+    public string World { get; set; } = "windows";
 
     public long ElapsedMs { get; set; }
 }
@@ -74,6 +77,15 @@ public sealed class EmulationEvidence
 
     public List<(string Path, string? Text, byte[]? Bytes)> Files { get; } = new();
 
+    /// <summary>Mots de passe, clés ou portefeuilles que le script est allé lire.</summary>
+    public List<string> Secrets { get; } = new();
+
+    /// <summary>Textes placés dans le presse-papiers.</summary>
+    public List<string> Clipboard { get; } = new();
+
+    /// <summary>Le script a exécuté ce qu'une adresse Internet lui a répondu.</summary>
+    public bool RunsRemoteCode { get; set; }
+
     public bool CopiesSelf { get; set; }
 
     public bool DeletesSelf { get; set; }
@@ -82,7 +94,7 @@ public sealed class EmulationEvidence
     public string PseudoCode { get; set; } = "";
 
     /// <summary>Le script a utilisé Windows (objets, commandes, téléchargements, fichiers) : c'est un script Windows Script Host.</summary>
-    public bool UsedWindows => Objects.Count > 0 || Commands.Count > 0 || Urls.Count > 0 || Files.Count > 0;
+    public bool UsedWindows => Report.World == "windows" && (Objects.Count > 0 || Commands.Count > 0 || Urls.Count > 0 || Files.Count > 0);
 
     /// <summary>Programmes Windows (MZ/PE) que le script a écrits sur le disque.</summary>
     public IEnumerable<byte[]> Programs => Files.Where(f => f.Bytes is not null && ScriptEmulator.IsProgram(f.Bytes)).Select(f => f.Bytes!);
@@ -103,7 +115,17 @@ public sealed class EmulationEvidence
 
         foreach (string command in Commands.Take(2))
         {
-            parts.Add($"lance « {Short(command, 110)} »");
+            parts.Add(command.Contains(ScriptEmulator.ReceivedMark, StringComparison.Ordinal) ? "lance une commande reçue d'Internet" : $"lance « {Short(command.Trim(), 110)} »");
+        }
+
+        if (Secrets.Count > 0)
+        {
+            parts.Add("lit " + Short(Secrets[0], 90));
+        }
+
+        if (Clipboard.Count > 0)
+        {
+            parts.Add($"copie « {Short(Clipboard[0], 110)} » dans le presse-papiers");
         }
 
         if (Persistence.Count > 0)
@@ -139,7 +161,7 @@ public sealed class EmulationEvidence
 /// jamais le faire. Un camouflage, aussi épais soit-il, finit par appeler ces objets : c'est ce que voit le bac à sable.
 /// Les noms d'objets sont coupés par « {~} » (voir <see cref="ScriptBrain"/>).
 /// </summary>
-public static class ScriptEmulator
+public static partial class ScriptEmulator
 {
     /// <summary>Taille maximale d'un script exécuté (au-delà : dépliage seul).</summary>
     public const int MaxScriptChars = 3_000_000;
@@ -160,7 +182,7 @@ public static class ScriptEmulator
 
     private static readonly ConcurrentDictionary<string, EmulationEvidence?> Cache = new(StringComparer.Ordinal);
 
-    public static bool IsSupported(string extension) => extension.ToLowerInvariant() is ".js" or ".jse";
+    public static bool IsSupported(string extension) => extension.ToLowerInvariant() is ".js" or ".jse" or ".mjs" or ".cjs" or ".hta";
 
     /// <summary>
     /// Faut-il exécuter ce script dans le bac à sable ? JScript reconnu, ou JavaScript « web » arrivé d'Internet / rangé dans
@@ -174,7 +196,12 @@ public static class ScriptEmulator
             return false;
         }
 
-        return !ScriptUnfolder.LooksLikeWebScript(text) || exposed();
+        if (extension.Equals(".hta", StringComparison.OrdinalIgnoreCase))
+        {
+            return ScriptUnfolder.HtaJavaScript(text).Length > 0; // page HTA : toujours exécutée par Windows, jamais par un navigateur
+        }
+
+        return !(extension.ToLowerInvariant() is ".mjs" or ".cjs" || ScriptUnfolder.LooksLikeWebScript(text)) || exposed();
     }
 
     /// <summary>Exécute (une seule fois par contenu) le script dans le bac à sable isolé et en tire des preuves.</summary>
@@ -333,6 +360,15 @@ public static class ScriptEmulator
                     }
 
                     break;
+                case "secret":
+                    Add(ev.Secrets, d);
+                    break;
+                case "clip":
+                    Add(ev.Clipboard, d);
+                    break;
+                case "remotecode":
+                    ev.RunsRemoteCode = true;
+                    break;
                 case "wmi":
                 case "call":
                 case "member":
@@ -393,21 +429,54 @@ public static class ScriptEmulator
     public static EmulationReport Emulate(string text, string extension, string name, TimeSpan? budget = null)
     {
         var limit = budget ?? TimeSpan.FromSeconds(3);
+        string ext = extension.ToLowerInvariant();
+        if (ext == ".hta")
+        {
+            return EmulateIn("windows", ScriptUnfolder.HtaJavaScript(text), ext, name, limit);
+        }
+
+        // Faux Windows d'abord : c'est lui qui exécute un fichier .js ouvert d'un double-clic. Un script écrit pour Node ou pour
+        // une page web n'y fait rien : il est alors rejoué dans le décor pour lequel il est écrit.
+        bool module = ext is ".mjs" or ".cjs";
+        var report = module ? new EmulationReport() : EmulateIn("windows", text, ext, name, limit);
+        if (!module && (Evidence(report).UsedWindows || !ScriptUnfolder.LooksLikeWebScript(text)))
+        {
+            return report;
+        }
+
+        var shorter = limit < TimeSpan.FromSeconds(2) ? limit : TimeSpan.FromSeconds(2);
+        var node = EmulateIn("node", text, ext, name, shorter);
+        if (node.Events.Any(IsGesture) || module || !BrowserWords.Any(w => text.Contains(w, StringComparison.Ordinal)))
+        {
+            return node;
+        }
+
+        var page = EmulateIn("browser", text, ext, name, shorter);
+        return page.Events.Any(IsGesture) ? page : node;
+    }
+
+    private static readonly string[] BrowserWords = { "document", "window", "navigator", "location", "addEventListener" };
+
+    private static bool IsGesture(EmulationEvent e) => e.Kind is "launch" or "fetch" or "send" or "write" or "secret" or "remotecode" or "clip" or "copy" or "delete";
+
+    private static EmulationReport EmulateIn(string world, string text, string extension, string name, TimeSpan limit)
+    {
         EmulationReport? report = null;
-        var thread = new Thread(() => report = EmulateCore(text, extension, name, limit), 256 * 1024 * 1024) { IsBackground = true, Name = "Bac à sable" };
+        var thread = new Thread(() => report = EmulateCore(world, text, extension, name, limit), 256 * 1024 * 1024) { IsBackground = true, Name = "Bac à sable" };
         thread.Start();
         if (!thread.Join(limit + TimeSpan.FromSeconds(3)))
         {
-            return new EmulationReport { TimedOut = true, Error = "délai dépassé" };
+            return new EmulationReport { World = world, TimedOut = true, Error = "délai dépassé" };
         }
 
-        return report ?? new EmulationReport { Crashed = true };
+        return report ?? new EmulationReport { World = world, Crashed = true };
     }
 
-    private static EmulationReport EmulateCore(string text, string extension, string name, TimeSpan limit)
+    private static EmulationReport EmulateCore(string world, string text, string extension, string name, TimeSpan limit)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var report = new EmulationReport();
+        var report = new EmulationReport { World = world };
+        bool windows = world == "windows";
         long base64Budget = MaxBase64Chars;
         long textBudget = MaxTextBudget;
         bool quit = false;
@@ -465,7 +534,22 @@ public static class ScriptEmulator
             engine.SetValue("__self", self);
             engine.SetValue("__selfPath", @"C:\Users\user\Downloads\" + selfName);
             engine.SetValue("__selfName", selfName);
-            engine.Execute(Prelude);
+            if (windows)
+            {
+                engine.Execute(Prelude);
+                if (extension == ".hta")
+                {
+                    engine.Execute(HtaPrelude);
+                }
+            }
+            else
+            {
+                engine.SetValue("__world", world);
+                engine.SetValue("__inflate", new Func<string?, string>(InflateBase64));
+                engine.SetValue("__decipher", new Func<string?, string?, string?, string?, string>(DecipherBase64));
+                engine.SetValue("__rempart_fail", new Action<string?>(e => report.Error ??= Cap(e, 300)));
+                engine.Execute(WebPrelude);
+            }
         }
         catch (Exception ex)
         {
@@ -475,7 +559,7 @@ public static class ScriptEmulator
 
         try
         {
-            engine.Execute(Prepare(text));
+            engine.Execute(windows ? Prepare(text) : PrepareWeb(text, world == "node"));
             report.Completed = true;
         }
         catch (JavaScriptException) when (quit)
@@ -490,9 +574,32 @@ public static class ScriptEmulator
             report.Error = type + " : " + Cap(ex.Message, 300);
         }
 
+        if (!windows)
+        {
+            // Suites différées (promesses, minuteries, réponses Internet imaginaires) : déroulées tant qu'il reste du temps.
+            try
+            {
+                bool more = true;
+                for (int i = 0; more && i < 60 && sw.Elapsed < limit; i++)
+                {
+                    engine.Advanced.ProcessTasks();
+                    more = engine.Invoke("__rempart_tick").ToString() == "true";
+                }
+
+                engine.Advanced.ProcessTasks();
+            }
+            catch (Exception ex)
+            {
+                report.Error ??= ex.GetType().Name + " : " + Cap(ex.Message, 300);
+            }
+        }
+
         try
         {
-            engine.Invoke("__rempart_flush");
+            if (windows)
+            {
+                engine.Invoke("__rempart_flush");
+            }
         }
         catch (Exception)
         {

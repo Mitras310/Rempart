@@ -9,7 +9,7 @@ public static class FileTypeDetector
     public static readonly HashSet<string> InterestingExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".exe", ".dll", ".sys", ".scr", ".com", ".pif", ".cpl", ".ocx", ".msi", ".msp", ".msc", ".drv", ".efi",
-        ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".sct",
+        ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".js", ".jse", ".mjs", ".cjs", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".sct",
         ".lnk", ".url", ".reg", ".inf", ".jar", ".zip", ".iso", ".img", ".vhd", ".vhdx", ".appx", ".msix", ".appxbundle",
         ".msixbundle", ".doc", ".docm", ".docx", ".dot", ".dotm", ".xls", ".xlsm", ".xlsx", ".xlsb", ".xlam", ".xla",
         ".ppt", ".pptm", ".pptx", ".ppam", ".rtf", ".pdf", ".one", ".html", ".htm", ".svg", ".chm", ".xll", ".wll",

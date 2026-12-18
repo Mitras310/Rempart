@@ -38,7 +38,7 @@ public static partial class ScriptAnalyzer
 
     public static bool IsScriptExtension(string extension) => extension switch
     {
-        ".ps1" or ".psm1" or ".psd1" or ".vbs" or ".vbe" or ".js" or ".jse" or ".wsf" or ".wsh" or ".hta" or ".bat" or ".cmd"
+        ".ps1" or ".psm1" or ".psd1" or ".vbs" or ".vbe" or ".js" or ".jse" or ".mjs" or ".cjs" or ".wsf" or ".wsh" or ".hta" or ".bat" or ".cmd"
             or ".sct" or ".html" or ".htm" or ".svg" or ".reg" or ".inf" or ".url" => true,
         _ => false
     };

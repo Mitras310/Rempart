@@ -54,8 +54,10 @@ public sealed partial class ProcessShield
 
         if (name == "msiexec.exe")
         {
+            // Paquet signé compris (sauf Microsoft) : un certificat s'achète ou se vole, et le programme déposé, lui, n'est souvent
+            // pas signé. Sa généalogie ne pèse que sur les fichiers sans signature ; un éditeur reconnu garde son alibi.
             if (PackageArgument(rec.CommandLine) is { } package && FromInternet(package, now) &&
-                Engine.Trust.Verify(package).Level is not (TrustLevel.Microsoft or TrustLevel.Signed))
+                Engine.Trust.Verify(package).Level != TrustLevel.Microsoft)
             {
                 Engine.Vigilance.Open(rec.Pid, RiskKind.Installer, package, now);
                 foreach (var other in Engine.Processes.All.ToList())

@@ -505,6 +505,17 @@ public static class PersistenceAnalyzer
         return false;
     }
 
+    private static readonly HashSet<string> WindowsLikeNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "windows", "win32", "win64", "system", "system32", "microsoft", "windowsupdate", "winupdate", "windows update", "microsoftupdate", "windowsdefender",
+        "windows defender", "defender", "windowssecurity", "securityhealth", "windowsservice", "winservice", "windowshost", "svhost", "scvhost", "runtimebroker",
+        "microsoftedgeupdate", "msupdate", "windowsdriver"
+    };
+
+    /// <summary>Nom choisi pour passer pour un morceau de Windows (« windows.exe », « WindowsUpdate.exe ») ou celui d'un vrai programme de Windows.</summary>
+    public static bool IsWindowsLikeName(string path) =>
+        WindowsLikeNames.Contains(Path.GetFileNameWithoutExtension(path)) || IsSystemNameMasquerade(path);
+
     /// <summary>
     /// Programme qui porte le nom d'un programme de Windows (svchost.exe, UsoCoreWorker.exe…) mais rangé ailleurs que dans
     /// le dossier de Windows où se trouve l'original : déguisement classique d'un virus.

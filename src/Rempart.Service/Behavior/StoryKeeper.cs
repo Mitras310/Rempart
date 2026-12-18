@@ -80,7 +80,7 @@ public sealed class StoryKeeper : IDisposable
         Post(() =>
         {
             // La ligne de commande est connue maintenant : la racine éventuelle sait si c'est un terminal ouvert à la main.
-            _book.Launch(rec.Pid, rec.ParentPid, rec.ImagePath, rec.StartUtc, commandLine);
+            Judge(_book.Launch(rec.Pid, rec.ParentPid, rec.ImagePath, rec.StartUtc, commandLine));
             foreach (var fact in StoryStages.FromLaunch(now, rec.Pid, rec.ImagePath, commandLine, cmd, image))
             {
                 Judge(_book.Add(fact));
@@ -150,7 +150,17 @@ public sealed class StoryKeeper : IDisposable
         }
 
         var now = DateTime.UtcNow;
-        Post(() => Judge(_book.Add(new StoryFact(now, proc.Pid, proc.Name, stage, weight, key, text))));
+        string? commandLine = proc.CommandLine;
+        Post(() =>
+        {
+            if (!string.IsNullOrEmpty(commandLine))
+            {
+                // Commande déjà lue ailleurs (pilote) alors que le lancement, jugé sain, n'a pas été réanalysé.
+                Judge(_book.Launch(proc.Pid, proc.ParentPid, proc.ImagePath, proc.StartUtc, commandLine));
+            }
+
+            Judge(_book.Add(new StoryFact(now, proc.Pid, proc.Name, stage, weight, key, text)));
+        });
     }
 
     // ------------------------------------------------------------------ Jugement et réponse

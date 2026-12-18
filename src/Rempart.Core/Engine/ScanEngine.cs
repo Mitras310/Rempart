@@ -551,7 +551,7 @@ public sealed class ScanEngine
 
         var unfold = opinion.Unfold;
         var ran = opinion.Emulation;
-        if (unfold.Language == Scripts.ScriptLanguage.WebScript && ran is not { UsedWindows: true })
+        if (unfold.Language == Scripts.ScriptLanguage.WebScript && ran is not { UsedWindows: true } && opinion.Finding is null)
         {
             return;
         }
@@ -843,8 +843,10 @@ public sealed class ScanEngine
                 findings.AddRange(ScriptAnalyzer.Analyze(bufferText, Scripts.ScriptUnfolder.EffectiveExtension(bufferText, ext.Length == 0 ? ".ps1" : ext)));
 
                 // Script sorti d'une archive (zip joint à un courriel...) : déplié et jugé comme un fichier. Pas pour un contenu
-                // en cours d'exécution (AMSI le montre déjà déplié).
-                if (!executed && (kind & FileKind.Script) != 0 && options.UseScriptBrain && ScriptBrainEnabled)
+                // en cours d'exécution (AMSI le montre déjà déplié), sauf s'il contient une fonction qui recompose son vrai code
+                // une lettre sur N : ce que montre AMSI est alors encore camouflé.
+                bool veiled = executed && bufferText.Length >= 400 && Scripts.ScriptUnfolder.StrideDecoderSource(bufferText) is not null;
+                if ((!executed && (kind & FileKind.Script) != 0 || veiled) && options.UseScriptBrain && ScriptBrainEnabled)
                 {
                     ExamineScript(bufferText, ext.Length == 0 ? ".ps1" : ext, result.Path, options, ct, findings, depth, budget);
                 }
@@ -1011,6 +1013,8 @@ public sealed class ScanEngine
             bool zip = box.Format == "zip";
             int count = 0;
             ScanResult? worst = null;
+            string worstName = "";
+            var contents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool macroFound = false;
             using var entries = box.Entries.GetEnumerator();
             while (true)
@@ -1035,6 +1039,7 @@ public sealed class ScanEngine
                 }
 
                 string entryExt = Path.GetExtension(entry.Name).ToLowerInvariant();
+                contents.Add(entry.Name);
                 bool isVba = zip && entry.Name.Equals("vbaProject.bin", StringComparison.OrdinalIgnoreCase);
                 bool isMacroSource = box.Format == "ole";
                 bool isRels = ooxml && entry.FullName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase);
@@ -1129,6 +1134,7 @@ public sealed class ScanEngine
                 if (inner.Score > 0 && (worst is null || inner.Score > worst.Score))
                 {
                     worst = inner;
+                    worstName = entry.Name;
                 }
             }
 
@@ -1152,6 +1158,25 @@ public sealed class ScanEngine
                 {
                     gravest.Description = $"Commande lancée par l'installateur (action « {culprit.Origin} ») : {gravest.Description}";
                     findings.Add(gravest);
+                }
+
+                // Programme honnête détourné : l'installateur le lance en lui donnant à lire un fichier de données au nom anodin,
+                // rangé parmi les siens (le vrai virus est dans ce fichier, illisible pour l'analyse).
+                var carried = commands.Commands.Take(200).Select(c => Containers.InstallerLaunch.DataCarrier(c.CommandLine, contents)).FirstOrDefault(c => c is not null);
+                if (carried is { } carrier)
+                {
+                    findings.Add(new ThreatFinding("ARCHIVE.CARRIER", "Rempart:Dropper/InstallerCarrier", ThreatCategory.Dropper, 55,
+                        $"L'installateur lance « {carrier.Program} » en lui donnant un fichier de données caché parmi les siens (« {carrier.Data} »)."));
+                }
+
+                // Le programme que le modèle juge malveillant est celui que l'installateur lance aussitôt : la signature du paquet dit
+                // qui l'a emballé, pas que ce programme (lui-même sans signature) est sain.
+                if (worst is { BrainProbability: >= 0.95 } && worst.Score >= options.SuspiciousThreshold &&
+                    worst.Trust is not (TrustLevel.Microsoft or TrustLevel.Signed) &&
+                    Containers.InstallerLaunch.Starts(commands.Commands.Take(200), worstName))
+                {
+                    findings.Add(new ThreatFinding(LaunchedByInstaller, "Rempart:Dropper/InstallerLaunch", ThreatCategory.Dropper, 20,
+                        $"L'installateur lance lui-même ce programme non signé dès l'installation (« {worstName} »)."));
                 }
             }
 
@@ -1221,6 +1246,14 @@ public sealed class ScanEngine
     }
 
     private const int HeuristicCap = 45;
+
+    /// <summary>Part des indices gardée pour un fichier signé (plafonnée sous l'alerte, sauf programme suspect aussitôt lancé).</summary>
+    public static int SignedScore(int heuristic, bool launchesSuspect) => launchesSuspect
+        ? Math.Min(60, (int)Math.Round(heuristic * 0.75))
+        : Math.Min(45, (int)Math.Round(heuristic * 0.3));
+
+    /// <summary>Règle « programme suspect lancé par l'installateur qui le contient ».</summary>
+    private const string LaunchedByInstaller = "ARCHIVE.LAUNCHED";
 
     private void Finalize(ScanResult result, List<ThreatFinding> findings, ScanOptions options, TrustInfo? trust, LocationTrust location)
     {
@@ -1311,7 +1344,8 @@ public sealed class ScanEngine
 
                 break;
             case TrustLevel.Signed:
-                heuristic = Math.Min(45, (int)Math.Round(heuristic * 0.3));
+                // Paquet signé qui lance aussitôt un programme non signé, jugé malveillant par le modèle : alerte (jamais plus).
+                heuristic = SignedScore(heuristic, findings.Any(f => f.RuleId is LaunchedByInstaller));
                 break;
         }
 
