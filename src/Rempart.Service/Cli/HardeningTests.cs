@@ -86,6 +86,15 @@ internal static class HardeningTests
         truth("Shell inversé : shell de connexion d'un éditeur de code", Shell(S("var j='exec /bi", "n/sh -ilc \"$1\" ;;';\n"), "moteur.cjs").Verdict == Verdict.Clean, "pas accusé");
         InstallerTests(truth);
         SelfInstallTests(truth);
+        DisguiseTests(engine, truth);
+
+        // Virus « sans fichier » (labo 18/12, #59) : le démarrage lance PowerShell par une variable inventée et lit son code dans le registre.
+        var fileless = Judge(PersistenceKind.CommandList, "Clé Run (utilisateur)", @"HKU\S-1-5-21-0-0-0-1001\Software\Microsoft\Windows\CurrentVersion\Run",
+            S("%ESSAIX% -w 1 $c=(Get-Item", "Property -Path 'HKCU:\\SOFTWARE\\Essai\\').Valeur;%ESSAIX% ($c)"), score: 0);
+        truth($"Démarrage : code lu dans le registre puis exécuté ({fileless.Score})", fileless.Score >= options.MaliciousThreshold, "bloqué");
+        var install = Judge(PersistenceKind.CommandList, "Clé Run (utilisateur)", @"HKU\S-1-5-21-0-0-0-1001\Software\Microsoft\Windows\CurrentVersion\Run",
+            Path.Combine(Environment.SystemDirectory, "notepad.exe"), score: 0);
+        truth($"Démarrage : programme ordinaire ({install.Score})", install.Score < options.SuspiciousThreshold, "aucune remarque");
         truth("Dossier de Windows : racine", PersistenceAnalyzer.IsWindowsFolder(Path.Combine(windows, "essai.exe")), "reconnu");
         truth("Dossier de Windows : Program Files\\Windows NT", PersistenceAnalyzer.IsWindowsFolder(Path.Combine(x86, "Windows NT", "essai.exe")), "reconnu");
         truth("Dossier de Windows : logiciel d'un éditeur", !PersistenceAnalyzer.IsWindowsFolder(Path.Combine(x86, "Essai", "essai.exe")), "non");
@@ -137,6 +146,25 @@ internal static class HardeningTests
     }
 
     /// <summary>Programme qui se recopie et s'inscrit au démarrage ; bibliothèques piégées près d'une copie d'un programme de Windows.</summary>
+    /// <summary>Faux noms de Windows, faux sites de Microsoft, code lu dans le registre, variables inventées.</summary>
+    private static void DisguiseTests(ScanEngine engine, Action<string, bool, string> truth)
+    {
+        const string agent = @"C:\Program Files\Application\islass.exe";
+        var fake = CommandLineAnalyzer.Analyze(engine.Rules, agent, $"\"{agent}\" install -s https://agent.microsoftsigner.invalid -t 1", @"C:\Windows\System32\msiexec.exe");
+        truth($"Agent déguisé : faux nom de Windows et faux site de Microsoft ({fake.Score})", fake.Score >= 80 && fake.Findings.Any(f => f.RuleId == "CMD.TYPOSQUAT") &&
+            fake.Findings.Any(f => f.RuleId == "CMD.FAKEHOST"), "bloqué");
+        truth("Sites de Microsoft", CommandLineAnalyzer.FakeMicrosoftSite("outil.exe --url https://login.microsoftonline.com/common") is null &&
+            CommandLineAnalyzer.FakeMicrosoftSite("outil.exe https://www.microsoft.com/fr-fr https://example.com/microsoft") is null &&
+            CommandLineAnalyzer.FakeMicrosoftSite("outil.exe -f C:\\x\\Microsoft.CSharp.dll") is null &&
+            CommandLineAnalyzer.FakeMicrosoftSite("outil.exe https://mise-a-jour.microsoft-support.invalid:8443/x") == "microsoft-support.invalid", "seul le faux est reconnu");
+        truth("Code lu dans le registre", CommandLineAnalyzer.RunsRegistryCode(S("power", "shell -w 1 $x=(gp HKCU:\\Software\\Essai).a;ie", "x $x")) &&
+            !CommandLineAnalyzer.RunsRegistryCode(S("power", "shell -NoProfile -Command \"(Get-Item", "Property 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion').ProductName\"")) &&
+            !CommandLineAnalyzer.RunsRegistryCode(S("power", "shell -Command \"$p=(Get-Item", "Property HKLM:\\SOFTWARE\\Essai).Dossier; Start-Process $p\"")), "exécuté : oui ; simplement lu : non");
+        truth("Variable inventée dans le compte de l'utilisateur", PersistenceAnalyzer.ExpandUserVariables("%TORO% -w 1 %SystemRoot%", n => n == "TORO" ? "C:\\x\\p.exe" : null) == "C:\\x\\p.exe -w 1 %SystemRoot%" &&
+            PersistenceAnalyzer.ExpandUserVariables("%INCONNUE% a", _ => null) == "%INCONNUE% a", "remplacée par sa valeur");
+        truth("Installateur signé qui lance un programme déguisé", ScanEngine.SignedScore(120, true) == 60 && ScanEngine.SignedScore(120, false) <= 45, "alerte, jamais la quarantaine");
+    }
+
     private static void SelfInstallTests(Action<string, bool, string> truth)
     {
         truth("Nom qui imite Windows", PersistenceAnalyzer.IsWindowsLikeName(@"C:\Users\essai\AppData\Roaming\windows.exe") &&

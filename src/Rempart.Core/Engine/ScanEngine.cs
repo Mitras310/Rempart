@@ -1143,9 +1143,11 @@ public sealed class ScanEngine
             {
                 ThreatFinding? gravest = null;
                 ContainerCommand? culprit = null;
+                string? disguise = null;
                 foreach (var command in commands.Commands.Take(200))
                 {
                     var analysis = CommandLineAnalyzer.Analyze(Rules, command.Image, command.CommandLine, MsiexecPath);
+                    disguise ??= analysis.Findings.FirstOrDefault(f => f.RuleId is "CMD.TYPOSQUAT" or "CMD.FAKEHOST")?.Description;
                     var top = analysis.Findings.MaxBy(f => f.Score);
                     if (analysis.Score > 0 && top is not null && (gravest is null || analysis.Score > gravest.Score))
                     {
@@ -1158,6 +1160,14 @@ public sealed class ScanEngine
                 {
                     gravest.Description = $"Commande lancée par l'installateur (action « {culprit.Origin} ») : {gravest.Description}";
                     findings.Add(gravest);
+                }
+
+                // Nom de programme ou adresse qui imite Windows ou Microsoft : la signature du paquet ne l'excuse pas (agent de prise de
+                // contrôle à distance rebaptisé « islass.exe » et relié à « microsoftsigner.net », vu au labo le 18/12).
+                if (disguise is not null)
+                {
+                    findings.Add(new ThreatFinding(DisguisedByInstaller, "Rempart:Trojan/InstallerMasquerade", ThreatCategory.Trojan, 20,
+                        $"L'installateur lance un programme déguisé. {disguise}"));
                 }
 
                 // Programme honnête détourné : l'installateur le lance en lui donnant à lire un fichier de données au nom anodin,
@@ -1255,6 +1265,9 @@ public sealed class ScanEngine
     /// <summary>Règle « programme suspect lancé par l'installateur qui le contient ».</summary>
     private const string LaunchedByInstaller = "ARCHIVE.LAUNCHED";
 
+    /// <summary>Règle « installateur qui lance un programme au nom, ou vers une adresse, imitant Windows ou Microsoft ».</summary>
+    private const string DisguisedByInstaller = "ARCHIVE.DISGUISED";
+
     private void Finalize(ScanResult result, List<ThreatFinding> findings, ScanOptions options, TrustInfo? trust, LocationTrust location)
     {
         result.Trust = trust?.Level ?? TrustLevel.Unknown;
@@ -1345,7 +1358,7 @@ public sealed class ScanEngine
                 break;
             case TrustLevel.Signed:
                 // Paquet signé qui lance aussitôt un programme non signé, jugé malveillant par le modèle : alerte (jamais plus).
-                heuristic = SignedScore(heuristic, findings.Any(f => f.RuleId is LaunchedByInstaller));
+                heuristic = SignedScore(heuristic, findings.Any(f => f.RuleId is LaunchedByInstaller or DisguisedByInstaller));
                 break;
         }
 

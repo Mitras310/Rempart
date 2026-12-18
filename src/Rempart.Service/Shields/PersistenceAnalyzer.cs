@@ -138,6 +138,11 @@ public static class PersistenceAnalyzer
             }
         }
 
+        // Variable créée dans le compte de l'utilisateur (« %TORO% » = chemin de PowerShell) : le service ne la connaît pas, il la lit
+        // dans le registre de ce compte pour voir ce qui serait vraiment lancé.
+        string written = command;
+        command = ExpandUserVariables(command, name => UserVariable(name, change.Location));
+
         // 2. Ce qui sera lancé.
         var (exe, payload) = ExtractTarget(command, change.Kind == PersistenceKind.StartupFile ? change.Location : null);
         string? target = payload ?? exe;
@@ -148,6 +153,11 @@ public static class PersistenceAnalyzer
             // Les logiciels légitimes s'inscrivent avec leur propre programme, rarement via un interpréteur.
             score += 25;
             reasons.Add($"lancement par l'interpréteur {Path.GetFileName(exe)}");
+            if (!written.Equals(command, StringComparison.Ordinal) && !written.Contains(Path.GetFileNameWithoutExtension(exeName), StringComparison.OrdinalIgnoreCase))
+            {
+                score += 30;
+                reasons.Add("interpréteur caché derrière une variable inventée");
+            }
 
             string lower = command.ToLowerInvariant();
             // PowerShell lancé directement… ou relayé par cmd / start : mêmes indices.
@@ -539,6 +549,39 @@ public static class PersistenceAnalyzer
         }
 
         return systemDirs.Any(d => File.Exists(Path.Combine(d, name)));
+    }
+
+    /// <summary>Remplace les variables que Windows ne définit pas lui-même par leur valeur dans le compte de l'utilisateur.</summary>
+    public static string ExpandUserVariables(string command, Func<string, string?> lookup) =>
+        command.Contains('%')
+            ? System.Text.RegularExpressions.Regex.Replace(command, @"%(?<n>[A-Za-z_]\w{0,63})%", m =>
+                Environment.GetEnvironmentVariable(m.Groups["n"].Value) is null && lookup(m.Groups["n"].Value) is { Length: > 0 } value ? value : m.Value)
+            : command;
+
+    /// <summary>Valeur d'une variable d'environnement du compte visé par l'inscription (ou, à défaut, d'un compte ouvert).</summary>
+    private static string? UserVariable(string name, string location)
+    {
+        try
+        {
+            var sid = System.Text.RegularExpressions.Regex.Match(location, @"S-1-5-21-[\d-]+");
+            var sids = sid.Success
+                ? new[] { sid.Value }
+                : Microsoft.Win32.Registry.Users.GetSubKeyNames().Where(s => s.StartsWith("S-1-5-21-", StringComparison.Ordinal) && !s.EndsWith("_Classes", StringComparison.Ordinal)).ToArray();
+            foreach (string s in sids)
+            {
+                using var key = Microsoft.Win32.Registry.Users.OpenSubKey(s + @"\Environment");
+                if (key?.GetValue(name) is string value && value.Length is > 0 and < 4096)
+                {
+                    return value;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException or ObjectDisposedException)
+        {
+            // compte fermé entre-temps
+        }
+
+        return null;
     }
 
     /// <summary>Extension qui ne désigne pas un programme (.tmp, .dat, .log…) ; sans extension : non (Windows ajoute « .exe »).</summary>

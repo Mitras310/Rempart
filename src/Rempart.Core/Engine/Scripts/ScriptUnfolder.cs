@@ -57,6 +57,12 @@ public static partial class ScriptUnfolder
 {
     public const int MaxDepth = 3;
     private const long MaxLiteralChars = 24L * 1024 * 1024;
+
+    /// <summary>Taille maximale du code déplié rendu au reste de l'analyse.</summary>
+    private const int MaxExpandedChars = 32 * 1024 * 1024;
+
+    /// <summary>Longueur écrite pour une longue chaîne déjà écrite une fois en entier.</summary>
+    private const int RepeatedChars = 256;
     private const int MaxLayers = 16;
     private const int MaxPrograms = 4;
     private const int MaxCommands = 24;
@@ -239,6 +245,8 @@ public static partial class ScriptUnfolder
         int ps = Count(lower, "$") > 3 ? 2 : 0;
         ps += lower.Contains("-join") || lower.Contains("new-object") || lower.Contains("$env:") || lower.Contains("[system.") ||
               lower.Contains("invoke-") || lower.Contains("-replace") || lower.Contains("::") ? 2 : 0;
+        // Commandes et comparaisons propres à PowerShell : le mot « function » ne suffit plus à y voir du JavaScript.
+        ps += ps > 0 && PowerShellOnly().IsMatch(lower) ? 2 : 0;
         int vbs = lower.Contains("createobject(") || lower.Contains("dim ") || lower.Contains("end sub") || lower.Contains("end function") ||
                   lower.Contains(" then") ? 3 : 0;
         int js = lower.Contains("var ") || lower.Contains("function") || lower.Contains("activexobject") || lower.Contains("=>") ? 3 : 0;
@@ -252,6 +260,10 @@ public static partial class ScriptUnfolder
 
         return best == js ? ScriptLanguage.JScript : best == vbs ? ScriptLanguage.VBScript : best == ps ? ScriptLanguage.PowerShell : ScriptLanguage.Batch;
     }
+
+    [GeneratedRegex(@"\$\w+\s+-(?:lt|le|gt|ge|eq|ne|band|bxor)\s|\[(?:string|int|byte|char|long)(?:\[\])?\]\s*\$|\b(?:add-type|write-host|write-output|start-process|start-sleep|get-itemproperty|get-content|set-content|out-null)\b",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex PowerShellOnly();
 
     private static int Count(string s, string what)
     {
@@ -267,6 +279,19 @@ public static partial class ScriptUnfolder
     // ------------------------------------------------------------------ Point d'entrée
 
     public static UnfoldResult Unfold(string text, string extension)
+    {
+        try
+        {
+            return UnfoldAll(text, extension);
+        }
+        catch (Exception ex) when (ex is ArgumentException or OutOfMemoryException or RegexMatchTimeoutException or InvalidOperationException or OverflowException or FormatException)
+        {
+            // Script fabriqué pour épuiser l'analyse : jugé sur son texte brut, jamais laissé sans examen.
+            return new UnfoldResult { Language = Detect(text, extension), Normalized = text, Partial = true };
+        }
+    }
+
+    private static UnfoldResult UnfoldAll(string text, string extension)
     {
         var language = Detect(text, extension);
         var result = new UnfoldResult { Language = language };
@@ -445,7 +470,32 @@ public static partial class ScriptUnfolder
             return Ph(Lits.Count - 1);
         }
 
-        public string Expand(string code) => LiteralRef().Replace(code, m => "\"" + Lits[int.Parse(m.Groups[1].ValueSpan, CultureInfo.InvariantCulture)] + "\"");
+        /// <summary>
+        /// Code où chaque repère redevient sa chaîne. Une longue chaîne n'est écrite en entier qu'une fois (ensuite, son début) et
+        /// le tout est plafonné : un texte de 600 Ko construit morceau par morceau et cité 20 000 fois demandait 12 Go de mémoire.
+        /// </summary>
+        public string Expand(string code)
+        {
+            var sb = new StringBuilder((int)Math.Min(code.Length * 2L, MaxExpandedChars));
+            var written = new HashSet<int>();
+            int at = 0;
+            foreach (Match m in LiteralRef().Matches(code))
+            {
+                if (sb.Length >= MaxExpandedChars)
+                {
+                    Run.Result.Partial = true;
+                    return sb.ToString();
+                }
+
+                sb.Append(code, at, m.Index - at).Append('"');
+                at = m.Index + m.Length;
+                int i = int.Parse(m.Groups[1].ValueSpan, CultureInfo.InvariantCulture);
+                string value = Lits[i];
+                sb.Append(value, 0, value.Length <= RepeatedChars || written.Add(i) ? Math.Min(value.Length, MaxExpandedChars) : RepeatedChars).Append('"');
+            }
+
+            return sb.Append(code, at, code.Length - at).ToString();
+        }
     }
 
     [GeneratedRegex(@"\x01(\d+)\x02", RegexOptions.CultureInvariant)]
@@ -538,7 +588,18 @@ public static partial class ScriptUnfolder
             if (derived || depth > 0)
             {
                 CollectCommands(run, value);
-                if (derived && value.Length >= 60 && LooksLikeCode(value))
+                // « powershell "…" » reconstitué : le script écrit dans la commande est déplié à son tour.
+                bool inner = false;
+                if (language != ScriptLanguage.PowerShell && value.Length >= 60 && value.Contains(U("power{~}shell"), StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (string inline in InlinePowerShell(value).Take(2))
+                    {
+                        AddLayer(run, inline, ScriptLanguage.PowerShell, "PowerShell écrit dans une commande", depth);
+                        inner = true;
+                    }
+                }
+
+                if (!inner && derived && value.Length >= 60 && LooksLikeCode(value))
                 {
                     AddLayer(run, value, Guess(value, language), "texte reconstitué", depth);
                 }
@@ -1058,7 +1119,7 @@ public static partial class ScriptUnfolder
 
                 code = t.Regex.Replace(code, m =>
                 {
-                    string? r = ctx.Exhausted ? null : t.Eval(ctx, m);
+                    string? r = ctx.Exhausted || ctx.Run.OutOfTime ? null : t.Eval(ctx, m);
                     if (r is null || r == m.Value)
                     {
                         return m.Value;
@@ -1498,11 +1559,18 @@ public static partial class ScriptUnfolder
             _ => JsAssign.Value
         };
 
+        var own = new HashSet<int>();
         foreach (Match m in assignRegex.Matches(code))
         {
             string name = m.Groups["n"].Value;
             string value = ctx.Get(m, "v");
             bool append = m.Groups["op"].Value == "+=" || m.Groups["self"].Success;
+            if (m.Groups["self"].Success)
+            {
+                // « A = A + "x" » : le A de droite est la valeur d'avant, pas la valeur finale.
+                own.Add(m.Groups["self"].Index);
+            }
+
             literalAssigns[name] = literalAssigns.GetValueOrDefault(name) + 1;
             if (append && values.TryGetValue(name, out var sb))
             {
@@ -1571,7 +1639,7 @@ public static partial class ScriptUnfolder
         string next = useRegex.Replace(code, m =>
         {
             string name = m.Groups["n"].Value;
-            if (!known.TryGetValue(name, out string? value) || ctx.Exhausted)
+            if (!known.TryGetValue(name, out string? value) || ctx.Exhausted || own.Contains(m.Groups["n"].Index))
             {
                 return m.Value;
             }
@@ -1977,7 +2045,9 @@ public static partial class ScriptUnfolder
     {
         string p = Regex.Escape(parameter);
         // Le caractère lu à la position de l'index, ajouté au résultat.
-        var read = Regex.Match(body, @"(?:\+=|\+)\s*(?:\[char\]\s*)?\$" + p + @"\s*(?:\[\s*\$(?<i>\w{1,64})\s*\]|\.\s*(?:substring|chars)\s*\(\s*\$(?<i>\w{1,64})\s*(?:,\s*1\s*)?\))",
+        // La fonction appelée peut être écrite dans une chaîne ou une variable (« $s.'Substring'($i, 1) », « $s.$m.Invoke($i, 1) »).
+        var read = Regex.Match(body, @"(?:\+=|\+)\s*(?:\[char\]\s*)?\$" + p + @"\s*(?:\[\s*\$(?<i>\w{1,64})\s*\]|\.\s*(?:substring|chars|get_chars)\s*\(\s*\$(?<i>\w{1,64})\s*(?:,\s*1\s*)?\)|" +
+            @"\.\s*\(?\s*(?:\$\w{1,64}|\x01\d+\x02|'[^'\r\n]{1,60}'|""[^""\r\n]{1,60}"")\s*\)?\s*(?:\.\s*invoke\s*)?\(\s*\$(?<i>\w{1,64})\s*,\s*1\s*\))",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
         if (!read.Success)
         {
@@ -1985,29 +2055,85 @@ public static partial class ScriptUnfolder
         }
 
         string i = Regex.Escape(read.Groups["i"].Value);
-        int? Number(string? variableOrNumber)
+        // « 5 », « (4+1) », « $pas », « ($pas + 1) » : les variables sont remplacées par le nombre qu'elles reçoivent.
+        int? Number(string expression) => Arithmetic(Regex.Replace(expression, @"\$(?<v>\w{1,64})", m =>
         {
-            if (variableOrNumber is null)
+            var assigned = Regex.Match(body, @"\$" + Regex.Escape(m.Groups["v"].Value) + @"\s*=\s*(?<n>\d{1,4})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+            return assigned.Success ? assigned.Groups["n"].Value : "?";
+        }, RegexOptions.CultureInvariant, RegexBudget));
+
+        var step = Regex.Match(body, @"\$" + i + @"\s*(?:\+=|=\s*\$" + i + @"\s*\+)\s*(?<e>[\d($][\w \t$+*()-]{0,60})",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+        var start = Regex.Match(body, @"\$" + i + @"\s*=\s*(?<e>(?!\$" + i + @"\b)[\d($][\w \t$+*()-]{0,60})",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+        int? by = step.Success ? Number(step.Groups["e"].Value) : null;
+        int? from = start.Success ? Number(start.Groups["e"].Value) : null;
+        return by is >= 2 and <= 64 && from is >= 0 and <= 4096 ? (from.Value, by.Value) : null;
+    }
+
+    /// <summary>Résultat de l'opération en chiffres qui commence le texte (« 5 », « (4+1) », « 2*3-1 ») ; null si ce n'en est pas une.</summary>
+    public static int? Arithmetic(string text)
+    {
+        int at = 0;
+        char Next()
+        {
+            while (at < text.Length && text[at] is ' ' or '\t')
             {
-                return null;
+                at++;
             }
 
-            if (int.TryParse(variableOrNumber, NumberStyles.None, CultureInfo.InvariantCulture, out int n))
-            {
-                return n;
-            }
-
-            var assigned = Regex.Match(body, @"\$" + Regex.Escape(variableOrNumber) + @"\s*=\s*(?<n>\d{1,4})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
-            return assigned.Success ? int.Parse(assigned.Groups["n"].Value, CultureInfo.InvariantCulture) : null;
+            return at < text.Length ? text[at] : '\0';
         }
 
-        var step = Regex.Match(body, @"\$" + i + @"\s*(?:\+=|=\s*\$" + i + @"\s*\+)\s*(?:(?<n>\d{1,3})\b|\$(?<v>\w{1,64}))",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
-        var start = Regex.Match(body, @"\$" + i + @"\s*=\s*(?:(?<n>\d{1,4})\b|\$(?<v>(?!" + i + @"\b)\w{1,64})\s*(?:[;})\r\n]|$))",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
-        int? by = step.Success ? Number(step.Groups["n"].Success ? step.Groups["n"].Value : step.Groups["v"].Value) : null;
-        int? from = start.Success ? Number(start.Groups["n"].Success ? start.Groups["n"].Value : start.Groups["v"].Value) : null;
-        return by is >= 2 and <= 64 && from is >= 0 and <= 4096 ? (from.Value, by.Value) : null;
+        long? Value()
+        {
+            if (Next() == '(')
+            {
+                at++;
+                long? inner = Sum();
+                if (inner is null || Next() != ')')
+                {
+                    return null;
+                }
+
+                at++;
+                return inner;
+            }
+
+            int first = at;
+            while (at < text.Length && at - first < 6 && char.IsAsciiDigit(text[at]))
+            {
+                at++;
+            }
+
+            return at > first ? long.Parse(text.AsSpan(first, at - first), CultureInfo.InvariantCulture) : null;
+        }
+
+        long? Product()
+        {
+            long? v = Value();
+            while (v is not null && Next() == '*')
+            {
+                at++;
+                v = Value() is { } r && Math.Abs(v.Value) < 1_000_000 ? v * r : null;
+            }
+
+            return v;
+        }
+
+        long? Sum()
+        {
+            long? v = Product();
+            while (v is not null && Next() is '+' or '-')
+            {
+                bool minus = text[at++] == '-';
+                v = Product() is { } r ? minus ? v - r : v + r : null;
+            }
+
+            return v;
+        }
+
+        return Sum() is { } total and >= 0 and <= 1_000_000 ? (int)total : null;
     }
 
     /// <summary>Texte gardé : un caractère sur <paramref name="step"/> à partir de <paramref name="start"/>.</summary>
@@ -2104,8 +2230,26 @@ public static partial class ScriptUnfolder
         "number_of_processors", "cmdcmdline", "psmodulepath", "onedrive", "logonserver", "sessionname"
     };
 
-    [GeneratedRegex(@"%(?<n>[^%\s:=""]{1,64})(?::(?:~(?<s>-?\d+)(?:,(?<l>-?\d+))?|(?<from>[^=%]*)=(?<to>[^%]*)))?%", RegexOptions.CultureInvariant)]
+    /// <summary>
+    /// Variable d'un fichier batch. Comme dans l'interpréteur de Windows : « %% » est un signe %, « %1 », « %* » et « %~dp0 » sont
+    /// des arguments, et tout le reste, jusqu'au % suivant, est un nom (espaces, accents et émojis compris : les camoufleurs en
+    /// glissent des milliers, jamais définis, entre les lettres des commandes).
+    /// </summary>
+    [GeneratedRegex(@"%%|%(?![\d~*])(?<n>[^%:=""\r\n]{1,400})(?::(?:~(?<s>-?\d+)(?:,(?<l>-?\d+))?|(?<from>[^=%]*)=(?<to>[^%]*)))?%", RegexOptions.CultureInvariant)]
     private static partial Regex BatchVariable();
+
+    /// <summary>Valeurs identiques sur tous les PC : des lettres en sont tirées pour écrire une commande (« %public:~4,1% » = s).</summary>
+    private static readonly Dictionary<string, string> KnownEnvironment = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["public"] = @"C:\Users\Public", ["programdata"] = @"C:\ProgramData", ["allusersprofile"] = @"C:\ProgramData", ["systemdrive"] = "C:",
+        ["systemroot"] = @"C:\WINDOWS", ["windir"] = @"C:\WINDOWS", ["comspec"] = @"C:\WINDOWS\system32\cmd.exe", ["os"] = "Windows_NT",
+        ["programfiles"] = @"C:\Program Files", ["programfiles(x86)"] = @"C:\Program Files (x86)", ["commonprogramfiles"] = @"C:\Program Files\Common Files",
+        ["homedrive"] = "C:", ["pathext"] = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
+    };
+
+    /// <summary>« set "nom=valeur" » au milieu d'une ligne (après &amp;, une parenthèse, do ou else).</summary>
+    [GeneratedRegex(@"(?:[&|(;]|\bdo\b|\belse\b)[\s@(]*set\s+""(?<n>[^=""]{1,400})=(?<v>[^""]*)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BatchInnerSet();
 
     [GeneratedRegex(@"^\s*@?set\s+(?!/p)(?<arith>/a\s+)?(?:""(?<n>[^=""]+)=(?<v>[^""]*)""|(?<n>[^=\s""]+)=(?<v>[^\r\n]*))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BatchSet();
@@ -2150,6 +2294,12 @@ public static partial class ScriptUnfolder
             else if (!value.Equals(line, StringComparison.Ordinal) && changedLines.Count < 2000)
             {
                 changedLines.Add(value);
+            }
+
+            // Définitions plus loin dans la ligne : elles servent aux lignes suivantes (Windows développe une ligne entière d'un coup).
+            foreach (Match inner in BatchInnerSet().Matches(value.Length > 100_000 ? value[..100_000] : value))
+            {
+                vars[inner.Groups["n"].Value] = inner.Groups["v"].Value;
             }
 
             expanded.Append(value).Append('\n');
@@ -2296,7 +2446,7 @@ public static partial class ScriptUnfolder
         return regex.Replace(line, m =>
         {
             string name = m.Groups["n"].Value;
-            if (char.IsAsciiDigit(name[0]) || name[0] == '~' || name[0] == '*')
+            if (name.Length == 0 || char.IsAsciiDigit(name[0]) || name[0] == '~' || name[0] == '*')
             {
                 return m.Value;
             }
@@ -2308,12 +2458,17 @@ public static partial class ScriptUnfolder
             {
                 if (EnvironmentNames.Contains(name))
                 {
-                    return m.Value;
+                    if (!m.Groups["s"].Success || !KnownEnvironment.TryGetValue(name, out value))
+                    {
+                        return m.Value;
+                    }
                 }
-
-                // Variable jamais définie : Batch la remplace par un texte vide.
-                run.BatchExpansions += inWord ? 1 : 0;
-                return "";
+                else
+                {
+                    // Variable jamais définie : Batch la remplace par un texte vide.
+                    run.BatchExpansions += inWord ? 1 : 0;
+                    return "";
+                }
             }
 
             run.BatchExpansions += m.Groups["s"].Success || (m.Groups["from"].Success && m.Groups["from"].Value.Length > 0) ||

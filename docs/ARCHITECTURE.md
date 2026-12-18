@@ -177,6 +177,25 @@
     rangées à côté sous un nom de System32 qui partent.
   * *Fil d'attaque* : un programme qui agit avant que sa ligne de commande soit lue est jugé seul ; ses gestes ne sont plus
     attribués au script qui l'a lancé.
+* **Ajouts du 18/12 au soir** (défauts vus sur un lot neuf) :
+  * *Très gros scripts* : une chaîne bâtie par milliers de morceaux (« A = A + "x" ») était recopiée à chaque étape et pouvait
+    épuiser la mémoire ; l'analyse n'aboutissait alors jamais. Le code déplié est plafonné (32 Mo, une longue chaîne n'est écrite
+    en entier qu'une fois) et un script qui fait échouer le dépliage est jugé sur son texte brut.
+  * *Batch* : noms de variables avec espaces, accents ou émojis (jusqu'à 400 caractères), lettres tirées de valeurs connues de
+    Windows (`%public:~4,1%`), définitions au milieu d'une ligne.
+  * *Décodeurs PowerShell* « un caractère sur N » : pas écrit comme un calcul, fonction appelée par un nom entre guillemets ou
+    dans une variable ; une commande PowerShell reconstituée par un VBScript, ou lancée dans le bac à sable, est dépliée à son tour.
+  * *Avis nouveaux* : image ou document recopié en programme puis lancé (85), sites nommés seulement dans un contenu encodé et
+    dont le script lance ce qu'il télécharge (60 à 75), au moins 40 calculs qui s'annulent ou commandes sans effet (70), code
+    demandé à une chaîne de blocs par des adresses brouillées (85 ; le bac à sable répond au format attendu), pages d'attaque
+    contre les navigateurs (80).
+  * *Commandes* : fichier téléchargé droit dans le dossier Démarrage (85), archive décompressée dans Public sans fenêtre (60),
+    code lu dans le registre puis exécuté (80), site au nom trompeur (« microsoftsigner », 45), noms voisins de ceux de Windows
+    complétés (« islass.exe », 70).
+  * *Installateurs* : programme lancé sous un faux nom de Windows ou vers un faux site de Microsoft (`ARCHIVE.DISGUISED`) ; comme
+    pour `ARCHIVE.LAUNCHED`, un paquet signé monte alors jusqu'à 60 (alerte, jamais la quarantaine).
+  * *Démarrage* : une variable inventée dans le compte de l'utilisateur (« %TORO% » = chemin de PowerShell) est remplacée par sa
+    valeur avant le jugement.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
@@ -250,10 +269,12 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   commande : Vigilance retient alors la plus récente archive venue d'Internet du dossier d'extraction. Les scripts Python ou
   AutoIt sont suivis et analysés par les règles, pas encore dépliés ni lus comme les scripts Windows.
 * **Scripts** : le décodeur « un caractère sur N » ne reconnaît que les fonctions dont le départ et le pas sont des nombres
-  écrits dans la fonction ; un contenu chiffré transporté par un script est jugé sur le geste (décoder, enregistrer,
+  écrits dans la fonction (calculs simples compris) ; un contenu chiffré transporté par un script est jugé sur le geste (décoder, enregistrer,
   lancer), jamais lu.
 * **Scripts Node et web** : le faux Node et la fausse page imitent les modules et les objets courants, pas tous ; un script qui
   exige un module rare ou une vraie page peut ne rien montrer.
+* **Outils de prise de contrôle à distance signés** : un outil peu connu, installé sous un nom ordinaire et relié à un site
+  ordinaire, ressemble à un vrai logiciel de dépannage ; seul son déguisement est reconnu.
 * **Faux composants de Windows** : le virus est retiré, mais un code déjà injecté dans un programme de Windows en marche
   (l'Explorateur, par exemple) y reste jusqu'au redémarrage du PC.
 * **Bac à sable des scripts** : seul JavaScript (JScript, Node, page web) est exécuté ; VBScript et PowerShell sont dépliés, pas exécutés. Un

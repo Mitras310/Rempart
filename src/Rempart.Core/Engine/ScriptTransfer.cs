@@ -76,6 +76,15 @@ public static partial class ScriptTransfer
                 bool ran = RunsSomething().IsMatch(t);
                 bool rawIp = RawIp().IsMatch(t);
                 bool cmdlet = DefinesFunctions().IsMatch(t);
+
+                // Fichier rangé directement dans le dossier Démarrage : lancé à chaque ouverture de session, sans rien demander.
+                // Un logiciel honnête y met un raccourci vers son programme installé, jamais un fichier venu d'Internet.
+                if (StartupDestination(t) is { } startup)
+                {
+                    return new ToolHit("Script.DownloadStartup", ThreatCategory.Downloader, fromFile || cmdlet ? 60 : 85,
+                        $"Télécharge un fichier directement dans le dossier Démarrage de Windows ({Short(startup)}) : il serait lancé à chaque ouverture de session.", startup);
+                }
+
                 if (exec && ran && rawIp && !fromFile)
                 {
                     return new ToolHit("Script.DownloadRun", ThreatCategory.Downloader, 85,
@@ -98,6 +107,14 @@ public static partial class ScriptTransfer
                     };
                     return new ToolHit("Script.DownloadRun", ThreatCategory.Downloader, 55 + (hidden ? 10 : 0) + (erased ? 5 : 0),
                         $"Télécharge un programme ou un script ({Short(destination!)}) puis le lance{how}.", destination);
+                }
+
+                // Archive téléchargée sans fenêtre dans le dossier Public puis décompressée : dépôt d'un chargeur.
+                if (!fromFile && !cmdlet && destination is not null && Flat(destination).Contains(@"\users\public\", StringComparison.OrdinalIgnoreCase) &&
+                    HiddenWindow().IsMatch(t) && Unpacks().IsMatch(t))
+                {
+                    return new ToolHit("Script.DownloadUnpack", ThreatCategory.Downloader, 60,
+                        $"Télécharge une archive dans le dossier Public ({Short(destination)}) puis la décompresse, sans fenêtre.", destination);
                 }
 
                 int score = 25 + (exec ? 12 : 0) + (ran ? 7 : 0) + (rawIp ? 5 : 0);
@@ -136,6 +153,29 @@ public static partial class ScriptTransfer
 
     private static string Short(string s) => s.Length <= 120 ? s : s[..120] + "…";
 
+    private static string U(string masked) => masked.Replace("{~}", "", StringComparison.Ordinal);
+
+    /// <summary>Chemin sans barres doublées ni barres obliques (« Users\\Public » = « Users\Public »).</summary>
+    private static string Flat(string path) => SlashRun().Replace(path.Replace('/', '\\'), "\\");
+
+    private static readonly string StartupFolder = U("\\programs\\start{~}up");
+
+    /// <summary>Premier fichier téléchargé que le script range dans un dossier Démarrage, ou null.</summary>
+    internal static string? StartupDestination(string text)
+    {
+        var targets = DownloadFile().Matches(text).Concat(OutFile().Matches(text)).Concat(BitsDestination().Matches(text)).Concat(WriteLocal().Matches(text));
+        foreach (Match m in targets.Take(60))
+        {
+            string target = Flat(m.Groups[1].Value.Replace("\\\"", "", StringComparison.Ordinal).Trim('"', '\'', ' ', ';'));
+            if (target.Contains(StartupFolder, StringComparison.OrdinalIgnoreCase) || SpecialStartup().IsMatch(target))
+            {
+                return target;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Le fichier téléchargé est-il effacé plus loin dans la même commande (Remove-Item, del…) ?</summary>
     private static bool Erases(string text, string destination)
     {
@@ -167,6 +207,16 @@ public static partial class ScriptTransfer
     }
 
     private const RegexOptions Opt = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+    [GeneratedRegex(@"\\{2,}", Opt, Timeout)]
+    private static partial Regex SlashRun();
+
+    [GeneratedRegex(@"GetFolderPath\(\s*[""']?(?:Common)?Startup|SpecialFolders\(\s*[""'](?:AllUsers)?Startup|shell:(?:common )?startup", Opt, Timeout)]
+    private static partial Regex SpecialStartup();
+
+    [GeneratedRegex(@"\bExpand-Archive\b|ExtractToDirectory|\btar(?:\.exe)?\s+-?[a-z]*x|\.CopyHere\b", Opt, Timeout)]
+    private static partial Regex Unpacks();
+
     private const int Timeout = 250;
 
     [GeneratedRegex(@"(?:msxml2\.(?:server)?xmlhttp|microsoft\.xmlhttp|winhttp\.winhttprequest)", Opt, Timeout)]

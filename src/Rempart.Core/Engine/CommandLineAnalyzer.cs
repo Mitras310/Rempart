@@ -66,8 +66,69 @@ public static partial class CommandLineAnalyzer
         "scvhost.exe", "svch0st.exe", "svhost.exe", "svchosts.exe", "svchost32.exe", "svcchost.exe", "lsas.exe", "lsasss.exe",
         "isass.exe", "lssas.exe", "csrrs.exe", "crss.exe", "expl0rer.exe", "explorer32.exe", "explore.exe", "winlogin.exe",
         "rundl32.exe", "rundll.exe", "spoolsvc.exe", "taskhost32.exe", "dllhst.exe", "smsss.exe", "wininit32.exe",
-        "winlog0n.exe", "taskmgr32.exe", "iexplorer.exe", "chrome32.exe", "csrsss.exe"
+        "winlog0n.exe", "taskmgr32.exe", "iexplorer.exe", "chrome32.exe", "csrsss.exe",
+        "islass.exe", "ilsass.exe", "lsaas.exe", "lsasse.exe", "lsass32.exe", "svchostt.exe", "svchots.exe", "svch0sts.exe", "scvhosts.exe",
+        "winlogom.exe", "wininlt.exe", "runtlmebroker.exe", "runtimebrokers.exe", "conhosts.exe", "dllhosts.exe", "rundll31.exe", "spoolsvv.exe"
     };
+
+    private static string U(string masked) => masked.Replace("{~}", "", StringComparison.Ordinal);
+
+    [GeneratedRegex(@"://(?:[^/\s""'@]{1,200}@)?(?:[a-z0-9-]{1,63}\.){0,6}(?<site>[a-z0-9-]{1,63}\.[a-z]{2,24})(?=[:/\s""'?&]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ContactedSite();
+
+    /// <summary>Vrais sites de Microsoft dont le nom contient « microsoft » (autre que microsoft.com lui-même).</summary>
+    private static readonly HashSet<string> MicrosoftSites = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "microsoftonline.com", "microsoftonline-p.com", "microsoftonline.us", "microsoftonline.de", "microsoftonline.cn", "microsoftedge.com",
+        "microsoftedgeinsider.com", "microsoftstore.com", "microsoftstream.com", "microsoftcasualgames.com", "microsoftpersonalcontent.com",
+        "microsofttranslator.com", "microsoft365.com", "microsoftazuread-sso.com", "microsoft-ppe.com", "microsoft-int.com", "microsoftcrmportals.com",
+        "microsoftusercontent.com", "microsoftcloud.com", "microsoftcommunity.com", "microsoftready.com", "microsoftadvertising.com",
+        "microsoftvolumelicensing.com", "microsoftaccountguard.com", "microsoftevents.com", "microsoftpartnercommunity.com", "microsofticm.com",
+        "microsoftalumni.com", "microsofthouse.com", "microsoftbookings.com", "microsoftmetrics.com", "microsoftdynamics.com", "microsoftdynamics.us"
+    };
+
+    /// <summary>Site contacté par la commande dont le nom imite Microsoft (« agent.microsoftsigner.net ») sans lui appartenir, ou null.</summary>
+    public static string? FakeMicrosoftSite(string commandLine)
+    {
+        if (!commandLine.Contains("microsoft", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        foreach (Match m in ContactedSite().Matches(commandLine))
+        {
+            string site = m.Groups["site"].Value;
+            string name = site[..site.IndexOf('.')];
+            if (name.Contains("microsoft", StringComparison.OrdinalIgnoreCase) && !name.Equals("microsoft", StringComparison.OrdinalIgnoreCase) && !MicrosoftSites.Contains(site))
+            {
+                return site;
+            }
+        }
+
+        return null;
+    }
+
+    private static readonly Regex ReadsRegistry = new(U(@"(?:get-item{~}property(?:value)?|\bgpv?\b|getval{~}ue\s*\(|reg{~}read)[^;|\r\n]{0,240}?(?:\bhk(?:cu|lm|u)\b|hkey_|registry::)"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    /// <summary>Texte d'une variable exécuté comme du code : iex, bloc de script, ou donné à un second PowerShell (« %X% ($code) »).</summary>
+    private static readonly Regex RunsVariable = new(
+        U(@"\b(?:i{~}ex|invoke-ex{~}pression)\b|\[script{~}block\]|frombase64{~}string|\s-e(?:c|n|nc\w{0,12})?\s+\(?\$\w|(?:%\w{1,64}%|\b(?:power{~}shell|pwsh)(?:\.exe)?)[""']?\s+(?:-\w+\s+(?:\w+\s+)?){0,6}\(?\s*\$\w{1,64}\b(?!\s*=)"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    /// <summary>La commande va-t-elle chercher son code dans le registre de Windows pour l'exécuter (virus « sans fichier ») ?</summary>
+    public static bool RunsRegistryCode(string commandLine)
+    {
+        try
+        {
+            string cmd = commandLine.Length > 32_000 ? commandLine[..32_000] : commandLine;
+            return ReadsRegistry.IsMatch(cmd) && RunsVariable.IsMatch(cmd);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
 
     [GeneratedRegex(@"(?:^|\s)[-/–—―]e(?:c|n|nc|nco|ncod|ncode|ncoded|ncodedc|ncodedco|ncodedcom|ncodedcomm|ncodedcomma|ncodedcomman|ncodedcommand)?\s+[""']?([A-Za-z0-9+/=]{8,})",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -211,6 +272,19 @@ public static partial class CommandLineAnalyzer
         {
             Add("TYPOSQUAT", "Rempart:Trojan/Masquerade.Typosquat", ThreatCategory.Trojan, 70,
                 $"Nom de processus imitant un processus Windows ({image}).");
+        }
+
+        // Programme envoyé vers un site au nom trompeur (« agent.microsoftsigner.net »). Un navigateur, lui, ouvre ce que veut l'utilisateur.
+        if (!Browsers.Contains(image) && FakeMicrosoftSite(cmd) is { } fake)
+        {
+            Add("FAKEHOST", "Rempart:Trojan/Masquerade.MicrosoftSite", ThreatCategory.Trojan, 45,
+                $"La commande contacte « {fake} », un site dont le nom imite Microsoft sans lui appartenir.");
+        }
+
+        if (RunsRegistryCode(cmd))
+        {
+            Add("REGISTRYCODE", "Rempart:Behavior/RegistryCode", ThreatCategory.Trojan, 80,
+                "La commande lit du code caché dans le registre de Windows puis l'exécute : virus « sans fichier ».");
         }
 
         // Faux dossier système (« C:\Windows \System32 ») : Windows le prend pour le vrai et élève sans demander.

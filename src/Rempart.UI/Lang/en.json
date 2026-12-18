@@ -2797,5 +2797,18 @@
   "copie de « {0} », un programme venu d'Internet qui s'est installé tout seul": "copy of “{0}”, a program from the Internet that installed itself",
   "nom choisi pour ressembler à Windows": "name chosen to look like Windows",
   "inscrit plusieurs fois": "registered several times",
-  "Lancé par « {0} »": "Started by “{0}”"
+  "Lancé par « {0} »": "Started by “{0}”",
+  "L'installateur lance un programme déguisé. {0}": "The installer runs a disguised program. {0}",
+  "La commande contacte « {0} », un site dont le nom imite Microsoft sans lui appartenir.": "The command contacts “{0}”, a site whose name imitates Microsoft without belonging to it.",
+  "La commande lit du code caché dans le registre de Windows puis l'exécute : virus « sans fichier ».": "The command reads code hidden in the Windows registry, then runs it: “fileless” virus.",
+  "Page d'un kit d'attaque contre les navigateurs et les téléphones.": "Page from an attack kit aimed at browsers and phones.",
+  "Page ou script qui attaque le moteur du navigateur pour prendre le contrôle de l'appareil.": "Page or script that attacks the browser engine to take control of the device.",
+  "Télécharge un fichier directement dans le dossier Démarrage de Windows ({0}) : il serait lancé à chaque ouverture de session.": "Downloads a file straight into the Windows Startup folder ({0}): it would run at every sign-in.",
+  "Télécharge une archive dans le dossier Public ({0}) puis la décompresse, sans fenêtre.": "Downloads an archive into the Public folder ({0}), then unpacks it, with no window.",
+  "cache les adresses des sites d'où il télécharge ce qu'il lance": "hides the addresses of the sites it downloads from before running the result",
+  "code noyé sous des calculs et des commandes qui ne servent à rien": "code buried under calculations and commands that do nothing",
+  "interpréteur caché derrière une variable inventée": "interpreter hidden behind a made-up variable",
+  "transforme une image ou un document en programme": "turns an image or a document into a program",
+  "transforme une image ou un document en programme, puis le lance": "turns an image or a document into a program, then runs it",
+  "va chercher son code dans une chaîne de blocs (cryptomonnaie), par des adresses cachées": "fetches its code from a blockchain (cryptocurrency), through hidden addresses"
 }

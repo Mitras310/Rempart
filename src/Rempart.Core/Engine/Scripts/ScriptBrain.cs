@@ -241,6 +241,12 @@ public static class ScriptBrain
             {
                 revealed.Append('\n').Append(code.ToLowerInvariant());
             }
+
+            // Commandes PowerShell lancées par le script : leur code, souvent camouflé à son tour, est déplié.
+            foreach (string inline in emulation.Commands.Take(8).SelectMany(ScriptUnfolder.InlinePowerShell).Take(4))
+            {
+                revealed.Append('\n').Append(ScriptUnfolder.Unfold(inline, ".ps1").Normalized.ToLowerInvariant());
+            }
         }
 
         string revealedText = revealed.ToString();
@@ -253,7 +259,10 @@ public static class ScriptBrain
         var context = new Context(Math.Max(LongestBase64Run(text), unfold.Steps > 0 ? LongestBase64Run(unfold.Normalized) : 0),
             TargetsUserFolder(raw) || TargetsUserFolder(revealedText),
             extension.Equals(".hta", StringComparison.OrdinalIgnoreCase), text.Length,
-            extension.Equals(".hta", StringComparison.OrdinalIgnoreCase) && ScriptUnfolder.HtaLoadsRemoteScript(text));
+            extension.Equals(".hta", StringComparison.OrdinalIgnoreCase) && ScriptUnfolder.HtaLoadsRemoteScript(text))
+        {
+            Disguise = DisguisedProgram(raw + "\n" + revealedText), HiddenHosts = HiddenHosts(raw, unfold), Junk = UselessSteps(text) >= ManyUselessSteps
+        };
         return new ScriptOpinion
         {
             Unfold = unfold,
@@ -268,7 +277,147 @@ public static class ScriptBrain
     private static readonly string[] FakePcMarks = { "desktop-7q2m4kd", "7q2m4kd", "1784342095", "optiplex", "windows 11 pro", "3c:7c:3f:12:9a:4e" };
 
     /// <summary>Repères du texte entier : plus gros contenu Base64 transporté, dossier de l'utilisateur visé.</summary>
-    private readonly record struct Context(int Base64Run, bool UserFolder, bool Hta, int Length, bool RemoteScript);
+    private readonly record struct Context(int Base64Run, bool UserFolder, bool Hta, int Length, bool RemoteScript)
+    {
+        /// <summary>Image ou document recopié sous un nom de programme (et lancé ensuite, ou non).</summary>
+        public (string Name, bool Started)? Disguise { get; init; }
+
+        /// <summary>Nombre de sites dont l'adresse n'apparaît que dans un texte encodé.</summary>
+        public int HiddenHosts { get; init; }
+
+        /// <summary>Script noyé sous des calculs et des commandes qui ne servent à rien.</summary>
+        public bool Junk { get; init; }
+    }
+
+    private const string PictureOrDocument = @"\.(?:jpe?g|png|gif|bmp|webp|ico|svg|pdf|docx?|xlsx?|pptx?|mp[34]|avi|mov|wav)";
+    private const string ProgramName = @"\.(?:exe|dll|scr|com|cpl|pif|bat|cmd|ps1|vbs|js|hta)";
+
+    /// <summary>« cp photo.jpg $env:temp\RuntimeBroker.exe », « CopyFile "a.png", "b.dll" » : un programme voyageait sous l'apparence d'une image.</summary>
+    private static readonly Regex[] PictureToProgram =
+    {
+        new(@"(?:^|[;&|{(])\s*@?(?:copy(?:-item)?|cpi?|move(?:-item)?|mv|mi|ren|rename(?:-item)?|rni)\s[^;&|\r\n]{0,400}?" + PictureOrDocument +
+            @"[""']?\s+(?:-(?:dest(?:ination)?|newname)\s+)?[""']?(?<dst>[^;&|\r\n""']{1,260}?" + ProgramName + @")(?![\w.])",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(1)),
+        new(@"\.(?:copyfile|movefile)\s*\(?\s*""[^""\r\n]{0,260}" + PictureOrDocument + @"""\s*,\s*""(?<dst>[^""\r\n]{1,260}?" + ProgramName + @")""",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
+    };
+
+    /// <summary>Programme tiré d'une image ou d'un document par simple recopie, et son lancement par le même script ; null sinon.</summary>
+    internal static (string Name, bool Started)? DisguisedProgram(string lowerText)
+    {
+        try
+        {
+            string text = lowerText.Length > 4_000_000 ? lowerText[..4_000_000] : lowerText;
+            foreach (var regex in PictureToProgram)
+            {
+                foreach (Match m in regex.Matches(text))
+                {
+                    string target = m.Groups["dst"].Value;
+                    string name = target[(target.LastIndexOfAny(new[] { '\\', '/' }) + 1)..].Trim();
+                    if (name.Length < 5)
+                    {
+                        continue;
+                    }
+
+                    int after = text.IndexOf(name, m.Index + m.Length, StringComparison.OrdinalIgnoreCase);
+                    return (name, after >= 0);
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // texte trop tortueux
+        }
+
+        return null;
+    }
+
+    private static readonly Regex WebHost = new(@"https?:\\?/\\?/(?<h>[a-z0-9][a-z0-9.-]{2,252}\.[a-z0-9]{2,24})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>Adresses qui ne sont pas des sites visités mais des noms d'espaces XML (images et documents encodés).</summary>
+    private static readonly string[] Namespaces = { "w3.org", "schemas.", "purl.org", "adobe.com", "openxmlformats.org", "microsoft.com", "xmlsoap.org" };
+
+    /// <summary>Mot principal d'une adresse : « publicnode » dans ethereum-rpc.publicnode.com.</summary>
+    private static string MainWord(string host) => host.Split('.').SkipLast(1).MaxBy(p => p.Length) ?? host;
+
+    /// <summary>Nombre de sites que le script ne nomme que dans un contenu encodé (Base64, hexadécimal) ou reconstitué.</summary>
+    private static int HiddenHosts(string lowerText, UnfoldResult unfold)
+    {
+        var hosts = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            var decoded = unfold.Layers.Where(l => l.How.Contains(ScriptUnfolder.TBase64, StringComparison.Ordinal) || l.How.Contains(ScriptUnfolder.THex, StringComparison.Ordinal))
+                .Select(l => l.Text);
+            foreach (string text in unfold.Steps > 0 ? decoded.Prepend(unfold.Normalized) : decoded)
+            {
+                foreach (Match m in WebHost.Matches(text.Length > 1_000_000 ? text[..1_000_000] : text))
+                {
+                    string host = m.Groups["h"].Value.ToLowerInvariant();
+                    if (!Namespaces.Any(n => host.Contains(n, StringComparison.Ordinal)) && !lowerText.Contains(MainWord(host), StringComparison.Ordinal))
+                    {
+                        hosts.Add(host);
+                    }
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // compté jusque-là
+        }
+
+        return hosts.Count;
+    }
+
+    /// <summary>« + 1415L - 1415L » : calcul qui s'annule, ajouté en masse par les camoufleurs pour noyer les vrais nombres.</summary>
+    private static readonly Regex Cancelled = new(@"\+\s*(?<n>\d{1,9})L?[\s)]*-\s*\k<n>L?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>« [void](0) », « 1..3 | Out-Null », « [Math]::Max(586, 16) » : commande sans aucun effet.</summary>
+    private static readonly Regex NoEffect = new(@"\[void\]\s*\(+\s*\d+\s*\)|(?<![\w$.""'])\d+(?:\s*\.\.\s*\d+)?\s*\|\s*out-null|\[math\]::[a-z]{3,5}\(\s*-?\d+\s*(?:,\s*-?\d+\s*)?\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>Au-delà, ce n'est plus une maladresse : le code utile est noyé exprès.</summary>
+    private const int ManyUselessSteps = 40;
+
+    /// <summary>Nombre de calculs qui s'annulent et de commandes sans effet écrits dans le script.</summary>
+    internal static int UselessSteps(string text)
+    {
+        string t = text.Length > 2_000_000 ? text[..2_000_000] : text;
+        try
+        {
+            return Cancelled.Count(t) + NoEffect.Count(t);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>Question posée à un nœud public de chaîne de blocs (Ethereum, BNB, Solana…).</summary>
+    private static readonly Regex ChainCall = new(@"""method""\s*:\s*""(?:eth_\w+|getTransaction|getSignaturesForAddress|getAccountInfo)""", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Le script s'est-il connecté à un site dont il n'écrit le nom nulle part ? Ni l'adresse, ni même le mot principal du nom
+    /// (« publicnode » dans ethereum-rpc.publicnode.com) : l'adresse était chiffrée dans le fichier.
+    /// </summary>
+    internal static bool HidesItsAddresses(string text, IEnumerable<string> urls)
+    {
+        foreach (string url in urls.Take(40))
+        {
+            if (url.Contains(ScriptEmulator.ReceivedMark, StringComparison.Ordinal) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                uri.Host.Length < 4 || uri.IsLoopback || !uri.Host.Contains('.'))
+            {
+                continue;
+            }
+
+            string main = uri.HostNameType == UriHostNameType.Dns ? MainWord(uri.Host) : uri.Host;
+            if (main.Length >= 4 && !text.Contains(main, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Taille sous laquelle une page HTA n'a rien d'une application : quelques lignes, juste un geste.</summary>
     private const int TinyHtaChars = 4096;
@@ -313,9 +462,16 @@ public static class ScriptBrain
             obfuscated = false;
         }
 
+        // Adresses absentes du texte du script : camouflage, quelle que soit la façon dont les noms sont brouillés.
+        obfuscated |= HidesItsAddresses(text, ev.Urls);
         bool describesPc = ev.Report.Events.Any(e => e.Kind is "send" or "fetch" &&
             FakePcMarks.Any(m => (e.Detail + " " + e.Text).Contains(m, StringComparison.OrdinalIgnoreCase)));
         bool online = ev.Urls.Count > 0;
+        if (obfuscated && ev.Report.Events.Any(e => e.Kind == "send" && e.Text is { } asked && ChainCall.IsMatch(asked)))
+        {
+            Consider(85, "Rempart:Script/EtherHiding", "va chercher son code dans une chaîne de blocs (cryptomonnaie), par des adresses cachées", ThreatCategory.Downloader);
+        }
+
         var saved = ev.Files.Select(f => Path.GetFileName(f.Path)).Where(n => n.Length > 2).ToList();
 
         if (ev.Clipboard.Any(c => PastedCommand.IsMatch(c)))
@@ -532,6 +688,22 @@ public static class ScriptBrain
             {
                 Consider(40, "Rempart:Script/Hta.Dropper", "page HTA de quelques lignes qui écrit des fichiers ou lance des commandes", ThreatCategory.Script);
             }
+        }
+
+        if (context.Disguise is { } disguise)
+        {
+            Consider(disguise.Started ? 85 : 60, "Rempart:Script/DisguisedProgram",
+                disguise.Started ? "transforme une image ou un document en programme, puis le lance" : "transforme une image ou un document en programme", ThreatCategory.Dropper);
+        }
+
+        if (context.HiddenHosts > 0 && all.HasFlag(ScriptCapability.Download) && acts)
+        {
+            Consider(context.HiddenHosts >= 2 ? 75 : 60, "Rempart:Script/HiddenAddresses", "cache les adresses des sites d'où il télécharge ce qu'il lance", ThreatCategory.Downloader);
+        }
+
+        if (context.Junk && (wsh || ps || batch))
+        {
+            Consider(70, "Rempart:Script/Obfuscated.Junk", "code noyé sous des calculs et des commandes qui ne servent à rien", ThreatCategory.Script);
         }
 
         if (batch && all.HasFlag(ScriptCapability.Launch | ScriptCapability.Download) && (covert || context.UserFolder))

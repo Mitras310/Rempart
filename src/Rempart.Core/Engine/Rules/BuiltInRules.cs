@@ -583,6 +583,17 @@ public static class BuiltInRules
                 "r{~}emcos_mutex", "breaking-security{~}.net", "q{~}uasar.client", "nanocore{~} client", "d{~}arkcomet-rat",
                 "a{~}genttesla", "redline{~}stealer", "lumma{~}c2", "warzone{~}rat", "asyncrat{~}client", "njrat{~} client"),
 
+            // ------------------------------------------------------------------ Pages qui attaquent le navigateur
+            // Noms que se donnent, d'une attaque à l'autre, les outils qui cassent le moteur JavaScript (lecture et écriture libres
+            // de la mémoire) : aucun site n'en a l'usage.
+            AnyOf("EXPLOIT.JSENGINE", "Rempart:Exploit/Browser.Engine", ThreatCategory.Exploit, 80, ScriptLike,
+                "Page ou script qui attaque le moteur du navigateur pour prendre le contrôle de l'appareil.", 3, false,
+                "ad{~}drof(", "fake{~}obj(", "unboxed{~}_arr", " boxed{~}_arr", "rce{~}_begin", "arb{~}_read", "arb{~}_write", "leak{~}obj(", "no{~}_cow", "fake{~}_arr"),
+
+            AllOf("EXPLOIT.JSKIT", "Rempart:Exploit/Browser.Kit", ThreatCategory.Exploit, 80, ScriptLike,
+                "Page d'un kit d'attaque contre les navigateurs et les téléphones.", false,
+                G("server{~}_log"), G("/log{~}.html?"), G("device{~}_model", "unboxed{~}_arr", "no{~}_cow"), G("off{~}sets")),
+
             // ------------------------------------------------------------------ Mineurs
             AnyOf("MINER.GENERIC", "Rempart:PUA/CoinMiner", ThreatCategory.Miner, 65, AnyKind,
                 "Logiciel de minage de cryptomonnaie (souvent installé à l'insu de l'utilisateur).", 2, true,

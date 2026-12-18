@@ -302,6 +302,7 @@ public static partial class ScriptEmulator
   Buffer.isBuffer = function (v) { return !!(v && v.__buffer); };
   Buffer.byteLength = function (v) { return str(v).length; };
   Buffer.concat = function (list) {
+    list = Array.prototype.map.call(list, function (x) { return typeof x === 'string' ? Buffer.from(x) : x; });
     var n = 0, dirty = false, i;
     for (i = 0; i < list.length; i++) { n += list[i].length | 0; dirty = dirty || tainted(list[i]); }
     var u = new Uint8Array(Math.min(n, 16000000)), at = 0;
@@ -330,11 +331,33 @@ public static partial class ScriptEmulator
     o.listenerCount = function (k) { return (hs[k] || []).length; };
     return o;
   }
-  function response() {
+  // Noeud de chaine de blocs imite : repond au format attendu, avec la marque a la place du code cache.
+  var lastAddress = '0x' + '1'.repeat(40);
+  function hexOf(t) { var o = ''; for (var i = 0; i < t.length; i++) { o += ('0' + (t.charCodeAt(i) & 255).toString(16)).slice(-2); } return o; }
+  function word(n) { return ('0'.repeat(64) + n.toString(16)).slice(-64); }
+  function chainReply(body) {
+    var q, text = str(body), code = '0x' + hexOf(MARK), id = '0x' + '2'.repeat(64);
+    if (text.indexOf('jsonrpc') < 0) { return ''; }
+    try { q = nativeParse(text); } catch (e) { return ''; }
+    function one(c) {
+      var m = str(c && c.method), seen = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/.exec(json(c && c.params)), h = hexOf(MARK), r = code;
+      if (seen) { lastAddress = seen[0]; }
+      var tx = { hash: id, from: lastAddress, to: lastAddress, input: code, data: code, value: '0x0', nonce: '0x0', blockNumber: '0x1400000', transactionIndex: '0x0' };
+      var packed = '0x' + word(32) + word(MARK.length) + h + '0'.repeat((64 - h.length % 64) % 64);
+      if (m === 'eth_blockNumber') { r = '0x1400000'; } else if (m === 'eth_chainId' || m === 'eth_getTransactionCount' || m === 'eth_getBalance') { r = '0x1'; }
+      else if (m === 'eth_call') { r = packed; } else if (/^eth_getBlock/.test(m)) { r = { number: '0x1400000', hash: id, parentHash: id, timestamp: '0x66000000', transactions: c.params && c.params[1] === false ? [id] : [tx] }; }
+      else if (/Receipt$/.test(m)) { r = { status: '0x1', transactionHash: id, logs: [{ address: lastAddress, topics: [id], data: packed }] }; } else if (/^eth_getTransaction/.test(m)) { r = tx; }
+      else if (m === 'eth_getLogs') { r = [{ address: lastAddress, topics: [id], data: packed, transactionHash: id, blockNumber: '0x1400000' }]; }
+      return { jsonrpc: '2.0', id: c && c.id !== undefined ? c.id : 1, result: r };
+    }
+    return nativeStringify(Array.isArray(q) ? q.map(one) : one(q));
+  }
+  function response(text) {
+    var MARKED = text || MARK;
     var r = emitter({ statusCode: 200, status: 200, headers: {}, setEncoding: function () { return r; }, resume: function () { return r; }, destroy: function () {} });
-    r.__auto = { data: [MARK], end: [], close: [] };
-    r.pipe = function (d) { try { if (d && d.write) { d.write(MARK); later(function () { d.end(); }); } } catch (e) {} return d; };
-    r[Symbol.asyncIterator] = function () { var done = false; return { next: function () { var v = done; done = true; return Promise.resolve(v ? { done: true, value: undefined } : { done: false, value: MARK }); } }; };
+    r.__auto = { data: [MARKED], end: [], close: [] };
+    r.pipe = function (d) { try { if (d && d.write) { d.write(MARKED); later(function () { d.end(); }); } } catch (e) {} return d; };
+    r[Symbol.asyncIterator] = function () { var done = false; return { next: function () { var v = done; done = true; return Promise.resolve(v ? { done: true, value: undefined } : { done: false, value: MARKED }); } }; };
     return r;
   }
   function httpModule() {
@@ -347,26 +370,31 @@ public static partial class ScriptEmulator
         if (sent) { return req; }
         sent = true;
         fetched(o.method, url, body);
-        later(function () { var r = response(); if (cb) { cb(r); } req.emit('response', r); });
+        later(function () { var r = response(chainReply(body)); if (cb) { cb(r); } req.emit('response', r); });
         return req;
       };
       return req;
     }
     return { request: request, get: function (a, b, c) { var r = request(a, b, c); r.end(); return r; }, Agent: function () { return {}; }, globalAgent: {}, createServer: function () { return emitter({ listen: function () { return this; }, close: function () {}, address: function () { return { port: 0 }; } }); } };
   }
-  function webResponse() {
+  function webResponse(text) {
+    if (text) {
+      return { ok: true, status: 200, statusText: 'OK', headers: { get: function () { return 'application/json'; }, forEach: function () {} }, url: '',
+        text: function () { return Promise.resolve(text); }, json: function () { return Promise.resolve(nativeParse(text)); }, arrayBuffer: function () { return Promise.resolve(Buffer.from(text)); },
+        buffer: function () { return Promise.resolve(Buffer.from(text)); }, clone: function () { return webResponse(text); }, body: response(text) };
+    }
     return { ok: true, status: 200, statusText: 'OK', headers: { get: function () { return ''; }, forEach: function () {} }, url: '',
       text: function () { return Promise.resolve(MARK); }, json: function () { return Promise.resolve(remote()); }, blob: function () { return Promise.resolve(remote()); },
       arrayBuffer: function () { return Promise.resolve(wrap(new Uint8Array(MARK.length), true)); }, buffer: function () { return Promise.resolve(wrap(new Uint8Array(MARK.length), true)); },
       clone: function () { return webResponse(); }, body: response() };
   }
-  function fetchLike(u, o) { o = o || (u && typeof u === 'object' ? u : {}); fetched(o.method, addressOf(u), o.body); return Promise.resolve(webResponse()); }
+  function fetchLike(u, o) { o = o || (u && typeof u === 'object' ? u : {}); fetched(o.method, addressOf(u), o.body); return Promise.resolve(webResponse(chainReply(o.body))); }
   function axiosModule() {
-    function reply() { return { data: remote(), status: 200, statusText: 'OK', headers: {}, config: {} }; }
-    function call(u, o) { var c = typeof u === 'string' ? Object.assign({ url: u }, o) : u || {}; fetched(c.method, addressOf(c), c.data || c.params); return Promise.resolve(reply()); }
+    function reply(d) { var t = chainReply(d); return { data: t ? nativeParse(t) : remote(), status: 200, statusText: 'OK', headers: {}, config: {} }; }
+    function call(u, o) { var c = typeof u === 'string' ? Object.assign({ url: u }, o) : u || {}; fetched(c.method, addressOf(c), c.data || c.params); return Promise.resolve(reply(c.data)); }
     call.request = call;
     ['get', 'delete', 'head', 'options'].forEach(function (m) { call[m] = function (u, o) { fetched(m, u, o && (o.params || o.data || o.headers)); return Promise.resolve(reply()); }; });
-    ['post', 'put', 'patch'].forEach(function (m) { call[m] = function (u, d) { fetched(m, u, d); return Promise.resolve(reply()); }; });
+    ['post', 'put', 'patch'].forEach(function (m) { call[m] = function (u, d) { fetched(m, u, d); return Promise.resolve(reply(d)); }; });
     call.create = function () { return call; };
     call.defaults = { headers: { common: {} } };
     call.interceptors = { request: { use: function () {} }, response: { use: function () {} } };
@@ -374,7 +402,7 @@ public static partial class ScriptEmulator
     return call;
   }
   function requestModule() {
-    function call(o, b, c) { var cb = typeof b === 'function' ? b : c, x = typeof o === 'string' ? Object.assign({ url: o }, typeof b === 'object' ? b : {}) : o || {}; fetched(x.method, x.url || x.uri, x.body || x.form || x.json); later(function () { if (cb) { cb(null, response(), MARK); } }); return response(); }
+    function call(o, b, c) { var cb = typeof b === 'function' ? b : c, x = typeof o === 'string' ? Object.assign({ url: o }, typeof b === 'object' ? b : {}) : o || {}; var sent = x.body || x.form || x.json, t = chainReply(sent); fetched(x.method, x.url || x.uri, sent); later(function () { if (cb) { cb(null, response(t), t || MARK); } }); return response(t); }
     call.get = call; call.post = function (o, b, c) { return call(typeof o === 'string' ? Object.assign({ url: o, method: 'POST' }, typeof b === 'object' ? b : {}) : Object.assign({ method: 'POST' }, o), typeof b === 'function' ? b : c); };
     call.defaults = function () { return call; };
     return call;
@@ -568,7 +596,7 @@ public static partial class ScriptEmulator
     g.getComputedStyle = function () { return any('style'); }; g.requestAnimationFrame = function (f) { later(f); return 1; }; g.matchMedia = function () { return { matches: false, addListener: quiet, addEventListener: quiet }; };
     g.MutationObserver = g.IntersectionObserver = g.ResizeObserver = function () { this.observe = this.disconnect = this.unobserve = quiet; };
     g.Image = function () { return element('img'); }; g.Event = g.CustomEvent = function (t) { this.type = t; }; g.Node = g.Element = g.HTMLElement = function () {}; g.DOMParser = function () { this.parseFromString = function () { return doc; }; };
-    g.XMLHttpRequest = function () { var m = '', u = '', self = this; this.open = function (a, b) { m = a; u = b; }; this.send = function (d) { fetched(m, u, d); self.readyState = 4; self.status = 200; self.responseText = MARK; self.response = MARK; later(function () { if (self.onreadystatechange) { self.onreadystatechange(); } if (self.onload) { self.onload(); } }); }; this.setRequestHeader = quiet; this.abort = quiet; this.addEventListener = function (k, f) { if (/load|readystatechange/.test(k)) { later(function () { f.call(self); }); } }; };
+    g.XMLHttpRequest = function () { var m = '', u = '', self = this; this.open = function (a, b) { m = a; u = b; }; this.send = function (d) { fetched(m, u, d); self.readyState = 4; self.status = 200; self.responseText = self.response = chainReply(d) || MARK; later(function () { if (self.onreadystatechange) { self.onreadystatechange(); } if (self.onload) { self.onload(); } }); }; this.setRequestHeader = quiet; this.abort = quiet; this.addEventListener = function (k, f) { if (/load|readystatechange/.test(k)) { later(function () { f.call(self); }); } }; };
     g.crypto = load('crypto');
   }
   try { ['__rec', '__quit', '__textToB64', '__b64ToText', '__inflate', '__decipher', '__self', '__world'].forEach(function (k) { delete g[k]; }); } catch (e) {}
