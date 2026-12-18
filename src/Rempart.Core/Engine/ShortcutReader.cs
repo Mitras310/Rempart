@@ -66,7 +66,7 @@ public static class ShortcutReader
                 return null;
             }
 
-            fromInfo = LocalBasePath(d.Slice(pos, size));
+            fromInfo = InfoPath(d.Slice(pos, size));
             pos += size;
         }
 
@@ -111,13 +111,26 @@ public static class ShortcutReader
         return unicode ? Encoding.Unicode.GetString(slice) : Encoding.Latin1.GetString(slice);
     }
 
+    /// <summary>Cible écrite dans le bloc d'emplacement ; abîmé, ce bloc est ignoré et le reste du raccourci (arguments…) est lu quand même.</summary>
+    private static string? InfoPath(ReadOnlySpan<byte> info)
+    {
+        try
+        {
+            return LocalBasePath(info);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
     private static string? LocalBasePath(ReadOnlySpan<byte> info)
     {
         int header = (int)BinaryPrimitives.ReadUInt32LittleEndian(info[4..]);
         uint infoFlags = BinaryPrimitives.ReadUInt32LittleEndian(info[8..]);
         if ((infoFlags & 1) == 0)
         {
-            return null; // cible réseau seulement
+            return (infoFlags & 2) != 0 ? NetworkPath(info, header) : null;
         }
 
         string? basePath = null, suffix = null;
@@ -145,6 +158,41 @@ public static class ShortcutReader
         return string.IsNullOrEmpty(suffix) ? basePath : basePath.TrimEnd('\\') + "\\" + suffix;
     }
 
+    /// <summary>Cible rangée sur un autre ordinateur : « \\serveur\partage » et la fin du chemin.</summary>
+    private static string? NetworkPath(ReadOnlySpan<byte> info, int header)
+    {
+        int network = (int)BinaryPrimitives.ReadUInt32LittleEndian(info[0x14..]);
+        if (network <= 0 || network > info.Length - 0x14)
+        {
+            return null;
+        }
+
+        var link = info[network..];
+        int name = (int)BinaryPrimitives.ReadUInt32LittleEndian(link[8..]);
+        string? share = name > 0x14 && link.Length >= 0x1C
+            ? (int)BinaryPrimitives.ReadUInt32LittleEndian(link[0x14..]) is var wide and > 0 && wide < link.Length ? Utf16Z(link[wide..]) : null
+            : null;
+        if (string.IsNullOrEmpty(share))
+        {
+            share = name > 0 && name < link.Length ? AnsiZ(link[name..]) : null;
+        }
+
+        if (string.IsNullOrEmpty(share))
+        {
+            return null;
+        }
+
+        int wideSuffix = header >= 0x24 ? (int)BinaryPrimitives.ReadUInt32LittleEndian(info[0x20..]) : 0;
+        string? suffix = wideSuffix > 0 && wideSuffix < info.Length ? Utf16Z(info[wideSuffix..]) : null;
+        if (string.IsNullOrEmpty(suffix))
+        {
+            int ansi = (int)BinaryPrimitives.ReadUInt32LittleEndian(info[0x18..]);
+            suffix = ansi > 0 && ansi < info.Length ? AnsiZ(info[ansi..]) : null;
+        }
+
+        return string.IsNullOrEmpty(suffix) ? share : share.TrimEnd('\\') + "\\" + suffix;
+    }
+
     /// <summary>
     /// Liste d'éléments du Shell : lecteur (« C:\ »), puis un élément par dossier et par fichier, avec son nom long (Unicode)
     /// ou court (8.3). Assez pour retrouver « …\powershell.exe » quand le raccourci n'a pas d'autre cible.
@@ -167,6 +215,16 @@ public static class ShortcutReader
             {
                 parts.Clear();
                 parts.Add(AnsiZ(item[1..]).TrimEnd('\\'));
+            }
+            else if ((type & 0x70) == 0x40 && item.Length >= 6)
+            {
+                // Élément réseau : « \\serveur\partage » écrit en clair dans l'élément (5 octets d'en-tête).
+                string share = AnsiZ(item[3..]);
+                if (share.StartsWith(@"\\", StringComparison.Ordinal))
+                {
+                    parts.Clear();
+                    parts.Add(share.TrimEnd('\\'));
+                }
             }
             else if ((type & 0x70) == 0x30 && item.Length > 14)
             {

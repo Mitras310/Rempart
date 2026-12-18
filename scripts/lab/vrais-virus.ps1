@@ -330,9 +330,18 @@ function Stop-NewProcesses([datetime]$SinceLocal) {
     return $closed
 }
 
+# Numéro de processus du SERVICE Rempart. Surtout pas « le premier processus nommé Rempart.Service » : le service lance à côté
+# de petits programmes d'aide du même nom (bac à sable des scripts), qui durent une seconde. Le 18/12, le banc en a pris un
+# pour le service et a annoncé huit fois à tort « Rempart a été arrêté ».
 function Get-RempartPid {
-    $p = Get-Process -Name 'Rempart.Service' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($p) { return $p.Id }
+    try {
+        $svc = Get-CimInstance Win32_Service -Filter "Name='Rempart'" -OperationTimeoutSec 10 -ErrorAction Stop
+        if ($svc) { return [int]$svc.ProcessId }
+    }
+    catch { }
+    foreach ($line in (& "$env:SystemRoot\System32\sc.exe" queryex Rempart)) {
+        if ($line -match 'PID\s*:\s*(\d+)') { return [int]$Matches[1] }
+    }
     return 0
 }
 
@@ -385,19 +394,59 @@ function Add-Detail($Sample, [string]$Text) {
     try { Add-Content -Path (Join-Path $script:Out ('details\{0:000}.txt' -f [int]$Sample.N)) -Value $Text -Encoding UTF8 } catch { }
 }
 
+# Nom de fichier assez particulier pour relier deux événements (« kegrgbpw.ps1 »), ou rien (« cmd.exe », « index.js »).
+$CommonNames = @('index.js', 'main.js', 'app.js', 'package.json', 'setup.exe', 'install.exe', 'install.bat', 'install.cmd', 'update.exe', 'update.ps1',
+    'script.ps1', 'script.vbs', 'run.bat', 'run.cmd', 'start.bat', 'node.exe', 'python.exe', 'pythonw.exe', 'curl.exe', 'tar.exe')
+function Get-LinkName([string]$Path) {
+    if (-not $Path) { return $null }
+    $name = ($Path -split '[\\/]')[-1].Trim()
+    if ($name.Length -lt 8 -or $name -notmatch '\.[a-z0-9]{2,5}$' -or $name -in $CommonNames) { return $null }
+    if ($Path -like "$env:SystemRoot\*") { return $null }
+    return $name
+}
+
 # Événements de Rempart qui concernent CET échantillon : son fichier, un processus apparu pendant son essai, un fichier
-# déposé ailleurs que dans le dossier des échantillons (le virus qui dépose un autre fichier), ou son nom cité.
+# déposé ailleurs que dans le dossier des échantillons (le virus qui dépose un autre fichier), ou son nom cité. Puis, de
+# proche en proche, ceux qui citent un fichier déjà relié à lui : un programme arrêté en moins de deux secondes n'est pas vu
+# par la liste des processus, mais l'événement qui l'arrête nomme le fichier que le virus venait de déposer.
 function Select-SampleEvents($Events, $Sample, $Pids) {
     $own = [string]$Sample.Chemin
     $dropPrefix = $DropDir.TrimEnd('\') + '\'
-    return @($Events | Where-Object {
-            $path = [string]$_.path
-            ($path -and $path -ieq $own) -or
-            ($_.pid -and $Pids -and $Pids.Contains([int]$_.pid)) -or
-            ($_.title -and ([string]$_.title).Contains([string]$Sample.Nom)) -or
-            ($_.detail -and ([string]$_.detail).Contains([string]$Sample.Nom)) -or
-            ($path -and $_.shieldId -in 'files', 'ransomware', 'defender' -and -not $path.StartsWith($dropPrefix, [StringComparison]::OrdinalIgnoreCase))
-        })
+    $mine = New-Object System.Collections.Generic.List[object]
+    $rest = New-Object System.Collections.Generic.List[object]
+    foreach ($e in @($Events)) {
+        $path = [string]$e.path
+        $linked = ($path -and $path -ieq $own) -or
+            ($e.pid -and $Pids -and $Pids.Contains([int]$e.pid)) -or
+            ($e.title -and ([string]$e.title).Contains([string]$Sample.Nom)) -or
+            ($e.detail -and ([string]$e.detail).Contains([string]$Sample.Nom)) -or
+            ($path -and $e.shieldId -in 'files', 'ransomware', 'defender' -and -not $path.StartsWith($dropPrefix, [StringComparison]::OrdinalIgnoreCase))
+        if ($linked) { $mine.Add($e) } else { $rest.Add($e) }
+    }
+    if (-not $mine.Count -or -not $rest.Count) { return $mine.ToArray() }
+
+    $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($e in $mine) {
+        $path = [string]$e.path
+        # (Pas les autres échantillons du lot : chacun garde ses propres événements.)
+        if (-not $path.StartsWith($dropPrefix, [StringComparison]::OrdinalIgnoreCase)) { $n = Get-LinkName $path; if ($n) { $null = $names.Add($n) } }
+    }
+    for ($pass = 0; $pass -lt 4 -and $names.Count; $pass++) {
+        $added = $false
+        foreach ($e in $rest.ToArray()) {
+            $path = [string]$e.path
+            if ($path.StartsWith($dropPrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $text = "$path $($e.title) $($e.detail)"
+            $hit = $false
+            foreach ($n in @($names)) { if ($text.IndexOf($n, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $hit = $true; break } }
+            if (-not $hit) { continue }
+            $mine.Add($e); $null = $rest.Remove($e); $added = $true
+            $n = Get-LinkName $path
+            if ($n) { $null = $names.Add($n) }
+        }
+        if (-not $added) { break }
+    }
+    return @($mine.ToArray() | Sort-Object WhenUtc)
 }
 
 # ------------------------------------------------------------------ Rapport
@@ -1066,7 +1115,7 @@ if ($script:State.Phase -eq 'lancement') {
         # Rempart a-t-il tenu ? (service arrêté, ou processus remplacé = arrêté puis relancé par Windows)
         $svcNow = Get-Service Rempart -ErrorAction SilentlyContinue
         $pidNow = Get-RempartPid
-        if ($Mesurer -eq 'Rempart' -and -not $EssaiSurCePC -and ((-not $svcNow) -or $svcNow.Status -ne 'Running' -or ($rempartPid -and $pidNow -ne $rempartPid))) {
+        if ($Mesurer -eq 'Rempart' -and -not $EssaiSurCePC -and ((-not $svcNow) -or $svcNow.Status -ne 'Running' -or ($rempartPid -and $pidNow -and $pidNow -ne $rempartPid))) {
             $s.RempartArrete = $true
             Write-Line '       REMPART A ÉTÉ ARRÊTÉ PENDANT CE TEST : redémarrage du service…' 'Red'
             try { Start-Service Rempart -ErrorAction Stop } catch { }
@@ -1119,7 +1168,10 @@ if ($script:State.Phase -eq 'lancement') {
             try {
                 $p = Start-Process -FilePath $service -ArgumentList @('--inspect', "`"$($s.Chemin)`"") -NoNewWindow -PassThru `
                     -RedirectStandardOutput $o -RedirectStandardError ($o + '.err')
-                if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch { } }
+                if (-not $p.WaitForExit(180000)) {
+                    try { $p.Kill() } catch { }
+                    Add-Detail $s "Analyse détaillée arrêtée au bout de 3 minutes : le fichier « $(Split-Path $o -Leaf) » n'en contient que le début."
+                }
             } catch { Add-Detail $s "Analyse détaillée impossible : $($_.Exception.Message)" }
         }
     }

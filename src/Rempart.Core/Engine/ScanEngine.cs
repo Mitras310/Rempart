@@ -93,6 +93,38 @@ public sealed class ScanEngine
         public const long MaxBytes = 512L * 1024 * 1024;
         public int Entries;
         public long Bytes;
+
+        // Bac à sable : un installateur peut livrer tout Node.js et ses milliers de scripts ordinaires. Les exécuter un par un
+        // prenait dix minutes (labo, 18/12) : le verdict arrivait après l'infection. Quelques exécutions suffisent, données
+        // d'abord aux scripts que la boîte lance elle-même et à ceux qui sont camouflés.
+        private const int MaxSandboxRuns = 12, MaxOrdinaryRuns = 4;
+        private const long MaxSandboxMs = 25_000, MaxOrdinaryMs = 8_000;
+        private int _runs, _ordinaryRuns;
+        private long _ms, _ordinaryMs;
+
+        /// <summary>Noms des fichiers que la boîte fait lancer pendant l'installation ou au démarrage de Windows.</summary>
+        public HashSet<string> Launched { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Encore une exécution ? Les scripts que la boîte lance ont une réserve à eux : des leurres camouflés ne l'épuisent pas.</summary>
+        public bool MayRun(bool first, bool launched) => launched
+            ? _runs < MaxSandboxRuns + 6 && _ms < MaxSandboxMs + 15_000
+            : _runs < MaxSandboxRuns && _ms < MaxSandboxMs && (first || (_ordinaryRuns < MaxOrdinaryRuns && _ordinaryMs < MaxOrdinaryMs));
+
+        public void Ran(bool first, long ms)
+        {
+            if (ms < 5)
+            {
+                return; // résultat déjà connu : rien n'a été exécuté
+            }
+
+            _runs++;
+            _ms += ms;
+            if (!first)
+            {
+                _ordinaryRuns++;
+                _ordinaryMs += ms;
+            }
+        }
     }
 
     /// <summary>Dans une image disque ou un installateur, les fichiers sans intérêt évident (médias, polices) ne sont pas lus.</summary>
@@ -374,6 +406,8 @@ public sealed class ScanEngine
                     ct.ThrowIfCancellationRequested();
                     ExamineScript(scriptText, ext, full, options, ct, findings, 0, null);
                 }
+
+                ExcuseOfficialInstall(findings, scriptText);
             }
 
             // Raccourci : lu comme Windows le lirait (cible et arguments), puis jugé comme la ligne de commande qu'il lance.
@@ -528,7 +562,7 @@ public sealed class ScanEngine
     /// analyse complète des programmes trouvés encodés à l'intérieur. Une règle déjà relevée sur le fichier n'est pas recomptée.
     /// </summary>
     private void ExamineScript(string text, string ext, string path, ScanOptions options, CancellationToken ct, List<ThreatFinding> findings,
-        int depth, ContainerBudget? budget)
+        int depth, ContainerBudget? budget, string? entryName = null)
     {
         Scripts.ScriptOpinion opinion;
         try
@@ -538,7 +572,25 @@ public sealed class ScanEngine
             if (Scripts.ScriptEmulator.ShouldEmulate(text, ext, () => options.LaunchedByScriptHost || IsExposedScript(path)))
             {
                 ct.ThrowIfCancellationRequested();
-                emulation = Scripts.ScriptEmulator.TryEmulate(text, ext, Path.GetFileName(path), ct);
+                string name = Path.GetFileName(entryName ?? path);
+                if (budget is null)
+                {
+                    emulation = Scripts.ScriptEmulator.TryEmulate(text, ext, name, ct);
+                }
+                else
+                {
+                    bool web = Scripts.ScriptUnfolder.LooksLikeWebScript(text);
+                    bool launched = budget.Launched.Contains(name);
+                    bool first = !web || launched || Scripts.ScriptTells.WorthRunning(text);
+                    // Bibliothèque rangée dans « node_modules » : jamais exécutée pour elle-même, comme sur le disque.
+                    bool library = web && !first && (entryName ?? "").Contains("node_modules", StringComparison.OrdinalIgnoreCase);
+                    if (!library && budget.MayRun(first, launched))
+                    {
+                        long started = Stopwatch.GetTimestamp();
+                        emulation = Scripts.ScriptEmulator.TryEmulate(text, ext, name, ct);
+                        budget.Ran(first, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                    }
+                }
             }
 
             opinion = Scripts.ScriptBrain.Examine(text, ext, emulation);
@@ -660,6 +712,27 @@ public sealed class ScanEngine
         }
     }
 
+    /// <summary>
+    /// « Télécharge puis exécute » à l'adresse officielle d'un outil connu (Node.js livre un fichier qui installe Chocolatey ainsi) :
+    /// noté, plus compté comme un virus. Les autres indices du fichier gardent tout leur poids.
+    /// </summary>
+    private static void ExcuseOfficialInstall(List<ThreatFinding> findings, string text)
+    {
+        if (!findings.Any(f => f.RuleId == Cradle && f.Score > OfficialInstallScore) || !Scripts.ScriptTells.OnlyOfficialInstall(text))
+        {
+            return;
+        }
+
+        foreach (var f in findings.Where(f => f.RuleId == Cradle))
+        {
+            f.Score = Math.Min(f.Score, OfficialInstallScore);
+            f.Description = "Installe un outil connu avec le script officiel de son éditeur (téléchargé puis exécuté).";
+        }
+    }
+
+    internal const string Cradle = "DOWNLOADER.PS.CRADLE";
+    internal const int OfficialInstallScore = 25;
+
     private const int MaxShortcutBytes = 1024 * 1024;
 
     /// <summary>
@@ -675,6 +748,11 @@ public sealed class ScanEngine
         }
 
         var known = findings.Select(f => f.RuleId).ToHashSet(StringComparer.Ordinal);
+        if (RemoteShortcut(link) is { } remote && known.Add("LNK.REMOTE"))
+        {
+            findings.Add(new ThreatFinding("LNK.REMOTE", "Rempart:Trojan/Shortcut.Remote", ThreatCategory.Trojan, remote.Score, remote.Text));
+        }
+
         string command = link.CommandLine;
         var analysis = CommandLineAnalyzer.Analyze(Rules, target, command, null);
         foreach (var f in analysis.Findings)
@@ -713,6 +791,44 @@ public sealed class ScanEngine
             findings.Add(new ThreatFinding("LNK.DISGUISE", "Rempart:Trojan/Shortcut.Disguised", ThreatCategory.Trojan, 25,
                 $"Raccourci qui prend l'icône d'autre chose ({Path.GetFileName(link.IconLocation!.Split(',')[0])}) mais lance {program}."));
         }
+    }
+
+    /// <summary>
+    /// Raccourci dont la cible se trouve sur un autre ordinateur : adresse Internet brute ou serveur web déguisé en dossier
+    /// (WebDAV, « \\serveur@SSL\DavWWWRoot\… »). Rien n'est sur le PC : tout arrive au double-clic. Le partage d'un réseau
+    /// d'entreprise (« \\serveur\partage ») est ordinaire.
+    /// </summary>
+    internal static (int Score, string Text)? RemoteShortcut(ShortcutInfo link)
+    {
+        string target = link.Target ?? "";
+        if (!target.StartsWith(@"\\", StringComparison.Ordinal) || target.Length < 6 || target[2] is '?' or '.')
+        {
+            return null;
+        }
+
+        string host = target[2..].Split('\\', 2)[0];
+        bool web = host.Contains('@') || target.Contains("DavWWWRoot", StringComparison.OrdinalIgnoreCase);
+        string name = host.Split('@')[0];
+        bool numbers = System.Net.IPAddress.TryParse(name, out var address) && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
+        if (name.Equals("localhost", StringComparison.OrdinalIgnoreCase) || (numbers && IsPrivate(address!)))
+        {
+            return null; // ce PC, ou le réseau de la maison
+        }
+
+        bool runs = FileTypeDetector.ExecutableExtensions.Contains(Path.GetExtension(target));
+        if (!web && !numbers)
+        {
+            return null;
+        }
+
+        // Un document ou un dossier sur son propre serveur (NAS, SharePoint) est courant : noté seulement.
+        return (runs ? 80 : 35, $"Raccourci qui {(runs ? "lance un programme" : "ouvre un fichier")} rangé sur un serveur Internet ({name}) : rien n'est sur ce PC avant le double-clic.");
+    }
+
+    private static bool IsPrivate(System.Net.IPAddress address)
+    {
+        byte[] b = address.GetAddressBytes();
+        return b[0] is 10 or 127 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 169 && b[1] == 254);
     }
 
     /// <summary>
@@ -848,8 +964,10 @@ public sealed class ScanEngine
                 bool veiled = executed && bufferText.Length >= 400 && Scripts.ScriptUnfolder.StrideDecoderSource(bufferText) is not null;
                 if ((!executed && (kind & FileKind.Script) != 0 || veiled) && options.UseScriptBrain && ScriptBrainEnabled)
                 {
-                    ExamineScript(bufferText, ext.Length == 0 ? ".ps1" : ext, result.Path, options, ct, findings, depth, budget);
+                    ExamineScript(bufferText, ext.Length == 0 ? ".ps1" : ext, result.Path, options, ct, findings, depth, budget, virtualName);
                 }
+
+                ExcuseOfficialInstall(findings, bufferText);
             }
         }
 
@@ -1038,6 +1156,12 @@ public sealed class ScanEngine
                     break;
                 }
 
+                if (count == 1 && box is ICommandContainer launching)
+                {
+                    // Les commandes d'un installateur sont connues avant ses fichiers : ses propres scripts passent en premier.
+                    budget.Launched.UnionWith(Containers.InstallerLaunch.ScriptsStarted(launching.Commands.Concat(launching.AutoStarts).Take(400)));
+                }
+
                 string entryExt = Path.GetExtension(entry.Name).ToLowerInvariant();
                 contents.Add(entry.Name);
                 bool isVba = zip && entry.Name.Equals("vbaProject.bin", StringComparison.OrdinalIgnoreCase);
@@ -1082,6 +1206,13 @@ public sealed class ScanEngine
                 }
 
                 budget.Bytes += data.Length;
+
+                // Logiciel de prise de contrôle à distance réglé pour un accès permanent, relié à une simple adresse IP.
+                if (data.Length <= 256 * 1024 && entryExt is ".config" or ".xml" or ".json" or ".ini" or ".txt" &&
+                    RemoteControl.Unattended(Encoding.UTF8.GetString(data)) is { } relay && findings.All(f => f.RuleId != RemoteControlInside))
+                {
+                    findings.Add(new ThreatFinding(RemoteControlInside, "Rempart:RemoteAccess/Unattended", ThreatCategory.Backdoor, 55, $"L'installateur contient un {relay.Text}."));
+                }
 
                 if (isVba || isMacroSource)
                 {
@@ -1179,6 +1310,24 @@ public sealed class ScanEngine
                         $"L'installateur lance « {carrier.Program} » en lui donnant un fichier de données caché parmi les siens (« {carrier.Data} »)."));
                 }
 
+                // L'installateur livre son propre interpréteur (Node, Python, AutoIt…) et lui fait lancer un de ses scripts : le vrai
+                // programme est ce script. Un nom tiré au hasard n'est pas celui d'un logiciel.
+                var own = commands.Commands.Take(200).Select(c => Containers.InstallerLaunch.OwnInterpreter(c.CommandLine, contents)).Where(c => c is not null)
+                    .OrderByDescending(c => NameShape.LooksRandom(Path.GetFileNameWithoutExtension(c!.Data))).FirstOrDefault();
+                if (own is { } ownScript)
+                {
+                    bool random = NameShape.LooksRandom(Path.GetFileNameWithoutExtension(ownScript.Data));
+                    findings.Add(new ThreatFinding("ARCHIVE.INTERPRETER", "Rempart:Dropper/InstallerScript", ThreatCategory.Dropper, random ? 55 : 20,
+                        $"L'installateur apporte son propre interpréteur ({ownScript.Program}) et lui fait lancer un de ses scripts{(random ? ", au nom tiré au hasard" : "")} (« {ownScript.Data} »)."));
+                }
+
+                // Ce que l'installateur inscrit au démarrage de Windows : son programme, c'est banal ; un script, non.
+                if (Containers.InstallerLaunch.ScriptAtStartup(commands.AutoStarts) is { } startup)
+                {
+                    findings.Add(new ThreatFinding("ARCHIVE.AUTOSTART", "Rempart:Persistence/InstallerScript", ThreatCategory.Persistence, 40,
+                        $"L'installateur inscrit un script au démarrage de Windows ({startup.Origin}) : {(startup.CommandLine.Length > 160 ? startup.CommandLine[..160] + "…" : startup.CommandLine)}"));
+                }
+
                 // Le programme que le modèle juge malveillant est celui que l'installateur lance aussitôt : la signature du paquet dit
                 // qui l'a emballé, pas que ce programme (lui-même sans signature) est sain.
                 if (worst is { BrainProbability: >= 0.95 } && worst.Score >= options.SuspiciousThreshold &&
@@ -1264,6 +1413,9 @@ public sealed class ScanEngine
 
     /// <summary>Règle « programme suspect lancé par l'installateur qui le contient ».</summary>
     private const string LaunchedByInstaller = "ARCHIVE.LAUNCHED";
+
+    /// <summary>Règle « prise de contrôle à distance permanente, reliée à une adresse IP brute » : la signature est celle de l'outil détourné.</summary>
+    private const string RemoteControlInside = "ARCHIVE.REMOTECONTROL";
 
     /// <summary>Règle « installateur qui lance un programme au nom, ou vers une adresse, imitant Windows ou Microsoft ».</summary>
     private const string DisguisedByInstaller = "ARCHIVE.DISGUISED";
@@ -1358,7 +1510,7 @@ public sealed class ScanEngine
                 break;
             case TrustLevel.Signed:
                 // Paquet signé qui lance aussitôt un programme non signé, jugé malveillant par le modèle : alerte (jamais plus).
-                heuristic = SignedScore(heuristic, findings.Any(f => f.RuleId is LaunchedByInstaller or DisguisedByInstaller));
+                heuristic = SignedScore(heuristic, findings.Any(f => f.RuleId is LaunchedByInstaller or DisguisedByInstaller or RemoteControlInside));
                 break;
         }
 

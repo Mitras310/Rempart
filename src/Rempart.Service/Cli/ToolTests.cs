@@ -272,6 +272,14 @@ internal static class ToolTests
         Legit(Sys + @"OpenSSH\ssh.exe", "ssh bob@serveur", cmd);
         Legit(@"C:\Program Files\Notepad++\updater\GUP.exe", S("gup.exe -v8.5 ", web), @"C:\Program Files\Notepad++\notepad++.exe");
 
+        // Labo 18/12 (GuLoader) : code gardé dans une variable d'environnement, donné à un programme dont le nom est caché aussi.
+        int Line(string line) => CommandLineAnalyzer.Analyze(engine.Rules, cmd, line, @"C:\Windows\explorer.exe").Findings.Where(f => f.RuleId == "CMD.ENVPIPE").Select(f => f.Score).DefaultIfEmpty(0).Max();
+        truth("Commande : code sorti d'une variable cachée", Line("cmd /v:on /c echo ^%Truc136^% | !Machin! -") >= 80 && Line(S("cmd /c echo %Truc136% | power", "shell -w h -")) >= 80 &&
+            Line("cmd /c echo %PATH% | find \"Windows\"") == 0 && Line("cmd /c echo %USERNAME% > nom.txt") == 0 && Line(S("power", "shell -File - ")) == 0, "bloqué ; « echo %PATH% | find » permis");
+        string choco = S("power", "shell -NoProfile -ExecutionPolicy Bypass -Command \"i", "ex ((New-Object System.Net.Web", "Client).Download", "String('https://community.chocolatey.org/install.ps1'))\"");
+        int chocoScore = CommandLineAnalyzer.Analyze(engine.Rules, Sys + @"WindowsPowerShell\v1.0\powershell.exe", choco, cmd).Findings.Sum(f => f.Score);
+        truth($"Commande : installation officielle de Chocolatey ({chocoScore})", chocoScore < options.SuspiciousThreshold, "permise");
+
         // Scripts qui s'exécutent : combinaisons sans usage honnête d'un côté, téléchargements banals de l'autre.
         void Script(string name, string text, bool fromFile, Func<ToolHit?, bool> expectation, string expected)
         {

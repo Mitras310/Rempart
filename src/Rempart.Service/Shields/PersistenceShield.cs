@@ -1,6 +1,7 @@
 ﻿using Microsoft.Diagnostics.Tracing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
+using Rempart.Core.Engine;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
 using Rempart.Service.Core;
@@ -699,6 +700,25 @@ public sealed partial class PersistenceShield : ShieldBase
             verdict = verdict with { Score = Math.Max(verdict.Score, Math.Min(100, suspicious + copy.Weight)), Reason = $"{verdict.Reason} ; {copy.Reason}" };
         }
 
+        // SCRIPT déposé par un installateur (ou une archive) venu d'Internet, qui s'inscrit au démarrage : un logiciel inscrit son
+        // programme, pas un script. À côté d'un fichier déjà suspect, sous des noms tirés au hasard ou inscrit plusieurs fois, ce
+        // n'est plus une question (labo du 18/12 : deux installateurs seulement signalés).
+        bool droppedScript = false;
+        if (verdict.Target is { } script && IsScriptFile(script) && PersistenceAnalyzer.IsUserWritable(script) && !exclusions.IsExcluded(script) &&
+            FreshFromInternet(script) is not null && ScriptClues(script, NeighbourSuspect(script, options, suspicious), CountFrom(script)) is { } clues)
+        {
+            droppedScript = suspicious + clues.Weight >= malicious;
+            verdict = verdict with { Score = Math.Max(verdict.Score, Math.Min(100, suspicious + clues.Weight)), Reason = $"{verdict.Reason} ; {clues.Reason}" };
+        }
+
+        // Logiciel de prise de contrôle à distance réglé pour entrer sans demander, relié à une simple adresse IP : l'outil est
+        // honnête et signé, c'est son réglage qui ne l'est peut-être pas. La décision revient à l'utilisateur.
+        var relay = change.Kind == PersistenceKind.Service && (verdict.Target is null || !exclusions.IsExcluded(verdict.Target)) ? RemoteControl.Unattended(entry.Data) : null;
+        if (relay is not null)
+        {
+            verdict = verdict with { Score = Math.Max(verdict.Score, Math.Min(malicious - 1, suspicious + 20)), Reason = relay.Text };
+        }
+
         int writerPid = entry.FilePath is null && entry.Task is null ? FindWriter(entry.SubKey, entry.ValueName) : 0;
         var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
         string who = writer is not null ? $" par {writer.Name} (PID {writer.Pid})" : "";
@@ -717,7 +737,7 @@ public sealed partial class PersistenceShield : ShieldBase
         // Sauf services.exe pour un service : il écrit TOUS les services, à la demande de n'importe quel programme (virus compris).
         bool serviceProxy = writer is not null && change.Kind == PersistenceKind.Service &&
                             writer.Name.Equals("services.exe", StringComparison.OrdinalIgnoreCase);
-        if (writer is not null && !serviceProxy && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky && !selfInstalled)
+        if (writer is not null && !serviceProxy && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky && !selfInstalled && relay is null)
         {
             verdict = verdict with { Score = Math.Min(verdict.Score, suspicious - 1) };
         }
@@ -759,6 +779,12 @@ public sealed partial class PersistenceShield : ShieldBase
                     quarantineImage: true, suspendOnSuspicious: true);
             }
 
+            if (droppedScript && verdict.Target is { } started)
+            {
+                StopRunning(p => WorksWith(p.ImagePath, p.CommandLine, started), verdict.Score,
+                    "Rempart:Persistence/DroppedScript", ThreatCategory.Persistence, "travaille dans le dossier d'un script malveillant inscrit au démarrage");
+            }
+
             CountThreat();
             Engine.RecordThreat();
             Publish(ActivityKind.Detection, Severity.Critical,
@@ -771,6 +797,29 @@ public sealed partial class PersistenceShield : ShieldBase
 
         if (verdict.Score >= suspicious)
         {
+            if (relay is not null && verdict.Target is { } remote)
+            {
+                // Le programme démarre juste après son inscription : il est mis en pause dès qu'il paraît, et l'utilisateur choisit.
+                // Jamais un outil de Windows qui ne ferait que le lancer : seulement lui, ou ce qui porte la même adresse.
+                bool tool = verdict.TargetTrust == TrustLevel.Microsoft;
+                string host = relay.Host;
+                int score = verdict.Score;
+                string why = relay.Text;
+                _ = Task.Run(async () =>
+                {
+                    for (int i = 0; i < 20; i++)
+                    {
+                        if (StopRunning(p => (!tool && p.ImagePath.Equals(remote, StringComparison.OrdinalIgnoreCase)) ||
+                                             p.CommandLine?.Contains("h=" + host, StringComparison.OrdinalIgnoreCase) == true, score, "Rempart:RemoteAccess/Unattended", ThreatCategory.Backdoor, why) > 0)
+                        {
+                            break;
+                        }
+
+                        await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                    }
+                });
+            }
+
             bool fileTarget = verdict.Target is not null && File.Exists(verdict.Target) && verdict.TargetTrust != TrustLevel.Microsoft;
             Engine.Alerts.Raise(new PendingAlert
             {
@@ -792,6 +841,125 @@ public sealed partial class PersistenceShield : ShieldBase
         Publish(ActivityKind.System, Severity.Low, $"{(previous is null ? "Nouveau" : "Modifié")} au démarrage de Windows : {DisplayName(entry)}",
             $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.None, verdict.Score);
         return false;
+    }
+
+    /// <summary>Traite (arrêt ou pause selon la note) les programmes en cours que désigne le critère ; retourne leur nombre.</summary>
+    private int StopRunning(Func<ProcessRecord, bool> which, int score, string threat, ThreatCategory category, string why)
+    {
+        int handled = 0;
+        try
+        {
+            foreach (var p in Engine.Processes.All.Where(p => !p.Handled && which(p) && ProcessNative.IsAlive(p.Pid)).Take(12).ToList())
+            {
+                Engine.Response.HandleProcessThreat(p, score, threat, category, $"{p.Name} : {why}.", this, quarantineImage: false, suspendOnSuspicious: true);
+                handled++;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.LogDebug(ex, "Programmes liés à une inscription : traitement interrompu");
+        }
+
+        return handled;
+    }
+
+    /// <summary>
+    /// Ce programme travaille-t-il avec ce script malveillant ? Interpréteur à qui on a donné un fichier de son dossier, ou
+    /// programme rangé dans ce dossier. Un dossier commun (Téléchargements, Bureau, Temp…) contient aussi des fichiers honnêtes :
+    /// là, seul le script lui-même compte.
+    /// </summary>
+    internal static bool WorksWith(string image, string? commandLine, string script)
+    {
+        string folder = Path.GetDirectoryName(script) ?? "";
+        bool shared = SharedFolders.Any(s => folder.Equals(s, StringComparison.OrdinalIgnoreCase)) || NameOfShared.Contains(Path.GetFileName(folder)) ||
+                      folder.Split('\\', StringSplitOptions.RemoveEmptyEntries).Length < 5;
+        string seen = shared ? script : folder + "\\";
+        return (CommandLineAnalyzer.IsInterpreter(image) && commandLine?.Contains(seen, StringComparison.OrdinalIgnoreCase) == true) ||
+               (!shared && image.StartsWith(seen, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly string[] SharedFolders =
+    [
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup)
+    ];
+
+    private static readonly HashSet<string> NameOfShared = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Downloads", "Desktop", "Documents", "Temp", "Public", "Local", "Roaming", "LocalLow", "ProgramData", "Startup", "OneDrive"
+    };
+
+    private static readonly HashSet<string> ScriptFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".vbs", ".vbe", ".js", ".jse", ".mjs", ".cjs", ".wsf", ".ps1", ".bat", ".cmd", ".hta", ".py", ".pyw"
+    };
+
+    private static bool IsScriptFile(string path) => ScriptFiles.Contains(Path.GetExtension(path));
+
+    /// <summary>Dossiers dont un script s'est inscrit au démarrage (dossier → dernière fois et nombre d'inscriptions).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Utc, int Count)> _scriptFolders = new(StringComparer.OrdinalIgnoreCase);
+
+    private int CountFrom(string script)
+    {
+        var now = DateTime.UtcNow;
+        return _scriptFolders.AddOrUpdate(Path.GetDirectoryName(script) ?? script, (now, 1),
+            (_, old) => now - old.Utc < TimeSpan.FromMinutes(30) ? (now, old.Count + 1) : (now, 1)).Count;
+    }
+
+    /// <summary>Nom du premier script ou programme suspect rangé à côté de celui-ci (lui compris), ou null.</summary>
+    private string? NeighbourSuspect(string script, ScanOptions options, int suspicious)
+    {
+        try
+        {
+            string? folder = Path.GetDirectoryName(script);
+            if (folder is null)
+            {
+                return null;
+            }
+
+            foreach (string file in Directory.EnumerateFiles(folder).Where(IsScriptFile).Take(12).Prepend(script))
+            {
+                if (File.Exists(file) && Engine.Scanner.ScanFile(file, options).Score >= suspicious)
+                {
+                    return Path.GetFileName(file);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // dossier illisible : cet indice manque, les autres restent
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Poids ajouté au seuil d'alerte pour un script venu d'Internet qui s'inscrit au démarrage : fichier suspect dans le même
+    /// dossier (+30), rangé sous un nom tiré au hasard (+15), même dossier inscrit plusieurs fois (+15). Rien de cela : null.
+    /// </summary>
+    internal static (int Weight, string Reason)? ScriptClues(string path, string? suspect, int inscriptions)
+    {
+        int weight = 0;
+        var reasons = new List<string>();
+        if (suspect is not null)
+        {
+            weight += 30;
+            reasons.Add(suspect.Equals(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) ? "script lui-même suspect" : $"rangé à côté d'un fichier suspect (« {suspect} »)");
+        }
+
+        if (NameShape.RandomFolders(path) > 0 || NameShape.LooksRandom(Path.GetFileNameWithoutExtension(path)))
+        {
+            weight += 15;
+            reasons.Add("rangé sous un nom tiré au hasard");
+        }
+
+        if (inscriptions > 1)
+        {
+            weight += 15;
+            reasons.Add("même dossier inscrit plusieurs fois au démarrage");
+        }
+
+        return weight == 0 ? null : (weight, "script venu d'Internet inscrit au démarrage : " + string.Join(", ", reasons));
     }
 
     /// <summary>Copies déjà inscrites au démarrage (chemin → dernière fois et nombre d'inscriptions) : s'inscrire deux fois aggrave.</summary>

@@ -118,6 +118,20 @@ public sealed class ResponseManager
         }
     }
 
+    /// <summary>Fichiers suspects déjà notés dans l'activité (chemin, contenu et score → date).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _noticed = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool FirstNotice(ScanResult result)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var old in _noticed.Where(n => now - n.Value > TimeSpan.FromMinutes(10)).ToList())
+        {
+            _noticed.TryRemove(old.Key, out _);
+        }
+
+        return _noticed.TryAdd($"{result.Path}|{result.Sha256}|{result.Score}", now);
+    }
+
     /// <summary>Fichier détecté (temps réel, analyse, lancement). Malveillant → quarantaine ; suspect → alerte.</summary>
     public ActionTaken HandleFileThreat(ScanResult result, ShieldBase? shield, string source)
     {
@@ -142,8 +156,14 @@ public sealed class ResponseManager
                 Score = result.Score,
                 ShieldId = shield?.Id
             });
-            Publish(ActivityKind.Detection, Severity.Medium, $"Fichier suspect : {fileName}", result.ThreatName, result.Path,
-                null, null, shield?.Id, ActionTaken.Logged, result.ThreatName, result.Score);
+            // Le même fichier, inchangé, est relu plusieurs fois de suite (copie, marque du Web, ouverture) : une seule ligne dans
+            // l'activité. Son lancement, lui, est toujours noté.
+            if (shield is ProcessShield || FirstNotice(result))
+            {
+                Publish(ActivityKind.Detection, Severity.Medium, $"Fichier suspect : {fileName}", result.ThreatName, result.Path,
+                    null, null, shield?.Id, ActionTaken.Logged, result.ThreatName, result.Score);
+            }
+
             result.Action = ActionTaken.Logged;
             return ActionTaken.Logged;
         }

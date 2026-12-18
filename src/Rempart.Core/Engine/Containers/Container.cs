@@ -33,6 +33,9 @@ public sealed record ContainerCommand(string Origin, string Image, string Comman
 public interface ICommandContainer
 {
     IReadOnlyList<ContainerCommand> Commands { get; }
+
+    /// <summary>Ce que la boîte inscrit au démarrage de Windows (clé Run, dossier Démarrage).</summary>
+    IReadOnlyList<ContainerCommand> AutoStarts => [];
 }
 
 /// <summary>Reconnaît et ouvre les boîtes que Windows ouvre d'un double-clic (ou que msiexec installe).</summary>

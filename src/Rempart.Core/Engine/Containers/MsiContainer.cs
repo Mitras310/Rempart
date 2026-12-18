@@ -16,6 +16,11 @@ internal sealed class MsiContainer(CompoundFile cfb) : IContainer, ICommandConta
     /// <summary>Commandes des actions personnalisées « programme » (connues une fois les fichiers parcourus).</summary>
     public IReadOnlyList<ContainerCommand> Commands => _commands;
 
+    private readonly List<ContainerCommand> _autoStarts = [];
+
+    /// <summary>Clés Run et raccourcis du dossier Démarrage que l'installateur crée (tables Registry et Shortcut).</summary>
+    public IReadOnlyList<ContainerCommand> AutoStarts => _autoStarts;
+
     private static readonly Guid InstallerClass = new("000C1084-0000-0000-C000-000000000046");
     private static readonly Guid PatchClass = new("000C1086-0000-0000-C000-000000000046");
 
@@ -49,9 +54,11 @@ internal sealed class MsiContainer(CompoundFile cfb) : IContainer, ICommandConta
             var scripts = tables?.CustomActions() ?? [];
             var propertyScripts = new List<Script>();
             _commands.Clear();
+            _autoStarts.Clear();
             if (tables is not null)
             {
                 _commands.AddRange(tables.Commands(fileNames));
+                _autoStarts.AddRange(tables.AutoStarts(fileNames));
                 // Valeurs données aux propriétés (actions « fixer une propriété », table Property) : lignes de commande que des
                 // lanceurs génériques exécuteront (WiX QuietExec…) et scripts PowerShell écrits dans l'installateur (Advanced
                 // Installer), lus comme le reste.
@@ -431,6 +438,68 @@ internal sealed class MsiContainer(CompoundFile cfb) : IContainer, ICommandConta
             }
 
             return commands;
+        }
+
+        /// <summary>Ce que l'installateur inscrit au démarrage : valeurs des clés Run (table Registry) et raccourcis du dossier Démarrage (table Shortcut).</summary>
+        public List<ContainerCommand> AutoStarts(Dictionary<string, string> fileNames)
+        {
+            var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var row in Rows("Property"))
+            {
+                if (row.TryGetValue("Property", out string? key) && row.TryGetValue("Value", out string? value))
+                {
+                    properties[key] = value;
+                }
+            }
+
+            var found = new List<ContainerCommand>();
+            void Add(string origin, string line)
+            {
+                line = Unescape(Expand(line, properties, fileNames)).Trim();
+                if (line.Length is > 3 and <= 32768 && found.Count < 64)
+                {
+                    found.Add(new ContainerCommand(origin, ImageOf(line), line));
+                }
+            }
+
+            foreach (var row in Rows("Registry"))
+            {
+                string key = Unescape(Expand(row.GetValueOrDefault("Key") ?? "", properties, fileNames)).TrimEnd('\\');
+                if ((key.EndsWith(@"\CurrentVersion\Run", StringComparison.OrdinalIgnoreCase) || key.EndsWith(@"\CurrentVersion\RunOnce", StringComparison.OrdinalIgnoreCase)) &&
+                    row.GetValueOrDefault("Value") is { Length: > 3 } data)
+                {
+                    Add("clé Run", data);
+                }
+            }
+
+            // Dossiers de l'installateur rangés, directement ou non, dans le dossier Démarrage.
+            var parents = Rows("Directory").Where(r => r.ContainsKey("Directory"))
+                .GroupBy(r => r["Directory"], StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().GetValueOrDefault("Directory_Parent") ?? "", StringComparer.Ordinal);
+            bool InStartup(string folder)
+            {
+                for (int i = 0; i < 16 && folder.Length > 0; i++)
+                {
+                    if (folder == "StartupFolder")
+                    {
+                        return true;
+                    }
+
+                    folder = parents.GetValueOrDefault(folder) ?? "";
+                }
+
+                return false;
+            }
+
+            foreach (var row in Rows("Shortcut"))
+            {
+                if (InStartup(row.GetValueOrDefault("Directory_") ?? "") && row.GetValueOrDefault("Target") is { Length: > 0 } target)
+                {
+                    string program = Expand(target, properties, fileNames);
+                    Add("dossier Démarrage", (program.Contains(' ') && !program.StartsWith('"') ? Quote(program) : program) + " " + (row.GetValueOrDefault("Arguments") ?? ""));
+                }
+            }
+
+            return found;
         }
 
         private const string InstallDir = @"C:\Program Files\Application\";

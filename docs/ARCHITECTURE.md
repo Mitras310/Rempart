@@ -196,6 +196,24 @@
     pour `ARCHIVE.LAUNCHED`, un paquet signé monte alors jusqu'à 60 (alerte, jamais la quarantaine).
   * *Démarrage* : une variable inventée dans le compte de l'utilisateur (« %TORO% » = chemin de PowerShell) est remplacée par sa
     valeur avant le jugement.
+* **Ajouts du 18/12 dans la nuit** (défauts vus sur un autre lot neuf) :
+  * *Scripts dépliés* : variable bâtie morceau par morceau puis retravaillée (sa valeur est suivie jusqu'à la fin de cette première
+    transformation) ; code PowerShell dont une lettre est partout remplacée par un mot parasite (« functiCapsn ») ; textes
+    chiffrés octet par octet par une fonction XOR, quand la clé est écrite dans le script (`TXor`).
+  * *Procédés précis* (`Scripts/ScriptTells.cs`) : contenu encodé coupé en au moins vingt morceaux puis exécuté (80 à 85), jeton
+    d'un serveur en nuage déposé dans un dossier web (85), redirection glissée devant une bibliothèque connue (70 à 80), serveur web
+    Node détourné (85 ; le bac à sable lui présente une demande POST imaginaire). Ces procédés sont jugés même si le bac à sable n'a
+    pas pu exécuter le script.
+  * *Excuse* : « télécharge puis exécute » à l'adresse officielle d'un outil connu (Chocolatey, Scoop, uv…) ne vaut plus que 25.
+  * *Installateurs* : les tables Registry et Shortcut sont lues (script inscrit au démarrage : `ARCHIVE.AUTOSTART`), de même
+    l'interpréteur livré et lancé par l'installateur (`ARCHIVE.INTERPRETER`) et la prise de contrôle à distance permanente vers une
+    adresse IP (`ARCHIVE.REMOTECONTROL`, qui peut alerter malgré une signature). Dans une boîte, le bac à sable est limité (12
+    exécutions, 25 s ; 4 exécutions, 8 s pour les scripts ordinaires), données d'abord aux scripts lancés ou camouflés.
+  * *Raccourcis* : cible rangée sur un autre ordinateur lue ; un programme sur un serveur d'Internet est bloqué (`LNK.REMOTE`).
+  * *Commandes* : code sorti d'une variable d'environnement et donné à un programme au nom caché (`CMD.ENVPIPE`, 80 à 88).
+  * *Démarrage* : script venu d'Internet inscrit au démarrage, jugé avec ses voisins (fichier suspect à côté, nom tiré au hasard
+    mesuré par `NameShape`, inscriptions répétées) ; un service de prise de contrôle à distance est mis en pause et soumis à
+    l'utilisateur.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
@@ -270,11 +288,13 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   AutoIt sont suivis et analysés par les règles, pas encore dépliés ni lus comme les scripts Windows.
 * **Scripts** : le décodeur « un caractère sur N » ne reconnaît que les fonctions dont le départ et le pas sont des nombres
   écrits dans la fonction (calculs simples compris) ; un contenu chiffré transporté par un script est jugé sur le geste (décoder, enregistrer,
-  lancer), jamais lu.
+  lancer), jamais lu. Les textes chiffrés par XOR sont lus quand la clé est écrite dans le script ; avec une clé reçue d'Internet
+  ou un vrai chiffrement (AES), non.
 * **Scripts Node et web** : le faux Node et la fausse page imitent les modules et les objets courants, pas tous ; un script qui
   exige un module rare ou une vraie page peut ne rien montrer.
 * **Outils de prise de contrôle à distance signés** : un outil peu connu, installé sous un nom ordinaire et relié à un site
-  ordinaire, ressemble à un vrai logiciel de dépannage ; seul son déguisement est reconnu.
+  ordinaire, ressemble à un vrai logiciel de dépannage ; seuls son déguisement et un accès permanent vers une simple adresse IP
+  sont reconnus.
 * **Faux composants de Windows** : le virus est retiré, mais un code déjà injecté dans un programme de Windows en marche
   (l'Explorateur, par exemple) y reste jusqu'au redémarrage du PC.
 * **Bac à sable des scripts** : seul JavaScript (JScript, Node, page web) est exécuté ; VBScript et PowerShell sont dépliés, pas exécutés. Un

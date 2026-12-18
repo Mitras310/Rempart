@@ -116,6 +116,10 @@ public static partial class CommandLineAnalyzer
         U(@"\b(?:i{~}ex|invoke-ex{~}pression)\b|\[script{~}block\]|frombase64{~}string|\s-e(?:c|n|nc\w{0,12})?\s+\(?\$\w|(?:%\w{1,64}%|\b(?:power{~}shell|pwsh)(?:\.exe)?)[""']?\s+(?:-\w+\s+(?:\w+\s+)?){0,6}\(?\s*\$\w{1,64}\b(?!\s*=)"),
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
+    [GeneratedRegex(@"\becho(?:\s|\.)\s*[\^""]{0,2}[%!]\^?\w{3,64}\^?[%!]\^?""?\s*\|\s*(?:@?\s*(?<who>[!%]\w{3,64}[!%])|""?(?:[^""|]*\\)?(?:powershell|pwsh)(?:\.exe)?""?)(?:\s+-[^\s|&]*(?:\s+[A-Za-z]\w*)?){0,8}\s+-(?:\s|$|"")",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 250)]
+    private static partial Regex EnvironmentPipe();
+
     /// <summary>La commande va-t-elle chercher son code dans le registre de Windows pour l'exécuter (virus « sans fichier ») ?</summary>
     public static bool RunsRegistryCode(string commandLine)
     {
@@ -193,6 +197,16 @@ public static partial class CommandLineAnalyzer
         if (cmd.Length > 0)
         {
             analysis.Findings.AddRange(rules.EvaluateText(cmd, FileKind.Script, commandLine: true));
+        }
+
+        // Ligne d'installation officielle d'un outil connu (Chocolatey, Scoop…), telle que son éditeur la donne à coller.
+        if (analysis.Findings.Any(f => f.RuleId == ScanEngine.Cradle) && Scripts.ScriptTells.OnlyOfficialInstall(cmd))
+        {
+            foreach (var f in analysis.Findings.Where(f => f.RuleId == ScanEngine.Cradle))
+            {
+                f.Score = Math.Min(f.Score, ScanEngine.OfficialInstallScore);
+                f.Description = "Installe un outil connu avec le script officiel de son éditeur (téléchargé puis exécuté).";
+            }
         }
 
         // Outils légitimes : ce qu'ils font d'après leurs arguments (détournement = refus, simple transfert = trace).
@@ -285,6 +299,16 @@ public static partial class CommandLineAnalyzer
         {
             Add("REGISTRYCODE", "Rempart:Behavior/RegistryCode", ThreatCategory.Trojan, 80,
                 "La commande lit du code caché dans le registre de Windows puis l'exécute : virus « sans fichier ».");
+        }
+
+        // « echo %Truc136% | !Machin! - » : le code est dans une variable d'environnement, donné à un interpréteur dont le nom est
+        // lui aussi caché dans une variable (GuLoader, labo du 18/12). Rien n'en paraît dans la commande : c'est le but.
+        if (EnvironmentPipe().Match(cmd) is { Success: true } pipe)
+        {
+            bool unnamed = pipe.Groups["who"].Success;
+            Add("ENVPIPE", "Rempart:Trojan/EnvironmentPipe", ThreatCategory.Trojan, unnamed ? 88 : 80,
+                unnamed ? "La commande sort un code caché d'une variable d'environnement et le donne à un programme dont le nom est caché lui aussi."
+                        : "La commande sort un code caché d'une variable d'environnement et le donne à PowerShell.");
         }
 
         // Faux dossier système (« C:\Windows \System32 ») : Windows le prend pour le vrai et élève sans demander.

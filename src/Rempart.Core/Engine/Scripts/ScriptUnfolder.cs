@@ -39,6 +39,12 @@ public sealed class UnfoldResult
     /// <summary>Procédés de camouflage reconnus (au-delà d'un usage ordinaire).</summary>
     public SortedSet<string> Techniques { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Textes écrits chiffrés, octet par octet (« 0x8D,(100+67),… » et une opération XOR), remis en clair.</summary>
+    public List<string> Deciphered { get; } = new();
+
+    /// <summary>Plus grand nombre de morceaux recollés dans une même variable.</summary>
+    public int Pieces { get; set; }
+
     public bool Padding { get; set; }
 
     /// <summary>Dépliage arrêté avant la fin (taille ou temps) : le résultat est partiel.</summary>
@@ -83,6 +89,7 @@ public static partial class ScriptUnfolder
     public const string TPadding = "rembourrage (code inutile en masse)";
     public const string TFormat = "texte réordonné";
     public const string TStride = "texte gardé un caractère sur plusieurs";
+    public const string TXor = "texte chiffré octet par octet";
 
     private static string U(string masked) => masked.Replace("{~}", "", StringComparison.Ordinal);
 
@@ -164,7 +171,7 @@ public static partial class ScriptUnfolder
     {
         "require(", "module.exports", "exports.", "__webpack", "define(", "document.", "window.", "process.env", "globalthis",
         "navigator.", "addeventlistener(", "import(", "export default", "export function", "export const", "use strict",
-        "export{", "import{", "export *", "import.meta"
+        "export{", "import{", "export *", "import.meta", "process.getbuiltinmodule", "process.mainmodule"
     };
 
     /// <summary>Marques propres à Node et aux bundles web (absentes des scripts Windows Script Host, où elles n'existent pas).</summary>
@@ -431,6 +438,13 @@ public static partial class ScriptUnfolder
                 t.Add(TStride);
             }
 
+            if (Result.Deciphered.Count >= 3)
+            {
+                t.Add(TXor);
+            }
+
+            Result.Pieces = Accumulations;
+
             if (Result.Padding)
             {
                 t.Add(TPadding);
@@ -532,6 +546,12 @@ public static partial class ScriptUnfolder
 
         // Fonctions maison qui ne gardent qu'un caractère sur N de leur argument : leurs appels sont décodés à chaque tour.
         var strides = language == ScriptLanguage.PowerShell ? FindStrideDecoders(code) : null;
+        // Fonctions maison qui déchiffrent une liste d'octets (XOR) : leurs appels sont remplacés par le texte en clair.
+        if (language == ScriptLanguage.PowerShell)
+        {
+            code = Deciphered(code, ctx);
+        }
+
         string Step(string c)
         {
             c = Apply(Strided(c, ctx, strides), ctx, transforms);
@@ -582,6 +602,16 @@ public static partial class ScriptUnfolder
             bool derived = i >= ctx.Original;
             if (value.Length >= 48 && TryDecode(run, value, depth, language, code))
             {
+                continue;
+            }
+
+            // Code PowerShell bâti par un autre script, une lettre remplacée partout par un mot parasite (« functiCapsn » pour
+            // « function ») : le mot parasite se lit dans les mots connus, le code est remis en clair puis déplié.
+            if (derived && language != ScriptLanguage.PowerShell && Unmarked(value) is { } clean)
+            {
+                run.MarkerEdits++;
+                CollectCommands(run, clean);
+                AddLayer(run, clean, ScriptLanguage.PowerShell, "texte reconstitué", depth);
                 continue;
             }
 
@@ -1560,10 +1590,14 @@ public static partial class ScriptUnfolder
         };
 
         var own = new HashSet<int>();
+        var literalAt = new HashSet<int>();
+        // Valeur de chaque variable après chaque affectation (position de fin, texte, longueur atteinte).
+        var history = new Dictionary<string, List<(int End, StringBuilder Text, int Length, int Pieces)>>(comparer);
         foreach (Match m in assignRegex.Matches(code))
         {
             string name = m.Groups["n"].Value;
             string value = ctx.Get(m, "v");
+            literalAt.Add(m.Groups["n"].Index);
             bool append = m.Groups["op"].Value == "+=" || m.Groups["self"].Success;
             if (m.Groups["self"].Success)
             {
@@ -1587,6 +1621,16 @@ public static partial class ScriptUnfolder
             {
                 values[name] = new StringBuilder(value);
             }
+
+            if (language != ScriptLanguage.JScript)
+            {
+                if (!history.TryGetValue(name, out var past))
+                {
+                    history[name] = past = [];
+                }
+
+                past.Add((m.Index + m.Length, values[name], values[name].Length, append ? (past.Count == 0 ? 0 : past[^1].Pieces) + 1 : 0));
+            }
         }
 
         if (values.Count == 0)
@@ -1602,12 +1646,17 @@ public static partial class ScriptUnfolder
             _ => JsAnyAssign.Value
         };
         var total = new Dictionary<string, int>(comparer);
+        var firstOther = new Dictionary<string, int>(comparer);
         foreach (Match m in anyAssign.Matches(code))
         {
             string name = m.Groups["n"].Value;
             if (values.ContainsKey(name))
             {
                 total[name] = total.GetValueOrDefault(name) + 1;
+                if (!literalAt.Contains(m.Groups["n"].Index))
+                {
+                    firstOther.TryAdd(name, m.Groups["n"].Index);
+                }
             }
         }
 
@@ -1620,12 +1669,34 @@ public static partial class ScriptUnfolder
             }
         }
 
-        if (known.Count == 0)
+        // Variable bâtie morceau par morceau, puis retravaillée (« A = Replace(A, "Caps", "o") ») : sa valeur est connue jusqu'à
+        // la fin de cette première transformation, qui peut alors être calculée. Après, elle redevient inconnue.
+        var partial = new Dictionary<string, (string Value, int From, int To)>(comparer);
+        int partialPieces = 0;
+        foreach (var (name, at) in firstOther)
+        {
+            if (known.ContainsKey(name) || !history.TryGetValue(name, out var past))
+            {
+                continue;
+            }
+
+            int last = past.FindLastIndex(p => p.End <= at);
+            if (last < 0 || past[last].Length == 0)
+            {
+                continue;
+            }
+
+            int end = code.AsSpan(at).IndexOfAny('\n', language == ScriptLanguage.VBScript ? ':' : ';');
+            partial[name] = (past[last].Text.ToString(0, past[last].Length), past[last].End, end < 0 ? code.Length : at + end);
+            partialPieces = Math.Max(partialPieces, past[last].Pieces);
+        }
+
+        if (known.Count == 0 && partial.Count == 0)
         {
             return code;
         }
 
-        int accumulated = appends.Where(a => known.ContainsKey(a.Key)).Select(a => a.Value).DefaultIfEmpty(0).Max();
+        int accumulated = Math.Max(partialPieces, appends.Where(a => known.ContainsKey(a.Key)).Select(a => a.Value).DefaultIfEmpty(0).Max());
         ctx.Run.Accumulations = Math.Max(ctx.Run.Accumulations, accumulated);
 
         var placeholders = new Dictionary<string, string>(comparer);
@@ -1639,9 +1710,20 @@ public static partial class ScriptUnfolder
         string next = useRegex.Replace(code, m =>
         {
             string name = m.Groups["n"].Value;
-            if (!known.TryGetValue(name, out string? value) || ctx.Exhausted || own.Contains(m.Groups["n"].Index))
+            if (ctx.Exhausted || own.Contains(m.Groups["n"].Index))
             {
                 return m.Value;
+            }
+
+            if (!known.TryGetValue(name, out string? value))
+            {
+                int index = m.Groups["n"].Index;
+                if (!partial.TryGetValue(name, out var span) || index < span.From || index > span.To)
+                {
+                    return m.Value;
+                }
+
+                value = span.Value;
             }
 
             if (!placeholders.TryGetValue(name, out string? ph))
@@ -2218,6 +2300,340 @@ public static partial class ScriptUnfolder
         }
 
         return sb.Length == 0 ? null : sb.ToString();
+    }
+
+    // ------------------------------------------------------------------ Décodeurs XOR, octet par octet
+
+    private const string KeyExpression = @"\(?\s*(?:\[[\w.]{1,30}\]\s*)?(?<k>0x[0-9a-f]{1,2}|\d{1,3}|\$[\w:]{1,64})\s*(?<index>\[)?";
+
+    private static readonly Regex XorKey = new(@"-bx{~}or\s*".Replace("{~}", "", StringComparison.Ordinal) + KeyExpression,
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+
+    /// <summary>Opération écrite dans l'autre sens : « 222 -bxor $b[$i] », « $cle[$i % $cle.Length] -bxor $b[$i] ».</summary>
+    private static readonly Regex XorKeyFirst = new(@"(?<![\w$])(?<k>0x[0-9a-f]{1,2}|\d{1,3})\s*-bx{~}or\s*\$".Replace("{~}", "", StringComparison.Ordinal),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+
+    private readonly record struct XorDecoder(string Name, byte[] Key, bool Base64, bool Wide);
+
+    private const int MaxDeciphered = 4_000;
+
+    /// <summary>
+    /// Fonctions PowerShell qui déchiffrent par XOR une liste d'octets ou un texte Base64, avec une clé écrite dans le script
+    /// (CountLoader, labo du 18/12 : « Nom @(0x8D,(100+67),0xAD…) ») : chaque appel est remplacé par son texte en clair.
+    /// </summary>
+    private static string Deciphered(string code, Ctx ctx)
+    {
+        if (code.IndexOf("-bxor", StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            return code;
+        }
+
+        try
+        {
+            foreach (var decoder in FindXorDecoders(code, ctx))
+            {
+                if (ctx.Exhausted || ctx.Run.OutOfTime)
+                {
+                    break;
+                }
+
+                code = Decipher(code, ctx, decoder);
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            ctx.Run.Result.Partial = true;
+        }
+
+        return code;
+    }
+
+    private static List<XorDecoder> FindXorDecoders(string code, Ctx ctx)
+    {
+        var found = new List<XorDecoder>();
+        foreach (Match head in PsFunctionHead().Matches(code.Length > 4_000_000 ? code[..4_000_000] : code))
+        {
+            if (found.Count >= MaxStrideDecoders)
+            {
+                break;
+            }
+
+            string? body = Braced(code, head.Index + head.Length - 1, 6000);
+            if (body is null || body.IndexOf("-bxor", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                continue;
+            }
+
+            byte[]? key = null;
+            foreach (Match m in XorKey.Matches(body).Concat(XorKeyFirst.Matches(body)))
+            {
+                string k = m.Groups["k"].Value;
+                // « $b[$i] -bxor $cle[...] » : la clé est une liste ou un texte ; « -bxor $cle » : un nombre.
+                key = k[0] != '$' ? OneByte(k) : KeyOf(code, head.Groups["params"].Value + "\n" + body, ctx, k);
+                if (key is { Length: > 0 })
+                {
+                    break;
+                }
+            }
+
+            if (key is { Length: > 0 } && key.Any(b => b != 0))
+            {
+                found.Add(new XorDecoder(head.Groups["name"].Value, key, body.Contains("base64", StringComparison.OrdinalIgnoreCase),
+                    body.Contains("unicode.getstring", StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        return found;
+    }
+
+    private static byte[]? OneByte(string number) => Evaluate(number) is { } v and >= 0 and <= 255 ? [(byte)v] : null;
+
+    /// <summary>Clé tenue dans une variable : nombre, liste d'octets ou texte, donné dans la fonction ou ailleurs dans le script.</summary>
+    private static byte[]? KeyOf(string code, string body, Ctx ctx, string variable)
+    {
+        string name = Regex.Escape(variable);
+        var number = new Regex(name + @"\s*=\s*(?:\[[\w.]{1,30}\]\s*)?(?<n>0x[0-9a-f]{1,2}|\d{1,3})(?![\w.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+        var text = new Regex(name + @"\s*=\s*[^;\r\n\x01]{0,120}\x01(?<s>\d+)\x02", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+        var list = new Regex(name + @"\s*=\s*(?:\[[\w.\[\]]{1,30}\]\s*)?@?\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+        foreach (string place in new[] { body, code })
+        {
+            if (number.Match(place) is { Success: true } n)
+            {
+                return OneByte(n.Groups["n"].Value);
+            }
+
+            if (list.Match(place) is { Success: true } l && ByteList(place, l.Index + l.Length - 1, out _) is { } bytes)
+            {
+                return bytes;
+            }
+
+            if (text.Match(place) is { Success: true } t && ctx.Get(t, "s") is { Length: > 0 and <= 512 } s)
+            {
+                return Encoding.UTF8.GetBytes(s);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Liste d'octets « (0x8D,(100+67),157…) » à partir de sa parenthèse ouvrante ; null si un élément n'est pas un nombre.</summary>
+    private static byte[]? ByteList(string code, int open, out int after)
+    {
+        after = open;
+        if (open >= code.Length || code[open] != '(')
+        {
+            return null;
+        }
+
+        var bytes = new List<byte>();
+        int depth = 0, start = open + 1;
+        for (int i = open; i < code.Length && i - open < 2_000_000; i++)
+        {
+            char c = code[i];
+            if (c == '(')
+            {
+                depth++;
+            }
+            else if ((c == ',' && depth == 1) || (c == ')' && depth == 1))
+            {
+                string item = code[start..i].Trim();
+                if (item.Length is 0 or > 80 || Evaluate(item) is not { } v || v is < 0 or > 255)
+                {
+                    return null;
+                }
+
+                bytes.Add((byte)v);
+                start = i + 1;
+                if (c == ')')
+                {
+                    after = i + 1;
+                    return bytes.ToArray();
+                }
+            }
+            else if (c == ')')
+            {
+                depth--;
+            }
+            else if (!(char.IsAsciiHexDigit(c) || c is 'x' or 'X' or '+' or '-' or '*' or '/' or ' ' or '\t' or '\r' or '\n'))
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static string Decipher(string code, Ctx ctx, XorDecoder decoder)
+    {
+        var call = new Regex(@"(?<![\w$\-])" + Regex.Escape(decoder.Name) + @"(?![\w\-])\s*(?:-\w{1,64}\s+)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexBudget);
+        var sb = new StringBuilder(code.Length);
+        int at = 0;
+        foreach (Match m in call.Matches(code))
+        {
+            if (m.Index < at || ctx.Exhausted || ctx.Run.OutOfTime || ctx.Run.Result.Deciphered.Count >= MaxDeciphered)
+            {
+                continue;
+            }
+
+            int i = m.Index + m.Length;
+            byte[]? data = null;
+            int end = i;
+            // « Nom @(…) », « Nom (…) », « Nom (@(…)) », « Nom ([byte[]](…)) », « Nom 'base64' ».
+            int open = i, outer = 0;
+            while (open < code.Length && open - i < 60 && outer < 3)
+            {
+                char c = code[open];
+                if (c is ' ' or '@' or '\t')
+                {
+                    open++;
+                }
+                else if (c == '[')
+                {
+                    int close = code.IndexOf(']', open);
+                    if (close < 0 || close - open > 24)
+                    {
+                        break;
+                    }
+
+                    open = close + 1;
+                }
+                else if (c == ']')
+                {
+                    open++;
+                }
+                else if (c == '(')
+                {
+                    data = ByteList(code, open, out end);
+                    if (data is not null)
+                    {
+                        break;
+                    }
+
+                    outer++;
+                    open++;
+                }
+                else if (c == '\x01' && decoder.Base64)
+                {
+                    int close = code.IndexOf('\x02', open);
+                    if (close > 0 && int.TryParse(code.AsSpan(open + 1, close - open - 1), CultureInfo.InvariantCulture, out int literal) && literal < ctx.Lits.Count)
+                    {
+                        data = FromBase64Loose(ctx.Lits[literal], 4);
+                        end = close + 1;
+                    }
+
+                    break;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (data is null || data.Length == 0)
+            {
+                continue;
+            }
+
+            byte[] clear = new byte[data.Length];
+            for (int k = 0; k < data.Length; k++)
+            {
+                clear[k] = (byte)(data[k] ^ decoder.Key[k % decoder.Key.Length]);
+            }
+
+            if (IsProgram(clear))
+            {
+                if (ctx.Run.Result.Programs.Count < MaxPrograms)
+                {
+                    ctx.Run.Result.Programs.Add(clear);
+                }
+
+                continue;
+            }
+
+            string text = decoder.Wide ? Encoding.Unicode.GetString(clear) : Encoding.UTF8.GetString(clear);
+            if (text.Count(c => c is >= ' ' and < '\x7F' or '\t' or '\r' or '\n') < text.Length * 0.9)
+            {
+                continue; // pas la bonne clé, ou des données
+            }
+
+            while (outer-- > 0 && end < code.Length)
+            {
+                int next = end;
+                while (next < code.Length && code[next] == ' ')
+                {
+                    next++;
+                }
+
+                if (next < code.Length && code[next] == ')')
+                {
+                    end = next + 1;
+                }
+            }
+
+            string? ph = ctx.New(text);
+            if (ph is null)
+            {
+                break;
+            }
+
+            ctx.Run.Result.Deciphered.Add(text);
+            sb.Append(code, at, m.Index - at).Append(' ').Append(ph);
+            at = end;
+        }
+
+        return at == 0 ? code : sb.Append(code, at, code.Length - at).ToString();
+    }
+
+    // ------------------------------------------------------------------ Mots parasites
+
+    /// <summary>Mots de PowerShell dont une lettre a été remplacée par un mot parasite (« functi#n », « r#turn », « str#ng »…).</summary>
+    [GeneratedRegex(@"\bfuncti(?<o>[A-Za-z0-9~^_]{2,14})n\b|\bretur(?!n)(?<n>[A-Za-z0-9~^_]{2,14})\b|\br(?<e>[A-Za-z0-9~^_]{2,14})turn\b|\[str(?<i>[A-Za-z0-9~^_]{2,14})ng\]|\bs(?<u>[A-Za-z0-9~^_]{2,14})bstring\b|\bfunc(?<t>[A-Za-z0-9~^_]{2,14})ion\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex BrokenKeyword();
+
+    /// <summary>
+    /// Code PowerShell dont une lettre est partout remplacée par un mot parasite : le code remis en clair, ou null. Il faut que le
+    /// même parasite casse au moins deux mots connus, et que le texte ressemble à du PowerShell (des « $ »).
+    /// </summary>
+    internal static string? Unmarked(string value)
+    {
+        if (value.Length < 200 || Count(value, "$") < 3)
+        {
+            return null;
+        }
+
+        try
+        {
+            var votes = new Dictionary<(string Word, char Letter), int>();
+            foreach (Match m in BrokenKeyword().Matches(value.Length > 400_000 ? value[..400_000] : value))
+            {
+                foreach (char letter in "oneiut")
+                {
+                    if (m.Groups[letter.ToString()] is { Success: true } g)
+                    {
+                        votes[(g.Value, letter)] = votes.GetValueOrDefault((g.Value, letter)) + 1;
+                    }
+                }
+            }
+
+            foreach (var ((word, letter), _) in votes.Where(v => v.Value >= 2).OrderByDescending(v => v.Value))
+            {
+                if (Count(value, word) >= 6)
+                {
+                    string clean = value.Replace(word, letter.ToString(), StringComparison.Ordinal);
+                    if (clean.Contains("function", StringComparison.OrdinalIgnoreCase) || clean.Contains("return", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return clean;
+                    }
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // texte trop tortueux
+        }
+
+        return null;
     }
 
     // ------------------------------------------------------------------ Batch

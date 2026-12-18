@@ -33,6 +33,12 @@ public static partial class ScriptTransfer
                 return new ToolHit("OneDrive.UpdateHijack", ThreatCategory.Downloader, 85, "Détournement de l'adresse de mise à jour de OneDrive.");
             }
 
+            // Jeton d'accès d'un serveur en nuage recopié dans un dossier web, ou envoyé ailleurs.
+            if (Scripts.ScriptTells.CloudSecrets(t) is { } cloud)
+            {
+                return new ToolHit("Script.CloudCredentials", cloud.Category, cloud.Score, $"Un script {cloud.Text}.");
+            }
+
             if (!fromFile && Propagation(t) is { } spread)
             {
                 return spread;

@@ -207,10 +207,27 @@ public static class CliTools
         var engine = CreateEngine(quiet: true);
         var options = new ScanOptions { UseCache = false };
         byte[] head = new byte[Math.Min(info.Length, 64 * 1024 * 1024)];
+        // Liste du contenu : chaque fichier est jugé sans bac à sable (un installateur peut livrer des milliers de scripts) et
+        // pendant une minute au plus ; le verdict complet, à la fin, l'utilise comme le fait la protection.
+        var sandbox = Rempart.Core.Engine.Scripts.ScriptEmulator.IsolatedRunner;
+        Rempart.Core.Engine.Scripts.ScriptEmulator.IsolatedRunner = null;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         using (var fs = File.OpenRead(path))
         {
             fs.ReadExactly(head);
             fs.Position = 0;
+            if (ShortcutReader.Read(head) is { } link)
+            {
+                Console.WriteLine($"Raccourci : cible « {Short(link.Target ?? "(aucune lisible)", 400)} »");
+                Console.WriteLine($"  Arguments ({link.Arguments.Length} caractères) : {Short(link.Arguments, 1200)}");
+                Console.WriteLine($"  Dossier de travail : {Short(link.WorkingDirectory ?? "-")} · icône : {Short(link.IconLocation ?? "-")} · nom : {Short(link.Name ?? "-")} · fenêtre : {link.ShowCommand}");
+                Console.WriteLine("  Textes du fichier : " + Short(string.Join(" | ", ShortcutTexts(head)), 1500));
+            }
+            else if (ext == ".lnk")
+            {
+                Console.WriteLine("Raccourci illisible ou faux : " + Short(string.Join(" | ", ShortcutTexts(head)), 1500));
+            }
+
             try
             {
                 using var box = Rempart.Core.Engine.Containers.ContainerReader.Open(fs);
@@ -227,7 +244,7 @@ public static class CliTools
                         }
 
                         string verdict = "";
-                        if (entry.Length <= 64L * 1024 * 1024)
+                        if (clock.Elapsed < TimeSpan.FromSeconds(60) && entry.Length <= 64L * 1024 * 1024)
                         {
                             try
                             {
@@ -250,6 +267,11 @@ public static class CliTools
                         {
                             Console.WriteLine($"  Commande ({command.Origin}) : {Short(command.CommandLine)}");
                         }
+
+                        foreach (var command in commands.AutoStarts.Take(20))
+                        {
+                            Console.WriteLine($"  Au démarrage de Windows ({command.Origin}) : {Short(command.CommandLine)}");
+                        }
                     }
                 }
             }
@@ -268,6 +290,7 @@ public static class CliTools
             }
         }
 
+        Rempart.Core.Engine.Scripts.ScriptEmulator.IsolatedRunner = sandbox;
         var signature = engine.Trust.Verify(path);
         Console.WriteLine($"Signature : {signature.Level}{(signature.Signer is { Length: > 0 } by ? " · " + Short(by, 100) : "")} · {signature.Detail}");
         var r = engine.ScanFile(path, options);
@@ -278,6 +301,22 @@ public static class CliTools
         }
 
         return 0;
+    }
+
+    /// <summary>Textes lisibles (6 caractères et plus, simples ou Unicode) d'un raccourci : ce qu'il reste quand sa cible est inhabituelle.</summary>
+    private static IEnumerable<string> ShortcutTexts(byte[] data)
+    {
+        byte[] part = data.Length > 64 * 1024 ? data[..(64 * 1024)] : data;
+        foreach (var encoding in new[] { Encoding.Unicode, Encoding.Latin1 })
+        {
+            foreach (int shift in encoding == Encoding.Unicode ? new[] { 0, 1 } : new[] { 0 })
+            {
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(encoding.GetString(part, shift, part.Length - shift), "[ -~]{6,}"))
+                {
+                    yield return m.Value.Trim();
+                }
+            }
+        }
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System.Text;
 using Rempart.Core.Engine;
+using Rempart.Core.Engine.Containers;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
 using Rempart.Service.Shields;
@@ -167,6 +168,32 @@ internal static class HardeningTests
 
     private static void SelfInstallTests(Action<string, bool, string> truth)
     {
+        // Labo du 18/12 au soir : noms tirés au hasard, installateurs qui livrent leur interpréteur, prise de contrôle à distance.
+        truth("Nom tiré au hasard", new[] { "xHD7n564", "wmj5id1y", "jjkosRHCgziz", "xve25vsxweoept7g1pjys8qi9f" }.All(NameShape.LooksRandom) &&
+            !new[] { "postinstall", "Microsoft", "installer", "keyboard", "Qt5Quick", "node_modules", "Malwarebytes", "vcruntime140", "d41d8cd98f00b204e9800998ecf8427e", "helper" }.Any(NameShape.LooksRandom),
+            "« xHD7n564 » oui, « postinstall » non");
+        var parts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "node.exe", "abc.js", "outil.exe" };
+        truth("Installateur qui livre son interpréteur", InstallerLaunch.OwnInterpreter("node.exe \"abc.js\"", parts) is { Data: "abc.js" } &&
+            InstallerLaunch.OwnInterpreter("node.exe \"ailleurs.js\"", parts) is null && InstallerLaunch.OwnInterpreter("outil.exe \"abc.js\"", parts) is null, "node.exe et son script, tous deux dans la boîte");
+        ContainerCommand Start(string line) => new("clé Run", "", line);
+        truth("Installateur qui inscrit un script au démarrage", InstallerLaunch.ScriptAtStartup([Start("\"C:\\Program Files\\Essai\\essai.exe\" --reduit")]) is null &&
+            InstallerLaunch.ScriptAtStartup([Start("wscript.exe //B //Nologo \"C:\\x\\lance.vbs\" \"C:\\x\\helper.exe\"")]) is not null, "un script oui, un programme non");
+        truth("Prise de contrôle à distance", RemoteControl.Unattended("\"C:\\x\\Client.exe\" \"?e=Access&y=Guest&h=203.0.113.7&p=443&s=1\"") is { Host: "203.0.113.7" } &&
+            RemoteControl.Unattended("?h=203.0.113.7&amp;p=8041&amp;k=BgIA&amp;e=Access&amp;y=Guest") is not null && RemoteControl.Unattended("?e=Access&y=Guest&h=assistance.essai.invalid&p=443") is null &&
+            RemoteControl.Unattended("?e=Access&y=Guest&h=192.168.1.4&p=443") is null && RemoteControl.Unattended("?e=Support&y=Guest&h=203.0.113.7&p=443") is null,
+            "accès permanent vers une adresse IP publique seulement");
+        const string dropped = @"C:\Users\essai\AppData\Local\xHD7n564\wmj5id1y\jjkosRHCgziz.vbs", ordinary = @"C:\Users\essai\AppData\Local\Essai\lance.vbs";
+        truth("Script venu d'Internet inscrit au démarrage", PersistenceShield.ScriptClues(dropped, "postinstall.cmd", 1) is { Weight: >= 30 } && PersistenceShield.ScriptClues(dropped, null, 2) is { Weight: >= 30 } &&
+            PersistenceShield.ScriptClues(dropped, null, 1) is { Weight: < 30 } && PersistenceShield.ScriptClues(ordinary, null, 1) is null, "deux indices pour l'annuler, un seul pour prévenir");
+
+        const string wscript = @"C:\Windows\System32\wscript.exe", inDownloads = @"C:\Users\essai\Downloads\lance.vbs";
+        truth("Programmes liés à un script malveillant", PersistenceShield.WorksWith(wscript, "wscript.exe //B \"" + dropped + "\"", dropped) &&
+            PersistenceShield.WorksWith(@"C:\Users\essai\AppData\Local\xHD7n564\wmj5id1y\helper.exe", "helper.exe", dropped) &&
+            !PersistenceShield.WorksWith(@"C:\Windows\System32\notepad.exe", "notepad.exe \"" + dropped + "\"", dropped) &&
+            PersistenceShield.WorksWith(wscript, "wscript.exe \"" + inDownloads + "\"", inDownloads) &&
+            !PersistenceShield.WorksWith(wscript, "wscript.exe \"C:\\Users\\essai\\Downloads\\autre.vbs\"", inDownloads) &&
+            !PersistenceShield.WorksWith(@"C:\Users\essai\Downloads\jeu.exe", "jeu.exe", inDownloads), "son dossier, jamais les autres fichiers de Téléchargements");
+
         truth("Nom qui imite Windows", PersistenceAnalyzer.IsWindowsLikeName(@"C:\Users\essai\AppData\Roaming\windows.exe") &&
             PersistenceAnalyzer.IsWindowsLikeName(@"C:\Users\essai\AppData\Roaming\WindowsUpdate.exe") &&
             !PersistenceAnalyzer.IsWindowsLikeName(@"C:\Users\essai\AppData\Roaming\Essai\essai.exe"), "« windows.exe » oui, « essai.exe » non");

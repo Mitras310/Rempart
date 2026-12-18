@@ -198,7 +198,7 @@ public static partial class ScriptEmulator
   var rec = g.__rec, quit = g.__quit, textToB64 = g.__textToB64, b64ToText = g.__b64ToText, inflate = g.__inflate, decipher = g.__decipher;
   var WORLD = String(g.__world), SELF = String(g.__self), HOST = 'DESKTOP-7Q2M4KD', HOME = 'C:\\Users\\user';
   var MARK = '/*contenu-recu-d-internet*/';
-  var queue = [], ticks = 0, remotes = new WeakSet();
+  var queue = [], ticks = 0, remotes = new WeakSet(), watchers = [];
   function str(v) { try { if (v === undefined || v === null) { return ''; } if (remotes.has(v)) { return MARK; } return typeof v === 'object' ? (v.__buffer ? v.toString() : json(v)) : String(v); } catch (e) { return ''; } }
   function json(v) { try { return nativeStringify(v) || ''; } catch (e) { return ''; } }
   function tainted(v) { try { return remotes.has(v) || str(v).indexOf(MARK) >= 0; } catch (e) { return false; } }
@@ -206,6 +206,7 @@ public static partial class ScriptEmulator
   g.__rempart_tick = function () {
     var n = 0;
     while (queue.length > 0 && n < 20 && ticks < 400) { var f = queue.shift(); n++; ticks++; try { f(); } catch (e) {} }
+    if (queue.length === 0) { watchers.forEach(function (w) { try { w(); } catch (e) {} }); }
     return queue.length > 0 && ticks < 400;
   };
   function ran(code) { var s = str(code); rec('code', '', '', '', s.slice(0, 2000000)); if (tainted(code)) { rec('remotecode', '', '', '', ''); } }
@@ -375,7 +376,30 @@ public static partial class ScriptEmulator
       };
       return req;
     }
-    return { request: request, get: function (a, b, c) { var r = request(a, b, c); r.end(); return r; }, Agent: function () { return {}; }, globalAgent: {}, createServer: function () { return emitter({ listen: function () { return this; }, close: function () {}, address: function () { return { port: 0 }; } }); } };
+    // Serveur imite : une demande POST imaginaire est presentee au serveur que le script ouvre, ou au coeur du serveur web s'il
+    // l'a remplace (porte derobee en memoire). Executer ce qu'elle contient prouve l'intention.
+    function Server(h) { var s = emitter(this); delete s.emit; s.__handler = typeof h === 'function' ? h : null; return s; }
+    var plain = function () { return true; };
+    Server.prototype = { emit: plain, listen: function () { var s = this, h = s.__handler; if (h && asked < 3) { asked++; later(function () { var p = visit('/'); h(p.req, p.res); }); } var cb = callbackOf(arguments); if (cb) { later(cb); } return s; },
+      close: function () {}, address: function () { return { port: 0 }; }, unref: function () { return this; }, setTimeout: function () { return this; } };
+    var asked = 0, hooked = null;
+    function visit(url) {
+      var req = emitter({ method: 'POST', url: url, headers: { host: 'localhost', 'content-type': 'application/octet-stream', 'content-length': '64' }, socket: {}, connection: {}, setEncoding: function () {}, resume: function () {}, body: MARK });
+      req.__auto = { data: [wrap(new Uint8Array(MARK.length), true)], end: [], close: [] };
+      req[Symbol.asyncIterator] = function () { var done = false; return { next: function () { var v = done; done = true; return Promise.resolve(v ? { done: true, value: undefined } : { done: false, value: wrap(new Uint8Array(MARK.length), true) }); } }; };
+      var res = emitter({ statusCode: 200, headersSent: false, setHeader: function () {}, getHeader: function () {}, writeHead: function () { return res; }, write: function () { return true; }, end: function () { return res; } });
+      return { req: req, res: res };
+    }
+    watchers.push(function () {
+      var now = Server.prototype.emit;
+      if (now === plain || now === hooked || typeof now !== 'function') { return false; }
+      hooked = now;
+      var urls = ['/'], re = /["'`](\/[\w\-\/.]{1,60})["'`]/g, m, src = Function.prototype.toString.call(now) + '\n' + SELF.slice(0, 300000);
+      while (urls.length < 6 && (m = re.exec(src))) { urls.push(m[1]); }
+      urls.forEach(function (u) { later(function () { var p = visit(u); now.call(new Server(), 'request', p.req, p.res); }); });
+      return true;
+    });
+    return { request: request, get: function (a, b, c) { var r = request(a, b, c); r.end(); return r; }, Agent: function () { return {}; }, globalAgent: {}, Server: Server, createServer: function (a, b) { return new Server(typeof a === 'function' ? a : b); } };
   }
   function webResponse(text) {
     if (text) {
@@ -514,7 +538,7 @@ public static partial class ScriptEmulator
     'socket.io-client': function () { var f = function (u) { return Socket(u); }; f.io = f; f.connect = f; return f; }, crypto: cryptoModule, zlib: zlibModule, vm: function () { return vm; }, util: function () { return util; }, events: function () { return EventEmitter; },
     url: function () { return { URL: URLImpl, parse: function (u) { return new URLImpl(u); }, fileURLToPath: function () { return HOME + '\\Downloads\\index.js'; }, pathToFileURL: function (p) { return { href: 'file:///' + str(p) }; } }; },
     querystring: function () { return { stringify: function (o) { return json(o); }, parse: function () { return {}; }, escape: encodeURIComponent, unescape: decodeURIComponent }; }, buffer: function () { return { Buffer: Buffer }; }, process: function () { return process; },
-    net: netModule, tls: netModule, module: function () { return { createRequire: function () { return require; }, builtinModules: [] }; }, timers: function () { return g; }, 'timers/promises': function () { return { setTimeout: function () { return Promise.resolve(); } }; },
+    net: netModule, tls: netModule, module: function () { return Module; }, timers: function () { return g; }, 'timers/promises': function () { return { setTimeout: function () { return Promise.resolve(); } }; },
     assert: function () { return function () {}; }, clipboardy: function () { var w = function (t) { rec('clip', str(t), '', '', ''); return Promise.resolve(); }; return { write: w, writeSync: w, read: function () { return Promise.resolve(''); }, readSync: function () { return ''; } }; }
   };
   function load(n) {
@@ -534,6 +558,8 @@ public static partial class ScriptEmulator
     cwd: function () { return HOME + '\\Downloads'; }, chdir: function () {}, exit: function () { quit(); throw '__rempart_quit__'; }, kill: function () { return true; }, uptime: function () { return 1; }, hrtime: function () { return [1, 1]; }, memoryUsage: function () { return { rss: 1, heapTotal: 1, heapUsed: 1 }; }, umask: function () { return 0; }, binding: function () { return any('binding'); },
     nextTick: function (f) { var a = Array.prototype.slice.call(arguments, 1); later(function () { f.apply(null, a); }); }, emitWarning: function () {}, stdout: emitter({ write: function () { return true; }, isTTY: false }), stderr: emitter({ write: function () { return true; } }), stdin: emitter({ resume: function () {}, setEncoding: function () {} }) });
   process.hrtime.bigint = function () { return 1; };
+  process.getBuiltinModule = function (n) { return load(n); };
+  process.mainModule = { require: require, filename: HOME + '\\Downloads\\index.js', exports: {}, children: [], paths: [] };
 
   // ---- Objets communs a Node et aux navigateurs
   function timer(f) { var a = Array.prototype.slice.call(arguments, 2); if (typeof f === 'string') { var c = f; later(function () { runCode(c); }); } else if (typeof f === 'function') { later(function () { f.apply(null, a); }); } return { ref: function () { return this; }, unref: function () { return this; }, hasRef: function () { return true; } }; }
@@ -567,11 +593,16 @@ public static partial class ScriptEmulator
   try { NativeFunction.prototype.constructor = F; } catch (e) {}
   try { Object.defineProperty(Object.getPrototypeOf(async function () {}), 'constructor', { value: F, configurable: true }); } catch (e) {}
 
+  // Module fabrique a la volee (« new module.constructor()._compile(texte) ») : ce qu'on y compile est execute comme le reste.
+  function Module(id) { this.id = id || ''; this.exports = {}; this.loaded = false; this.children = []; this.paths = []; }
+  Module.prototype._compile = function (c) { runCode(c); }; Module.prototype.require = require; Module.Module = Module;
+  Module.createRequire = function () { return require; }; Module.builtinModules = []; Module._load = load; Module._cache = {}; Module._extensions = {};
+
   g.__req = load; g.__import = function (n) { return Promise.resolve(load(n)); }; g.__exported = undefined;
   if (WORLD === 'node') {
     g.global = g; g.Buffer = Buffer; g.process = process; g.crypto = load('crypto');
     g.require = require; 
-    var module = { exports: {}, id: '.', filename: HOME + '\\Downloads\\index.js', loaded: false, children: [], paths: [], parent: null, _compile: function (c) { runCode(c); }, require: require };
+    var module = new Module('.'); module.filename = HOME + '\\Downloads\\index.js'; module.parent = null;
     g.module = module; g.exports = module.exports; g.__filename = module.filename; g.__dirname = HOME + '\\Downloads'; require.main = module;
   } else {
     var chosen = '';

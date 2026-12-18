@@ -217,7 +217,7 @@ public static class ScriptBrain
         if (unfold.Language == ScriptLanguage.WebScript && !ran)
         {
             // Script pour Node ou pour un navigateur : Windows Script Host ne l'exécute pas, seuls ses gestes sont jugés.
-            return new ScriptOpinion { Unfold = unfold, Emulation = emulation, Finding = emulation is null ? null : JudgeWeb(text, emulation) };
+            return new ScriptOpinion { Unfold = unfold, Emulation = emulation, Finding = JudgeWeb(text, emulation) };
         }
 
         var language = unfold.Language == ScriptLanguage.WebScript ? ScriptLanguage.JScript : unfold.Language;
@@ -261,7 +261,9 @@ public static class ScriptBrain
             extension.Equals(".hta", StringComparison.OrdinalIgnoreCase), text.Length,
             extension.Equals(".hta", StringComparison.OrdinalIgnoreCase) && ScriptUnfolder.HtaLoadsRemoteScript(text))
         {
-            Disguise = DisguisedProgram(raw + "\n" + revealedText), HiddenHosts = HiddenHosts(raw, unfold), Junk = UselessSteps(text) >= ManyUselessSteps
+            Disguise = DisguisedProgram(raw + "\n" + revealedText), HiddenHosts = HiddenHosts(raw, unfold), Junk = UselessSteps(text) >= ManyUselessSteps,
+            EncodedPieces = ScriptTells.EncodedPieces(text), Xor = raw.Contains("-bxor", StringComparison.Ordinal) || raw.Contains(" xor ", StringComparison.Ordinal),
+            RawAddress = ScriptTells.HasRawAddress(raw), Cloud = ScriptTells.CloudSecrets(text), DisguisedNumbers = DisguisedNumbers(text) >= ManyDisguisedNumbers
         };
         return new ScriptOpinion
         {
@@ -287,6 +289,19 @@ public static class ScriptBrain
 
         /// <summary>Script noyé sous des calculs et des commandes qui ne servent à rien.</summary>
         public bool Junk { get; init; }
+
+        /// <summary>Nombre de textes encodés d'une même longue liste (contenu coupé en morceaux), ou 0.</summary>
+        public int EncodedPieces { get; init; }
+
+        public bool Xor { get; init; }
+
+        /// <summary>Adresse Internet écrite sous forme de simples chiffres.</summary>
+        public bool RawAddress { get; init; }
+
+        public ScriptTell? Cloud { get; init; }
+
+        /// <summary>Nombres écrits en masse sous forme de petits calculs (« (100+67) » au lieu de 167).</summary>
+        public bool DisguisedNumbers { get; init; }
     }
 
     private const string PictureOrDocument = @"\.(?:jpe?g|png|gif|bmp|webp|ico|svg|pdf|docx?|xlsx?|pptx?|mp[34]|avi|mov|wav)";
@@ -378,6 +393,24 @@ public static class ScriptBrain
     /// <summary>Au-delà, ce n'est plus une maladresse : le code utile est noyé exprès.</summary>
     private const int ManyUselessSteps = 40;
 
+    /// <summary>« (100+67) », « (0x8D-12) » : un nombre écrit sous forme de calcul, pour qu'aucune liste d'octets ne se lise.</summary>
+    private static readonly Regex ConstantSum = new(@"(?<=[,(]\s*)\(\s*(?:0x[0-9a-f]{1,4}|\d{1,5})\s*[+\-*]\s*(?:0x[0-9a-f]{1,4}|\d{1,5})\s*\)(?=\s*[,)])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private const int ManyDisguisedNumbers = 150;
+
+    internal static int DisguisedNumbers(string text)
+    {
+        try
+        {
+            return ConstantSum.Count(text.Length > 2_000_000 ? text[..2_000_000] : text);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return 0;
+        }
+    }
+
     /// <summary>Nombre de calculs qui s'annulent et de commandes sans effet écrits dans le script.</summary>
     internal static int UselessSteps(string text)
     {
@@ -437,8 +470,15 @@ public static class ScriptBrain
     /// peut télécharger, écrire et lancer : il faut un enchaînement sans usage ordinaire (code reçu d'Internet exécuté,
     /// mots de passe ou portefeuilles lus, description du PC envoyée puis commandes, commande placée dans le presse-papiers).
     /// </summary>
-    private static ThreatFinding? JudgeWeb(string text, EmulationEvidence ev)
+    private static ThreatFinding? JudgeWeb(string text, EmulationEvidence? ran)
     {
+        // Procédés lisibles dans le texte même : ils se jugent aussi quand le script n'a pas pu être exécuté.
+        var tell = ScriptTells.HijackedServer(text) ?? ScriptTells.PlantedRedirect(text);
+        if (ran is not { } ev)
+        {
+            return tell is null ? null : new ThreatFinding(RuleId, tell.Name, tell.Category, tell.Score, "Script web : " + tell.Text);
+        }
+
         int score = 0;
         string name = "";
         string title = "";
@@ -450,6 +490,11 @@ public static class ScriptBrain
             {
                 (score, name, title, category) = (s, n, t, c);
             }
+        }
+
+        if (tell is not null)
+        {
+            Consider(tell.Score, tell.Name, tell.Text, tell.Category);
         }
 
         bool obfuscated;
@@ -527,6 +572,11 @@ public static class ScriptBrain
 
         return new ThreatFinding(RuleId, name, category, score, string.Join(" · ", parts));
     }
+
+    /// <summary>Noms que seuls des scripts qui téléchargent, lancent ou chargent du code ont besoin de citer.</summary>
+    private static readonly Regex SensitiveName = new(
+        U(@"reflec{~}tion|assem{~}bly|virtual{~}alloc|marsh{~}al|web{~}client|httpcl{~}ient|webreq{~}uest|download{~}string|diagnostics\.{~}process|script{~}block|am{~}si|microsoft\.win32\.{~}registry|currentversion\\{~}run|scheduledtas{~}k|cryptography|https?://|\.exe\b|invoke-{~}|get{~}procaddress"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>Contenu encodé assez gros pour être un programme ou un script complet (et non une icône ou une clé).</summary>
     private const int CarriedPayloadChars = 4000;
@@ -688,6 +738,37 @@ public static class ScriptBrain
             {
                 Consider(40, "Rempart:Script/Hta.Dropper", "page HTA de quelques lignes qui écrit des fichiers ou lance des commandes", ThreatCategory.Script);
             }
+        }
+
+        // Contenu encodé coupé en dizaines de morceaux (souvent mélangés, puis remis dans l'ordre) : aucun morceau n'est assez long
+        // pour se remarquer, mais le script les recolle, les décode et les exécute.
+        if (context.EncodedPieces > 0 && all.HasFlag(ScriptCapability.Decode) && (all & (ScriptCapability.DynamicCode | ScriptCapability.InMemory)) != 0)
+        {
+            Consider(context.Xor || context.RawAddress ? 85 : 80, "Rempart:Script/ShuffledPayload",
+                $"transporte un contenu encodé coupé en {context.EncodedPieces} morceaux, les recolle puis exécute le résultat", ThreatCategory.Dropper);
+        }
+
+        // Textes chiffrés octet par octet : un logiciel honnête n'a aucune raison de cacher le nom des fonctions qu'il appelle.
+        if (unfold.Deciphered.Count >= 3)
+        {
+            int sensitive = unfold.Deciphered.Count(s => SensitiveName.IsMatch(s));
+            Consider(sensitive >= 2 || (unfold.Deciphered.Count >= 10 && hiddenSerious) ? 80 : 65, "Rempart:Script/Obfuscated.Xor",
+                $"cache {unfold.Deciphered.Count} de ses textes en les chiffrant octet par octet", ThreatCategory.Script);
+        }
+        else if (context.DisguisedNumbers && (wsh || ps || batch))
+        {
+            Consider(70, "Rempart:Script/Obfuscated.Numbers", "écrit des centaines de nombres sous forme de calculs, pour cacher ce qu'ils contiennent", ThreatCategory.Script);
+        }
+
+        // Code PowerShell bâti morceau par morceau par un script d'un autre langage.
+        if (wsh && unfold.Pieces >= 8 && unfold.Layers.Any(l => l.Language == ScriptLanguage.PowerShell && l.Text.Length >= 200))
+        {
+            Consider(strong > 0 ? 85 : 60, "Rempart:Script/HiddenPowerShell", "cache un script PowerShell, écrit morceau par morceau", ThreatCategory.Downloader);
+        }
+
+        if (context.Cloud is { } cloud)
+        {
+            Consider(cloud.Score, cloud.Name, cloud.Text, cloud.Category);
         }
 
         if (context.Disguise is { } disguise)
