@@ -184,6 +184,23 @@ internal static class HardeningTests
             Shell(S("cat /tmp/f | /bi", "n/sh -i") + end, "essai.js").Findings.Any(f => f.RuleId == "BACKDOOR.REVSHELL.GENERIC")), "toujours reconnu");
         truth("Shell inversé : shell de connexion d'un éditeur de code", Shell(S("var j='exec /bi", "n/sh -ilc \"$1\" ;;';\n"), "moteur.cjs").Verdict == Verdict.Clean, "pas accusé");
         InstallerTests(truth);
+
+        // Chemin vers un autre ordinateur (19/12) : jugé sur son adresse, jamais contacté. Demander si « \\serveur\x.exe » existe
+        // suffit pour que Windows s'y connecte et lui présente l'identité de ce PC. (203.0.113.0/24 : adresses réservées aux essais.)
+        truth("Autre ordinateur : adresses réseau reconnues", new[] { @"\\203.0.113.99\x\a.exe", "//serveur/x/a.exe", @"\\serveur@SSL\DavWWWRoot\a.exe", @"\\?\UNC\serveur\x\a.exe",
+            @"\??\UNC\serveur\x\a.exe", @"\\.\UNC\serveur\x\a.exe", @"\\?\GLOBALROOT\Device\Mup\serveur\x\a.exe", "\"\\\\serveur\\x\\a.exe\"" }.All(LocalFile.IsRemote), "toutes");
+        truth("Autre ordinateur : fichiers de ce PC", !new[] { @"C:\Windows\notepad.exe", @"\\?\C:\Windows\notepad.exe", @"\??\C:\Windows\notepad.exe", @"\SystemRoot\System32\x.sys", "notepad.exe", "/c", "",
+            @"\\?\Volume{00000000-0000-0000-0000-000000000000}\x.exe", @"\\?\GLOBALROOT\Device\HarddiskVolume3\x.exe" }.Any(LocalFile.IsRemote) &&
+            LocalFile.Exists(Path.Combine(Environment.SystemDirectory, "notepad.exe")), "aucun confondu");
+        truth("Autre ordinateur : Internet ou réseau privé", LocalFile.InternetServer(@"\\203.0.113.99\x\a.exe") == "203.0.113.99" && LocalFile.InternetServer(@"\\?\UNC\203.0.113.99\x\a.exe") == "203.0.113.99" &&
+            LocalFile.InternetServer(@"\\essai.invalid@SSL\DavWWWRoot\a.exe") == "essai.invalid" && LocalFile.InternetServer(@"\\192.168.1.20\x\a.exe") is null &&
+            LocalFile.InternetServer(@"\\serveur\commun\a.exe") is null && LocalFile.InternetServer(@"C:\a.exe") is null, "le NAS de la maison n'est pas Internet");
+        var abroad = Judge(PersistenceKind.CommandList, "Clé Run (utilisateur)", "Essai", @"\\203.0.113.99\x\a.exe", score: 0);
+        truth($"Démarrage : programme rangé sur un serveur Internet ({abroad.Score})", abroad.Score >= options.SuspiciousThreshold, "suspect, sans contacter le serveur");
+        var share = Judge(PersistenceKind.CommandList, "Clé Run (utilisateur)", "Essai", @"\\203-essai.invalid\commun\Mon Outil\outil.exe /reduit", score: 10);
+        truth($"Démarrage : programme du serveur de l'entreprise ({share.Score})", share.Score < options.SuspiciousThreshold && share.Target == @"\\203-essai.invalid\commun\Mon Outil\outil.exe", "noté seulement, chemin lu en entier");
+        var spy = Judge(PersistenceKind.PackageList, "Modules de sécurité LSA", "Security Packages", "kerberos\0" + @"\\203.0.113.99\x\m.dll", score: 60);
+        truth($"Module de mots de passe sur un autre ordinateur ({spy.Score})", spy.Score >= options.MaliciousThreshold, "bloqué");
         SelfInstallTests(truth);
         DisguiseTests(engine, truth);
 

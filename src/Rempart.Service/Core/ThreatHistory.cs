@@ -123,7 +123,7 @@ public sealed class ThreatHistory
                 r.Size = q.Size;
             }
 
-            r.FileExists = File.Exists(r.Path);
+            r.FileExists = LocalFile.Exists(r.Path);
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
             r.SystemTool = r.Path.StartsWith(windows, StringComparison.OrdinalIgnoreCase) || ProcessTracker.IsAbusable(r.Path);
             if (r.FileExists)

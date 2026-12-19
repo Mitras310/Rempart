@@ -833,34 +833,15 @@ public sealed class ScanEngine
     internal static (int Score, string Text)? RemoteShortcut(ShortcutInfo link)
     {
         string target = link.Target ?? "";
-        if (!target.StartsWith(@"\\", StringComparison.Ordinal) || target.Length < 6 || target[2] is '?' or '.')
-        {
-            return null;
-        }
-
-        string host = target[2..].Split('\\', 2)[0];
-        bool web = host.Contains('@') || target.Contains("DavWWWRoot", StringComparison.OrdinalIgnoreCase);
-        string name = host.Split('@')[0];
-        bool numbers = System.Net.IPAddress.TryParse(name, out var address) && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
-        if (name.Equals("localhost", StringComparison.OrdinalIgnoreCase) || (numbers && IsPrivate(address!)))
+        if (Util.LocalFile.InternetServer(target) is not { } name)
         {
             return null; // ce PC, ou le réseau de la maison
         }
 
         bool runs = FileTypeDetector.ExecutableExtensions.Contains(Path.GetExtension(target));
-        if (!web && !numbers)
-        {
-            return null;
-        }
 
         // Un document ou un dossier sur son propre serveur (NAS, SharePoint) est courant : noté seulement.
         return (runs ? 80 : 35, $"Raccourci qui {(runs ? "lance un programme" : "ouvre un fichier")} rangé sur un serveur Internet ({name}) : rien n'est sur ce PC avant le double-clic.");
-    }
-
-    private static bool IsPrivate(System.Net.IPAddress address)
-    {
-        byte[] b = address.GetAddressBytes();
-        return b[0] is 10 or 127 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 169 && b[1] == 254);
     }
 
     /// <summary>

@@ -531,7 +531,7 @@ public sealed partial class ProcessShield : ShieldBase
     /// <summary>Ligne de commande + contexte : script visé, fichier téléchargé à l'instant, maintenance de Rempart, parent de confiance.</summary>
     private CommandLineAnalysis AnalyzeCommand(string image, string? commandLine, string? parentImage, ScanResult? scan)
     {
-        var cmd = CommandLineAnalyzer.Analyze(Engine.Scanner.Rules, image, commandLine, parentImage);
+        var cmd = CommandLineAnalyzer.Analyze(Engine.Scanner.Rules, image, commandLine, parentImage, running: true);
         bool changed = false;
 
         // Programme inconnu qui reçoit une adresse Internet et un fichier à écrire.

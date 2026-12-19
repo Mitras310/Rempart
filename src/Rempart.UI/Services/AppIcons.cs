@@ -209,7 +209,7 @@ public static class AppIcons
     private static ImageSource? FromFile(string path, int index)
     {
         path = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
-        if (!File.Exists(path))
+        if (!Rempart.Core.Util.LocalFile.Exists(path))
         {
             return null;
         }

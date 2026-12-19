@@ -877,8 +877,12 @@ public static partial class ToolAbuse
     /// <summary>Extension d'un fichier qui s'exécute (programme, script, raccourci, image disque).</summary>
     public static bool IsExecutableName(string path) => ExecutableExtensions.Contains(SafeExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Examine le lancement d'un programme. <paramref name="checkRenamed"/> : vérifier aussi qu'il n'est pas un outil renommé.</summary>
-    public static List<ToolHit> Analyze(string imagePath, string? commandLine, string? parentImagePath, bool checkRenamed = true)
+    /// <summary>
+    /// Examine le lancement d'un programme. <paramref name="checkRenamed"/> : vérifier aussi qu'il n'est pas un outil renommé.
+    /// <paramref name="running"/> : le programme tourne vraiment. Sinon son chemin vient d'un fichier analysé (un raccourci, par
+    /// exemple) et peut désigner l'ordinateur d'un pirate : Rempart ne va jamais y voir.
+    /// </summary>
+    public static List<ToolHit> Analyze(string imagePath, string? commandLine, string? parentImagePath, bool checkRenamed = true, bool running = false)
     {
         var hits = new List<ToolHit>();
         string cmd = commandLine ?? "";
@@ -892,7 +896,7 @@ public static partial class ToolAbuse
         var ctx = new Ctx { Name = name, Args = args, Raw = string.Join(' ', args), Parent = Path.GetFileName(parentImagePath ?? "") };
 
         // Outil Windows copié sous un autre nom : jugé sous son vrai nom.
-        if (checkRenamed && !Tools.ContainsKey(name) && !Shells.Contains(name) && OriginalTool(imagePath) is { } original &&
+        if (checkRenamed && (running || !Util.LocalFile.IsRemote(imagePath)) && !Tools.ContainsKey(name) && !Shells.Contains(name) && OriginalTool(imagePath) is { } original &&
             !original.Equals(name, StringComparison.OrdinalIgnoreCase))
         {
             if (Tools.TryGetValue(original, out var renamedRule))

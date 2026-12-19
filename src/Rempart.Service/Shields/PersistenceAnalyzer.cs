@@ -1,5 +1,6 @@
 using Rempart.Core.Engine;
 using Rempart.Core.Models;
+using Rempart.Core.Util;
 
 namespace Rempart.Service.Shields;
 
@@ -203,7 +204,8 @@ public static class PersistenceAnalyzer
         bool malicious = false;
         bool risky = target is not null && IsRiskyLocation(target);
         bool excluded = target is not null && exclusions is not null && exclusions.IsExcluded(target);
-        if (target is not null && File.Exists(target) && !excluded)
+        bool remote = LocalFile.IsRemote(target); // jugé sur son adresse : Rempart ne contacte jamais le serveur
+        if (LocalFile.Exists(target) && !excluded)
         {
             var scan = scanner.ScanFile(target, options);
             trust = scan.Trust;
@@ -274,6 +276,13 @@ public static class PersistenceAnalyzer
                 reasons.Add($"porte le nom d'un programme de Windows ({Path.GetFileName(target)}) sans en être un");
             }
         }
+        else if (remote && !excluded)
+        {
+            // Serveur d'Internet : jamais ordinaire. NAS ou serveur d'entreprise : noté, un script de connexion peut y être rangé.
+            bool internet = LocalFile.InternetServer(target) is not null;
+            score += internet ? 60 : 30;
+            reasons.Add($"lancé depuis {(internet ? "un serveur Internet" : "un autre ordinateur")} ({target})");
+        }
         else if (target is not null && !excluded && change.Kind != PersistenceKind.StartupFile)
         {
             score += 15;
@@ -289,7 +298,7 @@ public static class PersistenceAnalyzer
         // Tâche rangée parmi celles de Windows (\Microsoft\…) mais qui lance autre chose qu'un programme Microsoft : déguisement.
         // (Programme introuvable : seulement hors des dossiers système — une vieille tâche de Windows peut viser un composant retiré.)
         if (change.Kind == PersistenceKind.ScheduledTask && change.Name.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase) &&
-            target is not null && !excluded && trust != TrustLevel.Microsoft && (File.Exists(target) || !IsSystemLocation(target)))
+            target is not null && !excluded && trust != TrustLevel.Microsoft && (!IsSystemLocation(target) || LocalFile.Exists(target)))
         {
             score += 30;
             reasons.Add("tâche rangée parmi celles de Windows mais qui ne lance pas un programme Microsoft");
@@ -326,7 +335,7 @@ public static class PersistenceAnalyzer
             score = Math.Min(score, 30); // ex. Process Explorer qui remplace le Gestionnaire des tâches
         }
 
-        if (change is { Kind: PersistenceKind.ShellCommand, BaseScore: 0 } && target is not null && !File.Exists(target))
+        if (change is { Kind: PersistenceKind.ShellCommand, BaseScore: 0 } && target is not null && !remote && !File.Exists(target))
         {
             score = Math.Min(score, 30); // objet COM ordinaire dont le programme a disparu (désinstallation, installateur terminé)
         }
@@ -376,8 +385,8 @@ public static class PersistenceAnalyzer
             }
 
             string dll = name.Contains('\\') ? name : Path.Combine(Environment.SystemDirectory, name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll");
-            var level = File.Exists(dll) ? scanner.Trust.Verify(dll).Level : TrustLevel.Unknown;
-            int s = level switch { TrustLevel.Microsoft => 10, TrustLevel.Signed => 45, TrustLevel.Unknown => 60, _ => 90 };
+            var level = LocalFile.Exists(dll) ? scanner.Trust.Verify(dll).Level : TrustLevel.Unknown;
+            int s = LocalFile.IsRemote(dll) ? 95 : level switch { TrustLevel.Microsoft => 10, TrustLevel.Signed => 45, TrustLevel.Unknown => 60, _ => 90 };
             if (s > score)
             {
                 (score, target, trust) = (s, dll, level);
@@ -406,7 +415,7 @@ public static class PersistenceAnalyzer
             reasons.Add(change.Label);
         }
 
-        if (path.Contains("://", StringComparison.Ordinal) || ToolAbuse.IsUnc(path))
+        if (path.Contains("://", StringComparison.Ordinal) || ToolAbuse.IsUnc(path) || LocalFile.IsRemote(path))
         {
             return new PersistenceVerdict(95, $"code chargé depuis une adresse distante ({path})", path, TrustLevel.Unknown, false, true);
         }
@@ -674,8 +683,9 @@ public static class PersistenceAnalyzer
             for (int i = 1; i <= parts.Length; i++)
             {
                 string candidate = string.Join(' ', parts.Take(i)).TrimEnd(',').Trim('"'); // guillemet isolé : « calc.exe" »
-                bool exists = File.Exists(candidate) || File.Exists(ResolveBareName(candidate));
-                bool fullPath = candidate.Length > 3 && candidate[1] == ':' &&
+                bool remote = LocalFile.IsRemote(candidate);
+                bool exists = !remote && (File.Exists(candidate) || File.Exists(ResolveBareName(candidate)));
+                bool fullPath = candidate.Length > 3 && (candidate[1] == ':' || remote) &&
                                 ExecutableExtensions.Any(x => candidate.EndsWith(x, StringComparison.OrdinalIgnoreCase));
                 if (exists || fullPath)
                 {

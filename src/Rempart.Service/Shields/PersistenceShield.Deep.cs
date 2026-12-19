@@ -230,7 +230,7 @@ public sealed partial class PersistenceShield
                     continue;
                 }
 
-                bool file = verdict.Target is not null && File.Exists(verdict.Target) && verdict.TargetTrust != TrustLevel.Microsoft;
+                bool file = verdict.Target is not null && LocalFile.Exists(verdict.Target) && verdict.TargetTrust != TrustLevel.Microsoft;
                 Engine.Alerts.Raise(new PendingAlert
                 {
                     Kind = file ? AlertKind.SuspiciousFile : AlertKind.SuspiciousActivity,

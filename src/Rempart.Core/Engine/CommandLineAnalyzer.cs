@@ -183,7 +183,7 @@ public static partial class CommandLineAnalyzer
 
     public static bool IsScriptHostOrLolBin(string imagePath) => ShellLike.Contains(Path.GetFileName(imagePath));
 
-    public static CommandLineAnalysis Analyze(RuleEngine rules, string imagePath, string? commandLine, string? parentImagePath)
+    public static CommandLineAnalysis Analyze(RuleEngine rules, string imagePath, string? commandLine, string? parentImagePath, bool running = false)
     {
         var analysis = new CommandLineAnalysis();
         string image = Path.GetFileName(imagePath ?? string.Empty);
@@ -210,7 +210,7 @@ public static partial class CommandLineAnalyzer
         }
 
         // Outils légitimes : ce qu'ils font d'après leurs arguments (détournement = refus, simple transfert = trace).
-        foreach (var hit in ToolAbuse.Analyze(imagePath ?? "", cmd, parentImagePath))
+        foreach (var hit in ToolAbuse.Analyze(imagePath ?? "", cmd, parentImagePath, running: running))
         {
             Add("TOOL." + hit.Id, hit.ThreatName, hit.Category, hit.Score, hit.Description);
             analysis.TransferDestination ??= hit.Destination;

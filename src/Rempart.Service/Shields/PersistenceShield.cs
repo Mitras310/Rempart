@@ -759,7 +759,7 @@ public sealed partial class PersistenceShield : ShieldBase
 
             bool reverted = Revert(entry, previous);
             string extra = "";
-            if (verdict.Target is not null && File.Exists(verdict.Target) &&
+            if (verdict.Target is not null && LocalFile.Exists(verdict.Target) &&
                 (verdict.TargetTrust is not (TrustLevel.Microsoft or TrustLevel.Signed) || selfInstalled) &&
                 (verdict.TargetMalicious || verdict.TargetRisky || PersistenceAnalyzer.IsUserWritable(verdict.Target) ||
                  PersistenceAnalyzer.IsWindowsFolder(verdict.Target)) &&
@@ -826,7 +826,7 @@ public sealed partial class PersistenceShield : ShieldBase
                 });
             }
 
-            bool fileTarget = verdict.Target is not null && File.Exists(verdict.Target) && verdict.TargetTrust != TrustLevel.Microsoft;
+            bool fileTarget = verdict.Target is not null && LocalFile.Exists(verdict.Target) && verdict.TargetTrust != TrustLevel.Microsoft;
             Engine.Alerts.Raise(new PendingAlert
             {
                 Kind = fileTarget ? AlertKind.SuspiciousFile : AlertKind.SuspiciousActivity,
@@ -1138,6 +1138,12 @@ public sealed partial class PersistenceShield : ShieldBase
     {
         try
         {
+            // Cible sur un autre ordinateur : lue dans le fichier, sans passer par Windows (qui irait la chercher).
+            if (new FileInfo(lnk).Length <= 1 << 20 && ShortcutReader.Read(File.ReadAllBytes(lnk)) is { } raw && LocalFile.IsRemote(raw.Target))
+            {
+                return $"\"{raw.Target}\" {raw.Arguments}".Trim();
+            }
+
             var shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType is null)
             {
