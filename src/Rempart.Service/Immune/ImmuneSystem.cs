@@ -275,32 +275,49 @@ internal sealed class ImmuneSystem : IDisposable
             return;
         }
 
-        byte[]? content = _engine.Quarantine.ReadContent(item.Id, ImmuneLearner.LearnLimit);
-        if (content is null || content.Length == 0)
+        Stream? Open() => _engine.Quarantine.OpenContent(item.Id);
+        bool readable;
+        using (var probe = Open())
+        {
+            try
+            {
+                readable = probe is not null && probe.ReadByte() >= 0;
+            }
+            catch (Exception ex) when (ex is IOException or System.Security.Cryptography.CryptographicException)
+            {
+                readable = false;
+            }
+        }
+
+        if (!readable)
         {
             Journal("Cellule dendritique", $"« {fileName} » n'a pas pu être lu dans la quarantaine.", Severity.Low);
             return;
         }
 
-        await LearnContentAsync(content, fileName, item.ThreatName, item.Category, item.Score, item.Source, item.OriginalPath, item.Id, vaccine: false)
+        await LearnContentAsync(Open, fileName, item.ThreatName, item.Category, item.Score, item.Source, item.OriginalPath, item.Id, vaccine: false)
             .ConfigureAwait(false);
     }
 
     /// <summary>Le parcours complet d'une menace : capture (Dendra), forge (Plasma + Thymos), débris (Phagos), traque (Némésis).</summary>
-    private async Task<ImmuneSouvenir?> LearnContentAsync(byte[] content, string fileName, string? threatName, ThreatCategory category, int score,
+    private async Task<ImmuneSouvenir?> LearnContentAsync(Func<Stream?> open, string fileName, string? threatName, ThreatCategory category, int score,
         string source, string? originalPath, string? quarantineId, bool vaccine, string? vaccineName = null)
     {
         // 1. Dendra découpe la menace en fragments.
         Specimen? sp = null;
-        var dendra = await _agents.RunAsync("dendra", new DendraJob { Name = fileName, Content = Convert.ToBase64String(content) },
-            $"Capture de « {fileName} »").ConfigureAwait(false);
+        var dendra = await _agents.RunAsync("dendra", new DendraJob { Name = fileName }, $"Capture de « {fileName} »", payload: open).ConfigureAwait(false);
         if (dendra is { } de)
         {
             sp = de.Deserialize<Specimen>(IpcProtocol.Json);
         }
 
-        sp ??= ImmuneLearner.Extract(content, content.Length, fileName);
-        Array.Clear(content);
+        if (sp is null)
+        {
+            byte[] content = AgentPayload.ReadAll(open) ?? throw new IOException("le contenu de la menace n'est plus lisible");
+            sp = ImmuneLearner.Extract(content, content.Length, fileName);
+            Array.Clear(content);
+        }
+
         _agents.Finish("dendra", $"{sp.Anchors.Length} fragments prélevés sur « {fileName} »");
         Journal("Cellule dendritique", $"A capturé « {fileName} » et prélevé {sp.Anchors.Length:N0} fragments{(sp.Indicators.Count > 0 ? $" et {sp.Indicators.Count} indice(s)" : "")}.");
 
@@ -853,16 +870,8 @@ internal sealed class ImmuneSystem : IDisposable
                 };
             }
 
-            byte[] data;
-            using (var fs = new FileStream(value, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-            {
-                int len = (int)Math.Min(fs.Length, ImmuneLearner.LearnLimit);
-                data = new byte[len];
-                fs.ReadExactly(data);
-            }
-
             string fileName = Path.GetFileName(value);
-            var s = await LearnContentAsync(data, fileName, null, ThreatCategory.Heuristic, 90, "Vaccin (fichier)", value, null, vaccine: true,
+            var s = await LearnContentAsync(() => new FileStream(value, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), fileName, null, ThreatCategory.Heuristic, 90, "Vaccin (fichier)", value, null, vaccine: true,
                 vaccineName: name.Length > 0 ? name : $"Vaccin · {fileName}").ConfigureAwait(false);
             return s is null
                 ? new ImmuneVaccineResult { Message = "Apprentissage impossible." }

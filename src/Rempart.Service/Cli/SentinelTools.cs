@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rempart.Core.Engine;
+using Rempart.Core.Engine.Adapting;
 using Rempart.Core.Models;
 using Rempart.Core.Services;
 using Rempart.Core.Util;
@@ -31,6 +32,7 @@ internal static class SentinelTools
         public ulong? Knowledge { get; set; } = 1;
         public bool Busy => false;
         public bool RemovableAllowed => false;
+        public AdaptationPlan? Plan { get; set; }
         public List<(string Sha256, long Size, string Name)> AntibodyList { get; } = new();
         public ConcurrentQueue<ScanResult> Threats { get; } = new();
         public ConcurrentQueue<string> Announcements { get; } = new();
@@ -198,6 +200,21 @@ internal static class SentinelTools
             truth("Colonie : fichiers connus non relus après redémarrage", skipped && colony.GetStatus().FilesExamined == 0, "0 relecture");
         }
 
+        // Une série de quarantaines apporte des connaissances à chaque seconde : la patrouille ne repart pas de zéro à chaque fois.
+        using (var colony = new SentinelColony(host, TimeSpan.Zero, ignoreLoad: true, settle: TimeSpan.FromSeconds(3)))
+        {
+            colony.Start();
+            bool patient = WaitFor(() => colony.GetStatus().MemorySize >= 2);
+            for (ulong k = 10; k < 14; k++)
+            {
+                host.Knowledge = k;
+                Thread.Sleep(1000);
+                patient &= colony.GetStatus().MemorySize >= 2;
+            }
+
+            truth("Colonie : série de quarantaines, un seul ré-examen à la fin", patient && WaitFor(() => colony.GetStatus().MemorySize == 0), "mémoire gardée pendant la série, effacée une fois après");
+        }
+
         host.Knowledge = 2;
         using (var colony = new SentinelColony(host, TimeSpan.Zero, ignoreLoad: true))
         {
@@ -222,8 +239,24 @@ internal static class SentinelTools
         return condition();
     }
 
+    /// <summary>--plan modeste|puissant|jeu|calme|risque|memoire : consignes du cerveau « Adaptation » à mesurer.</summary>
+    public static AdaptationPlan? PlanFor(string? name)
+    {
+        var big = new PcProfile(20, 16 * 1024, DiskKind.Ssd, false);
+        return name?.ToLowerInvariant() switch
+        {
+            "modeste" => Adaptation.Decide(new PcProfile(4, 4 * 1024, DiskKind.Ssd, true), new PcMoment(1500)),
+            "puissant" => Adaptation.Decide(big, new PcMoment(6000)),
+            "jeu" => Adaptation.Decide(big, new PcMoment(6000, FullScreen: true)),
+            "calme" => Adaptation.Decide(big, new PcMoment(6000, 2, TimeSpan.FromHours(1))),
+            "risque" => Adaptation.Decide(big, new PcMoment(6000, Risk: true)),
+            "memoire" => Adaptation.Decide(big, new PcMoment(500)),
+            _ => null
+        };
+    }
+
     /// <summary>--sentinel-bench [--mode meute] [--seconds 60] : vraies patrouilles, sans aucune action, et mesure de l'impact.</summary>
-    public static int Bench(ScanEngine engine, SentinelMode mode, int seconds, string? folder, bool ignoreLoad)
+    public static int Bench(ScanEngine engine, SentinelMode mode, int seconds, string? folder, bool ignoreLoad, AdaptationPlan? plan)
     {
         Console.OutputEncoding = Encoding.UTF8;
         string data = Path.Combine(Path.GetTempPath(), "rempart-sentinelles-" + Guid.NewGuid().ToString("N")[..8]);
@@ -238,7 +271,9 @@ internal static class SentinelTools
             }
 
             JsonFileStore.Save(Path.Combine(data, "sentinels.json"), settings);
-            var host = new TestHost(engine, data) { Options = ScanOptions.FromSettings(new AppSettings()) };
+            var host = new TestHost(engine, data) { Options = ScanOptions.FromSettings(new AppSettings()), Plan = plan };
+            MemoryTrim.ReserveMB = plan?.ReserveMB ?? MemoryTrim.DefaultReserveMB;
+            Console.WriteLine(plan is null ? "Sans adaptation" : $"Consignes : {plan}");
             using var self = Process.GetCurrentProcess();
             using var colony = new SentinelColony(host, TimeSpan.Zero, ignoreLoad);
             MemoryTrim.AfterLoading();

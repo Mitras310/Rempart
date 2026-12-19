@@ -50,6 +50,7 @@ internal static class AgentRuntime
         }
 
         var input = commands.Current.GetProperty("data").Clone();
+        byte[]? payload = commands.Current.TryGetProperty("payload", out var attached) && attached.ValueKind == JsonValueKind.True ? ReadPayload(commands) : null;
         // Ordre d'annulation éventuel, lu en parallèle du travail.
         _ = Task.Run(() =>
         {
@@ -74,7 +75,7 @@ internal static class AgentRuntime
 
         try
         {
-            object? result = job(input, new StdoutReporter(), Cancel.Token);
+            object? result = job(input, new StdoutReporter { Payload = payload }, Cancel.Token);
             Emit(new { t = "result", data = result });
             return 0;
         }
@@ -98,6 +99,33 @@ internal static class AgentRuntime
             Console.Out.WriteLine(json);
             Console.Out.Flush();
         }
+    }
+
+    /// <summary>Contenu joint au travail : des morceaux, puis « end ».</summary>
+    private static byte[] ReadPayload(IEnumerator<JsonElement> commands)
+    {
+        using var all = new MemoryStream();
+        while (commands.MoveNext())
+        {
+            string? t = commands.Current.TryGetProperty("t", out var kind) ? kind.GetString() : null;
+            if (t == "end")
+            {
+                break;
+            }
+
+            if (t == "cancel")
+            {
+                Cancel.Cancel();
+                break;
+            }
+
+            if (t == "chunk" && all.Length < AgentPayload.Limit)
+            {
+                all.Write(commands.Current.GetProperty("d").GetBytesFromBase64());
+            }
+        }
+
+        return all.ToArray();
     }
 
     private static IEnumerable<JsonElement> ReadCommands()
@@ -155,6 +183,8 @@ internal static class AgentRuntime
     private sealed class StdoutReporter : IAgentReporter
     {
         private DateTime _last = DateTime.MinValue;
+
+        public byte[]? Payload { get; init; }
 
         public void Progress(double fraction, string text)
         {

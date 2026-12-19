@@ -139,6 +139,16 @@
   programme qui en est né garde son dossier d'enquête ouvert même sans indice, pour qu'un comportement s'y ajoute. Le chemin
   parle aussi : pièce jointe d'un e-mail (15, comme Internet), clé USB ou disque externe (10, contexte). La provenance ne
   condamne jamais seule. Seuls les fichiers et les programmes sont observés ; rien ne quitte le PC.
+* **Adaptation** (cerveau 8, `Engine/Adapting/Adaptation.cs` et `Service/Core/AdaptationMonitor.cs`, désactivable) : règle
+  l'effort du **travail de fond** — sentinelles et analyses complètes — et de lui seul. Configuration du PC (processeurs
+  logiques, mémoire, SSD ou disque mécanique : le point le plus faible décide) et moment (processeur pris par les autres
+  programmes, mémoire libre, batterie et économiseur, application en plein écran, moment à risque signalé par Vigilance dans
+  les 10 dernières minutes), mesurés toutes les 2 s, donnent des consignes : rythme et effectif des sentinelles, fichiers
+  analysés en même temps (`Scanning/ScanLanes.cs` ; deux au plus par disque mécanique), total des gros fichiers ouverts
+  ensemble, mémoire gardée en réserve par les sentinelles. Ordre de priorité : mémoire presque pleine, moment à risque, plein
+  écran, économiseur, PC au calme. Le rythme ne tombe jamais à zéro de son fait. Les boucliers en temps réel, les règles et les
+  seuils n'en dépendent pas (vérifié par l'auto-test : réglages de détection identiques, cerveau allumé ou éteint). Seul un
+  oui/non « plein écran » vient de l'interface, jamais le nom de l'application ; aucune frappe, aucun délai d'inactivité.
 * **Lecture des scripts — ajouts du 17/12** (`Engine/Scripts/ScriptUnfolder.cs`, `ScriptBrain.cs`) : un script est lu dans
   son vrai langage (un fichier de commandes Batch nommé « .ps1 » est lu comme du Batch) ; le PowerShell écrit sur la ligne
   de commande d'un fichier Batch, ou le fichier entier quand PowerShell le relit (`%~f0`), est déplié comme du PowerShell ;
@@ -311,6 +321,9 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   déjà ouverte ne peut pas être coupée (elle ne peut plus se rouvrir) ; la colonne « Disque » compte toutes les lectures et
   écritures d'un programme, pas seulement celles du disque.
 
+* **Adaptation** : sur un petit PC ou pendant un long jeu, la patrouille avance moins vite : un fichier malveillant endormi
+  depuis longtemps est trouvé plus tard (il est toujours analysé s'il se lance). Le plein écran n'est connu que si l'interface
+  de Rempart tourne.
 * **Vigilance** : elle ne voit que ce qu'un moment à risque crée lui-même ; un fichier copié ou déplacé ensuite dans un autre
   dossier perd sa généalogie. 7-Zip, lancé depuis le menu de l'Explorateur, ne nomme pas l'archive sur sa ligne de
   commande : Vigilance retient alors la plus récente archive venue d'Internet du dossier d'extraction. Les scripts Python ou

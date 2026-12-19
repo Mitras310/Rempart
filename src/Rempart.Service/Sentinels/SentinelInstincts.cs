@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Rempart.Core.Engine.Adapting;
 using Rempart.Core.Models;
 
 namespace Rempart.Service.Sentinels;
@@ -21,6 +22,25 @@ internal static class SentinelInstincts
 
         double factor = otherCpuPercent switch { > 85 => 0, > 60 => 0.3, > 35 => 0.6, _ => 1 };
         return onBattery ? factor * 0.5 : factor;
+    }
+
+    /// <summary>
+    /// ADAPTATION : effectif d'un mode prédéfini selon les consignes du moment. Les modes « Personnalisé » et « Fièvre » sont des
+    /// choix explicites de l'utilisateur : leur effectif n'est jamais réduit. À un moment à risque, une sentinelle de plus.
+    /// </summary>
+    public static int Squad(int count, SentinelMode mode, AdaptationPlan? plan, int max)
+    {
+        if (plan is null)
+        {
+            return count;
+        }
+
+        if (mode is not (SentinelMode.Personnalise or SentinelMode.Fievre))
+        {
+            count = Math.Min(count, plan.Rhythm == Rhythm.Vigilant ? Math.Max(1, plan.MaxSentinels - 1) : plan.MaxSentinels);
+        }
+
+        return Math.Clamp(plan.Rhythm == Rhythm.Vigilant && plan.MaxSentinels > 1 ? count + 1 : count, 1, max);
     }
 
     /// <summary>Repos (ms) après un travail : c'est lui qui borne la consommation, quelle que soit la taille du fichier.</summary>
@@ -152,6 +172,18 @@ internal sealed class SentinelMemory
     private readonly object _lock = new();
     private byte[] _salt = RandomNumberGenerator.GetBytes(16);
     private ulong _generation;
+
+    /// <summary>Connaissances de Rempart au moment où cette mémoire a été commencée.</summary>
+    public ulong Generation
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _generation;
+            }
+        }
+    }
 
     public int Count
     {
@@ -428,7 +460,13 @@ internal static class SentinelNative
     private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
 
 
-    public static bool OnBattery() => GetSystemPowerStatus(out var s) && s.ACLineStatus == 0;
+    public static bool OnBattery() => Power().Battery;
+
+    /// <summary>Sur batterie ? Économiseur de batterie de Windows en marche ?</summary>
+    public static (bool Battery, bool Saver) Power() => GetSystemPowerStatus(out var s) ? (s.ACLineStatus == 0, s.SystemStatusFlag == 1) : (false, false);
+
+    /// <summary>Indicateur 128 : « pas de batterie » ; 255 : inconnu.</summary>
+    public static bool HasBattery() => GetSystemPowerStatus(out var s) && s.BatteryFlag != 255 && (s.BatteryFlag & 128) == 0;
 
     public static (long Idle, long Total) CpuTimes() => GetSystemTimes(out long idle, out long kernel, out long user) ? (idle, kernel + user) : (0, 0);
 }

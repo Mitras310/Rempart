@@ -458,6 +458,18 @@ public static class SnapshotRenderer
             Loc.SetLanguage(other, save: false);
             Pump();
             Render(window, Path.Combine(directory, $"brains-settings-{other}.png"));
+            foreach (string language in new[] { other, start })
+            {
+                Loc.SetLanguage(language, save: false);
+                Pump();
+                ScrollTo(window, fe => fe is System.Windows.Controls.Primitives.ToggleButton tb &&
+                                       System.Windows.Data.BindingOperations.GetBinding(tb, System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.Path?.Path == "AdaptationBrain");
+                Pump();
+                Render(window, Path.Combine(directory, $"brains-adaptation-{language}.png"));
+            }
+
+            Loc.SetLanguage(other, save: false);
+            Pump();
             // Explications du cerveau « scripts » telles que l'écran des menaces les affichera dans l'autre langue.
             File.WriteAllLines(Path.Combine(directory, $"brains-explications-{other}.txt"), new[]
             {

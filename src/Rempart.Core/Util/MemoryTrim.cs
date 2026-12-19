@@ -13,6 +13,21 @@ public static class MemoryTrim
     private static readonly object Gate = new();
     private static Timer? _watch;
     private static long _useful, _lastTick;
+
+    /// <summary>Réserve habituelle : au-delà, la mémoire est rendue à Windows.</summary>
+    public const int DefaultReserveMB = 500;
+
+    private static int _reserve = DefaultReserveMB;
+
+    /// <summary>
+    /// Réserve tolérée avant de ranger, selon la mémoire du PC. Ranger fige le programme une fraction de seconde : seules les
+    /// sentinelles la baissent, jamais le service, dont dépend la protection en temps réel.
+    /// </summary>
+    public static int ReserveMB
+    {
+        get => Volatile.Read(ref _reserve);
+        set => Volatile.Write(ref _reserve, Math.Clamp(value, 50, DefaultReserveMB));
+    }
     private static int _busy;
 
     /// <summary>Après un gros chargement (bases de règles). Le programme s'arrête une fraction de seconde.</summary>
@@ -34,10 +49,10 @@ public static class MemoryTrim
     /// Faut-il ranger maintenant ? <paramref name="now"/> : mémoire occupée ; <paramref name="useful"/> : ce qui restait après le
     /// dernier rangement, donc vraiment utilisé. Beaucoup de trop : au plus toutes les 30 secondes ; un peu : toutes les 5 minutes.
     /// </summary>
-    public static bool ShouldTrim(long now, long useful, TimeSpan sinceLast)
+    public static bool ShouldTrim(long now, long useful, TimeSpan sinceLast, int reserveMB = DefaultReserveMB)
     {
-        long extra = now - useful;
-        return extra > 500 * Megabyte && sinceLast >= TimeSpan.FromSeconds(30) || extra > 200 * Megabyte && sinceLast >= TimeSpan.FromMinutes(5);
+        long extra = now - useful, reserve = reserveMB * Megabyte;
+        return extra > reserve && sinceLast >= TimeSpan.FromSeconds(30) || extra > reserve * 2 / 5 && sinceLast >= TimeSpan.FromMinutes(5);
     }
 
     private static void Check(Action<string>? log)
@@ -50,7 +65,7 @@ public static class MemoryTrim
         try
         {
             long before = Occupied();
-            if (!ShouldTrim(before, Interlocked.Read(ref _useful), TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastTick))))
+            if (!ShouldTrim(before, Interlocked.Read(ref _useful), TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastTick)), ReserveMB))
             {
                 return;
             }

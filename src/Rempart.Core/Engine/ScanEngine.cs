@@ -38,6 +38,21 @@ public sealed class ScanOptions
     /// </summary>
     public bool LaunchedByScriptHost { get; init; }
 
+    /// <summary>Mêmes réglages, en laissant le disque au reste du PC (jeu en plein écran, mémoire presque pleine).</summary>
+    public ScanOptions Quiet() => new()
+    {
+        MaliciousThreshold = MaliciousThreshold,
+        SuspiciousThreshold = SuspiciousThreshold,
+        ScanArchives = ScanArchives,
+        MaxFileSizeBytes = MaxFileSizeBytes,
+        UseCache = UseCache,
+        LowPriorityIo = true,
+        UseBrain = UseBrain,
+        UseScriptBrain = UseScriptBrain,
+        OpenInstalledPackages = OpenInstalledPackages,
+        LaunchedByScriptHost = LaunchedByScriptHost
+    };
+
     /// <summary>Mêmes réglages, pour un script que Windows Script Host vient de lancer (sans le cache d'une analyse antérieure).</summary>
     public ScanOptions ForScriptHostLaunch() => new()
     {

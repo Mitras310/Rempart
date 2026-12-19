@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Rempart.Core.Engine;
+using Rempart.Core.Engine.Adapting;
 using Rempart.Core.Engine.Immune;
 using Rempart.Core.Engine.Rules;
 using Rempart.Core.Engine.Yara;
@@ -26,6 +27,9 @@ internal sealed class SentinelContext
 
     /// <summary>Avis du modèle de détection (réglage « Détection par apprentissage automatique »).</summary>
     public bool Brain { get; set; } = true;
+
+    /// <summary>Consignes du cerveau « Adaptation » (null : éteint).</summary>
+    public AdaptationPlan? Plan { get; set; }
 }
 
 internal sealed class SentinelAntibody
@@ -170,6 +174,7 @@ internal static class SentinelAgent
         public string DataFolder => RempartPaths.DataRoot;
         public bool Busy => _context.Busy;
         public bool RemovableAllowed => _context.Removable;
+        public AdaptationPlan? Plan => _context.Plan;
 
         public ScanOptions Options
         {
@@ -266,7 +271,11 @@ internal static class SentinelAgent
             }
         }
 
-        public void SetContext(SentinelContext c) => _context = c;
+        public void SetContext(SentinelContext c)
+        {
+            _context = c;
+            MemoryTrim.ReserveMB = c.Plan?.ReserveMB ?? MemoryTrim.DefaultReserveMB;
+        }
 
         public void SetAntibodies(List<SentinelAntibody> list) => _antibodies = list;
 

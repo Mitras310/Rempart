@@ -4,6 +4,7 @@ using Microsoft.Win32;
 using Rempart.Core.Engine;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
+using Rempart.Service.Core;
 
 namespace Rempart.Service.Scanning;
 
@@ -101,13 +102,19 @@ public sealed partial class ScanJobManager
             progress.State = ScanState.Running;
             progress.Message = $"{targets.Count} éléments à analyser";
             var options = _engine.CurrentScanOptions();
+            var quiet = options.Quiet();
+            int most = Math.Max(2, Environment.ProcessorCount / 2);
+            var lanes = new ScanLanes(() => _engine.Adaptation.Plan, most);
 
-            Parallel.ForEach(targets,
-                new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount / 2), CancellationToken = ct },
+            // Sans « tampon » : avec, chaque tâche réserverait d'avance des fichiers que les voies l'empêcheraient d'ouvrir.
+            Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(targets, System.Collections.Concurrent.EnumerablePartitionerOptions.NoBuffering),
+                new ParallelOptions { MaxDegreeOfParallelism = most, CancellationToken = ct },
                 file =>
                 {
+                    using var pass = lanes.Enter(SizeOf(file), AdaptationMonitor.DiskOf(file), ct);
                     progress.CurrentPath = file;
-                    var result = _engine.Scanner.ScanFile(file, options, ct);
+                    bool hush = _engine.Adaptation.Plan?.Rhythm is Rempart.Core.Engine.Adapting.Rhythm.Discret or Rempart.Core.Engine.Adapting.Rhythm.Econome;
+                    var result = _engine.Scanner.ScanFile(file, hush ? quiet : options, ct);
                     Interlocked.Increment(ref scanned);
                     _engine.IncrementFilesScanned();
                     if (!result.IsThreat)
@@ -175,6 +182,18 @@ public sealed partial class ScanJobManager
             }
 
             Progress?.Invoke(Clone(progress, includeResults: true));
+        }
+    }
+
+    private static long SizeOf(string file)
+    {
+        try
+        {
+            return new FileInfo(file).Length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0; // disparu entre-temps : l'analyse le dira
         }
     }
 

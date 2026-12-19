@@ -179,6 +179,21 @@ public static partial class CommandLineAnalyzer
         return !name[(colon + 1)..].Equals(":$DATA", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Outils de développement (Git pour Windows, MSYS2) : ils n'exécutent pas PowerShell eux-mêmes.</summary>
+    private static readonly HashSet<string> PosixShells = new(StringComparer.OrdinalIgnoreCase)
+        { "bash.exe", "sh.exe", "dash.exe", "zsh.exe", "grep.exe", "rg.exe", "git.exe" };
+
+    private static readonly System.Text.RegularExpressions.Regex InjectionCall = new(
+        U(@"(?:v{~}irtualalloc(?:ex)?|n{~}tallocatevirtualmemory|c{~}reate(?:remote)?thread(?:ex)?|g{~}etdelegateforfunctionpointer|q{~}ueueuserapc)\s*\("),
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Des noms de fonctions d'injection cités sans être appelés ni confiés à PowerShell : une recherche dans du code source
+    /// (fausse alerte du 19/12 sur le bash de Git). Un appel s'écrit toujours avec sa parenthèse.
+    /// </summary>
+    private static bool OnlyNamesCodeInjection(string cmd) =>
+        !cmd.Contains("powershell", StringComparison.OrdinalIgnoreCase) && !cmd.Contains("pwsh", StringComparison.OrdinalIgnoreCase) && !InjectionCall.IsMatch(cmd);
+
     public static bool IsInterpreter(string imagePath) => Interpreters.Contains(Path.GetFileName(imagePath));
 
     public static bool IsScriptHostOrLolBin(string imagePath) => ShellLike.Contains(Path.GetFileName(imagePath));
@@ -197,6 +212,10 @@ public static partial class CommandLineAnalyzer
         if (cmd.Length > 0)
         {
             analysis.Findings.AddRange(rules.EvaluateText(cmd, FileKind.Script, commandLine: true));
+            if (PosixShells.Contains(image) && OnlyNamesCodeInjection(cmd))
+            {
+                analysis.Findings.RemoveAll(f => f.RuleId == "SCRIPT.SHELLCODE.PS");
+            }
         }
 
         // Ligne d'installation officielle d'un outil connu (Chocolatey, Scoop…), telle que son éditeur la donne à coller.

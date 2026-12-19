@@ -136,7 +136,7 @@ if (args.Any(a => a.Equals("--sentinel-bench", StringComparison.OrdinalIgnoreCas
         Enum.TryParse(ArgValue("--mode"), ignoreCase: true, out Rempart.Core.Models.SentinelMode mode) ? mode : Rempart.Core.Models.SentinelMode.Homeostasie,
         int.TryParse(ArgValue("--seconds"), out int seconds) ? seconds : 60,
         ArgValue("--folder"),
-        args.Any(a => a.Equals("--ignore-load", StringComparison.OrdinalIgnoreCase)));
+        args.Any(a => a.Equals("--ignore-load", StringComparison.OrdinalIgnoreCase)), ArgValue("--plan"));
 }
 
 if (args.Any(a => a.Equals("--yara-stats", StringComparison.OrdinalIgnoreCase)))

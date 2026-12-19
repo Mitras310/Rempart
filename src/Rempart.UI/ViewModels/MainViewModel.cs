@@ -399,7 +399,32 @@ public sealed class MainViewModel : ObservableObject
         Client.ConnectionChanged += connected => _dispatcher.BeginInvoke(() => OnConnectionChanged(connected));
         Client.EventReceived += (cmd, data) => _dispatcher.BeginInvoke(() => HandleEvent(cmd, data));
         Client.Start();
+
+        // Une application en plein écran (jeu, film, présentation) ? Le service, lui, ne voit pas l'écran. Seul ce oui ou non lui
+        // est transmis, jamais de quelle application il s'agit.
+        var presence = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        presence.Tick += async (_, _) =>
+        {
+            bool busy = IsConnected && AlertSounds.UserIsBusy();
+            if (!busy && !_fullScreen)
+            {
+                return;
+            }
+
+            _fullScreen = busy;
+            try
+            {
+                await Client.RequestAsync<bool>(IpcCommands.Presence, new PresenceRequest(busy));
+            }
+            catch
+            {
+                // service arrêté ou plus ancien que l'interface : sans gravité
+            }
+        };
+        presence.Start();
     }
+
+    private bool _fullScreen;
 
     private async void OnConnectionChanged(bool connected)
     {

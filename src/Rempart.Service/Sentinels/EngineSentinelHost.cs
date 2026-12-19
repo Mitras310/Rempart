@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Rempart.Core.Engine;
+using Rempart.Core.Engine.Adapting;
 using Rempart.Core.Models;
 using Rempart.Core.Services;
 using Rempart.Core.Util;
@@ -25,6 +26,7 @@ internal sealed class EngineSentinelHost : ISentinelHost
     public ILogger Log { get; }
     public string DataFolder => RempartPaths.DataRoot;
     public bool Busy => _engine.Scans.Current is not null;
+    public AdaptationPlan? Plan => _engine.Adaptation.Plan;
     public bool RemovableAllowed => _engine.Settings.ScanRemovableDrives;
 
     public ulong? Knowledge

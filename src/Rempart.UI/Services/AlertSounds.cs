@@ -172,7 +172,7 @@ public static class AlertSounds
     private static extern int SHQueryUserNotificationState(out int state);
 
     /// <summary>Jeu ou application en plein écran, présentation en cours : Windows lui-même retient ses notifications.</summary>
-    private static bool UserIsBusy()
+    internal static bool UserIsBusy()
     {
         try
         {

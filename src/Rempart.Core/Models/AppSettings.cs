@@ -61,6 +61,12 @@ public sealed class AppSettings
     /// </summary>
     public bool VigilanceBrain { get; set; } = true;
 
+    /// <summary>
+    /// Cerveau « Adaptation » : règle l'effort du travail de fond (sentinelles, analyses complètes) sur la puissance du PC et ce
+    /// qui s'y passe. La protection en temps réel, les règles et les seuils n'en dépendent jamais.
+    /// </summary>
+    public bool AdaptationBrain { get; set; } = true;
+
     public int MaxFileSizeMB { get; set; } = 200;
 
     public bool Notifications { get; set; } = true;

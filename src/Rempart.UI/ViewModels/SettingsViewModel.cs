@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Microsoft.Win32;
+using Rempart.Core.Engine.Adapting;
 using Rempart.Core.Ipc;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
@@ -36,6 +37,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _scriptBrain = true;
     private bool _memoryBrain = true;
     private bool _vigilanceBrain = true;
+    private bool _adaptationBrain = true;
     private bool _scanRemovable;
     private bool _autoBlockNetwork;
     private bool _notifications;
@@ -77,6 +79,7 @@ public sealed class SettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(HasTrustedFiles));
                 OnPropertyChanged(nameof(MemoryText));
                 OnPropertyChanged(nameof(VigilanceText));
+                OnPropertyChanged(nameof(AdaptationText));
                 CommandManager.InvalidateRequerySuggested();
             }
         };
@@ -421,6 +424,35 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    public bool AdaptationBrain
+    {
+        get => _adaptationBrain;
+        set
+        {
+            if (Set(ref _adaptationBrain, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    /// <summary>Puissance du PC et rythme du moment, selon le cerveau « Adaptation ».</summary>
+    public string AdaptationText
+    {
+        get
+        {
+            if (!_shell.IsOnline || _shell.Status.Adaptation is not { } a)
+            {
+                return "";
+            }
+
+            string power = Loc.T(a.Power switch { PcPower.Modeste => "PC modeste", PcPower.Courant => "PC courant", _ => "PC puissant" });
+            string disk = a.Disk switch { DiskKind.Ssd => " · SSD", DiskKind.Mecanique => " · " + Loc.T("disque mécanique"), _ => "" };
+            return Loc.F("{0} : {1} processeurs logiques · {2} Go de mémoire", power, a.Threads, Math.Max(1, (int)Math.Round(a.MemoryMB / 1024.0))) +
+                   disk + "\n" + Loc.F("En ce moment · {0}", Loc.T(a.Reason));
+        }
+    }
+
     private async Task ClearMemoryAsync()
     {
         if (_shell.DemoMode)
@@ -632,6 +664,7 @@ public sealed class SettingsViewModel : ObservableObject
             ScriptBrain = settings.ScriptBrain;
             MemoryBrain = settings.MemoryBrain;
             VigilanceBrain = settings.VigilanceBrain;
+            AdaptationBrain = settings.AdaptationBrain;
             ScanRemovableDrives = settings.ScanRemovableDrives;
             AutoBlockNetworkOnThreat = settings.AutoBlockNetworkOnThreat;
             Notifications = settings.Notifications;
@@ -660,6 +693,7 @@ public sealed class SettingsViewModel : ObservableObject
         settings.ScriptBrain = ScriptBrain;
         settings.MemoryBrain = MemoryBrain;
         settings.VigilanceBrain = VigilanceBrain;
+        settings.AdaptationBrain = AdaptationBrain;
         settings.ScanRemovableDrives = ScanRemovableDrives;
         settings.AutoBlockNetworkOnThreat = AutoBlockNetworkOnThreat;
         settings.Notifications = Notifications;

@@ -95,6 +95,11 @@ public sealed class Vigilance
 
     public bool IsDirty => _dirty;
 
+    /// <summary>Dernier moment à risque : le cerveau « Adaptation » mobilise alors les sentinelles.</summary>
+    public DateTime LastMomentUtc => new(Interlocked.Read(ref _lastMoment), DateTimeKind.Utc);
+
+    private long _lastMoment = DateTime.MinValue.Ticks;
+
     /// <summary>Ouvre (ou remplace) un moment à risque pour ce processus.</summary>
     public void Open(int pid, RiskKind kind, string source, DateTime utc)
     {
@@ -103,6 +108,7 @@ public sealed class Vigilance
             return;
         }
 
+        Interlocked.Exchange(ref _lastMoment, utc.Ticks);
         _moments[pid] = new Moment { Kind = kind, Source = CleanSource(source), OpenedUtc = utc, UntilUtc = utc + MomentWindow };
         if (_moments.Count > MaxMoments)
         {

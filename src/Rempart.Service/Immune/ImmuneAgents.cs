@@ -17,8 +17,8 @@ namespace Rempart.Service.Immune;
 
 internal sealed class DendraJob
 {
+    /// <summary>Le contenu lui-même voyage à part : <see cref="AgentPayload"/>.</summary>
     public string Name { get; set; } = "";
-    public string Content { get; set; } = "";
 }
 
 internal sealed class PlasmaJob
@@ -115,7 +115,7 @@ internal static class ImmuneAgents
     private static object? Dendra(JsonElement input, IAgentReporter report, CancellationToken ct)
     {
         var job = Read<DendraJob>(input);
-        byte[] data = Convert.FromBase64String(job.Content);
+        byte[] data = report.Payload is { Length: > 0 } content ? content : throw new InvalidDataException("Contenu de la menace absent");
         report.Progress(0.2, $"Découpe de {job.Name} en fragments");
         var sp = ImmuneLearner.Extract(data, data.Length, job.Name);
         Array.Clear(data);

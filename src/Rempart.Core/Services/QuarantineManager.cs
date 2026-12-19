@@ -168,42 +168,35 @@ public sealed class QuarantineManager
     }
 
     /// <summary>
-    /// Déchiffre en mémoire les <paramref name="max"/> premiers octets d'un fichier en quarantaine (jamais écrit sur le disque) :
-    /// c'est là que Dendra prélève ses fragments.
+    /// Contenu déchiffré d'un fichier en quarantaine, lu au fur et à mesure (jamais écrit sur le disque, jamais entier en
+    /// mémoire) : c'est là que Dendra prélève ses fragments. Null si l'élément est absent ou illisible.
     /// </summary>
-    public byte[]? ReadContent(string id, long max = 32L * 1024 * 1024)
+    public Stream? OpenContent(string id)
     {
+        FileStream? input = null;
         try
         {
             var (_, dataFile, _) = Find(id);
-            using var input = new FileStream(dataFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+            input = new FileStream(dataFile, FileMode.Open, FileAccess.Read, FileShare.Read);
             byte[] magic = new byte[4];
             input.ReadExactly(magic);
-            if (!magic.AsSpan().SequenceEqual(Magic))
+            if (magic.AsSpan().SequenceEqual(Magic))
             {
-                return null;
+                byte[] iv = new byte[16];
+                input.ReadExactly(iv);
+                using var aes = Aes.Create();
+                aes.Key = Key;
+                aes.IV = iv;
+                return new CryptoStream(input, aes.CreateDecryptor(), CryptoStreamMode.Read);
             }
-
-            byte[] iv = new byte[16];
-            input.ReadExactly(iv);
-            using var aes = Aes.Create();
-            aes.Key = Key;
-            aes.IV = iv;
-            using var crypto = new CryptoStream(input, aes.CreateDecryptor(), CryptoStreamMode.Read);
-            using var ms = new MemoryStream();
-            byte[] buffer = new byte[1 << 16];
-            int read;
-            while (ms.Length < max && (read = crypto.Read(buffer, 0, (int)Math.Min(buffer.Length, max - ms.Length))) > 0)
-            {
-                ms.Write(buffer, 0, read);
-            }
-
-            return ms.ToArray();
         }
         catch
         {
-            return null;
+            // élément retiré ou abîmé
         }
+
+        input?.Dispose();
+        return null;
     }
 
     /// <summary>Dossier de secours quand l'emplacement d'origine n'existe plus ou est verrouillé.</summary>

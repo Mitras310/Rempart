@@ -423,6 +423,10 @@ public sealed class SentinelsViewModel : ObservableObject
 
     public string StateText => _shell.IsOnline ? _status.StateText : "Service arrêté";
     public bool Resting => _status.Resting;
+
+    /// <summary>Phrase du cerveau « Adaptation » : pourquoi les sentinelles vont à ce rythme.</summary>
+    public string RhythmText => _status.Rhythm is { Length: > 0 } rhythm ? Loc.F("Adaptation au PC · {0}", Loc.T(rhythm)) : "";
+    public bool HasRhythm => _shell.IsOnline && !string.IsNullOrEmpty(_status.Rhythm);
     public bool Fever => _status.Fever;
     public string FilesExamined => _status.FilesExamined.ToString("N0");
     public string MemorySize => _status.MemorySize.ToString("N0");
@@ -476,7 +480,7 @@ public sealed class SentinelsViewModel : ObservableObject
 
         foreach (string p in new[]
                  {
-                     nameof(StateText), nameof(Resting), nameof(Fever), nameof(FilesExamined), nameof(MemorySize), nameof(Antibodies), nameof(ThreatsFound),
+                     nameof(StateText), nameof(RhythmText), nameof(HasRhythm), nameof(Resting), nameof(Fever), nameof(FilesExamined), nameof(MemorySize), nameof(Antibodies), nameof(ThreatsFound),
                      nameof(SuspectCount), nameof(LoadText), nameof(HasDanger), nameof(DangerText), nameof(SquadText), nameof(MaxCount)
                  })
         {
@@ -595,6 +599,7 @@ public sealed class SentinelsViewModel : ObservableObject
         MaxCount = 8,
         TargetCount = 3,
         StateText = "Mobilisation : une menace vient d'être neutralisée",
+        Rhythm = "Moment à risque : les sentinelles se déploient",
         Fever = true,
         OwnCpu = 3.1,
         OtherCpu = 12,

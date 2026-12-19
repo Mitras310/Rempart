@@ -171,6 +171,9 @@ public sealed class SentinelStatus
     public int MaxCount { get; set; }
     public int TargetCount { get; set; }
     public string StateText { get; set; } = "";
+
+    /// <summary>Phrase du cerveau « Adaptation » (null : éteint).</summary>
+    public string? Rhythm { get; set; }
     public bool Resting { get; set; }
     public bool Fever { get; set; }
     public double CpuCeiling { get; set; }

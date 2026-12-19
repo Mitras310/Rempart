@@ -139,8 +139,8 @@ public static class CliTools
     private static string? InlinePowerShell(string image, string command) =>
         Path.GetFileName(image).ToLowerInvariant() is "powershell.exe" or "pwsh.exe" ? CommandLineAnalyzer.InlineScript(command) : null;
 
-    public static int SentinelBench(SentinelMode mode, int seconds, string? folder, bool ignoreLoad) =>
-        SentinelTools.Bench(CreateEngine(), mode, seconds, folder, ignoreLoad);
+    public static int SentinelBench(SentinelMode mode, int seconds, string? folder, bool ignoreLoad, string? plan) =>
+        SentinelTools.Bench(CreateEngine(), mode, seconds, folder, ignoreLoad, SentinelTools.PlanFor(plan));
 
     // ------------------------------------------------------------------ Signatures
 
@@ -1681,6 +1681,7 @@ public static class CliTools
         DetectiveTests.Run(Truth);
         PcMemoryTests.Run(Truth);
         VigilanceTests.Run(engine, options, Truth);
+        AdaptationTests.Run(engine, Truth);
         FirewallTests.Run(Truth);
         FirewallTests.RunGuards(Truth);
         LaunchTests.RunOffline(Truth);

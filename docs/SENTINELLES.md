@@ -33,6 +33,12 @@ L'effectif ne dépasse jamais le nombre de cœurs du processeur (12 au plus).
 C'est un plafond : elles ralentissent quand les programmes travaillent, s'arrêtent au-delà de 85 % de charge, lisent le
 disque en basse priorité et vont moitié moins vite sur batterie. Un seul gros fichier est lu à la fois, pour la mémoire.
 
+Le réglage **Adaptation** (Paramètres, allumé d'origine) règle ensuite leur effort sur votre PC : une seule sentinelle sur un
+petit PC ; presque rien pendant un jeu ou un film en plein écran, ou quand la mémoire est presque pleine ; un peu d'avance
+quand le PC est au calme ; toutes mobilisées sur les Téléchargements, le Bureau, les fichiers temporaires et le démarrage quand
+**Vigilance** repère un moment à risque. Les modes « Fièvre » et « Personnalisé » gardent l'effectif que vous avez choisi. La
+protection en temps réel ne dépend pas de ce réglage.
+
 ## Où les déployer
 
 - **Zones sensibles** (Téléchargements, Bureau, Fichiers temporaires, Démarrage, clés USB, vos propres dossiers) :

@@ -219,7 +219,7 @@ internal sealed class SentinelProxy : IDisposable
             {
                 Busy = _engine.Scans.Current is not null, Removable = _engine.Settings.ScanRemovableDrives, Malicious = o.MaliciousThreshold,
                 Suspicious = o.SuspiciousThreshold, Archives = o.ScanArchives, MaxBytes = o.MaxFileSizeBytes, Brain = o.UseBrain,
-                SignatureStamp = _engine.Stats.LastSignatureUpdateUtc?.Ticks ?? 0
+                SignatureStamp = _engine.Stats.LastSignatureUpdateUtc?.Ticks ?? 0, Plan = _engine.Adaptation.Plan
             }
         });
         long stamp = _engine.Stats.LastSignatureUpdateUtc?.Ticks ?? 0;

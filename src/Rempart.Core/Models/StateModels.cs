@@ -207,6 +207,9 @@ public sealed class StatusSnapshot
 
     /// <summary>Fichiers dont Vigilance retient la provenance (null : cerveau éteint).</summary>
     public int? VigilanceFileCount { get; set; }
+
+    /// <summary>Cerveau « Adaptation » : puissance du PC et rythme du moment (null : éteint).</summary>
+    public Rempart.Core.Engine.Adapting.AdaptationInfo? Adaptation { get; set; }
     public bool DriverConnected { get; set; }
     public string? DriverStatus { get; set; }
     public int QuarantineCount { get; set; }

@@ -199,6 +199,48 @@ internal sealed class AgentProcess : IDisposable
         }
     }
 
+    /// <summary>Confie un travail, puis le contenu de fichier joint : des lignes courtes, une seule en mémoire à la fois.</summary>
+    public bool SendJob(JsonElement input, Func<Stream?>? open, CancellationToken ct = default)
+    {
+        if (open is null)
+        {
+            return Send(new { t = "job", data = input });
+        }
+
+        using var source = open();
+        if (source is null || !Send(new { t = "job", data = input, payload = true }))
+        {
+            return false;
+        }
+
+        byte[] bytes = new byte[AgentPayload.Chunk];
+        char[] text = new char[AgentPayload.Chunk / 3 * 4 + 4];
+        int sent = 0, read;
+        while (sent < AgentPayload.Limit && !ct.IsCancellationRequested &&
+               (read = source.ReadAtLeast(bytes.AsSpan(0, Math.Min(bytes.Length, AgentPayload.Limit - sent)), 1, throwOnEndOfStream: false)) > 0)
+        {
+            Convert.TryToBase64Chars(bytes.AsSpan(0, read), text, out int written);
+            try
+            {
+                lock (_writeLock)
+                {
+                    var agent = _process.StandardInput;
+                    agent.Write("{\"t\":\"chunk\",\"d\":\"");
+                    agent.Write(text, 0, written);
+                    agent.WriteLine("\"}");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException)
+            {
+                return false; // l'agent s'est arrêté
+            }
+
+            sent += read;
+        }
+
+        return Send(new { t = "end" });
+    }
+
     public void Kill()
     {
         try

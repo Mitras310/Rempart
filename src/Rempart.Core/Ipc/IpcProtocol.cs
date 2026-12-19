@@ -109,6 +109,9 @@ public static class IpcProtocol
     }
 }
 
+/// <summary>Voir <see cref="IpcCommands.Presence"/>.</summary>
+public sealed record PresenceRequest(bool FullScreen);
+
 /// <summary>Noms des commandes et événements IPC.</summary>
 public static class IpcCommands
 {
@@ -165,6 +168,8 @@ public static class IpcCommands
     public const string SignaturesHoldRevoke = "signatures.holdRevoke";
     /// <summary>Efface la mémoire du PC (cerveau 6) : l'apprentissage recommence (rend la protection plus stricte, pas moins).</summary>
     public const string MemoryClear = "memory.clear";
+    /// <summary>Une application occupe tout l'écran (oui ou non, jamais laquelle) : le travail de fond se fait discret.</summary>
+    public const string Presence = "ui.presence";
     public const string ThreatsHistory = "threats.history";
     public const string ThreatsUnblock = "threats.unblock";
     public const string SentinelsGet = "sentinels.get";

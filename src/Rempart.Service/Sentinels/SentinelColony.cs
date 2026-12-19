@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Rempart.Core.Engine;
+using Rempart.Core.Engine.Adapting;
 using Rempart.Core.Models;
 using Rempart.Core.Services;
 using Rempart.Core.Util;
@@ -26,6 +27,9 @@ internal interface ISentinelHost
     bool Busy { get; }
 
     bool RemovableAllowed { get; }
+
+    /// <summary>Consignes du cerveau « Adaptation » ; null : rythme du mode choisi, sans plus.</summary>
+    AdaptationPlan? Plan => null;
 
     /// <summary>Empreintes des menaces déjà isolées avec certitude (anticorps).</summary>
     IEnumerable<(string Sha256, long Size, string Name)> Antibodies();
@@ -66,6 +70,7 @@ internal sealed class SentinelColony : IDisposable
 
     private readonly ISentinelHost _host;
     private readonly TimeSpan _wakeDelay;
+    private readonly TimeSpan _settle;
     private readonly bool _ignoreLoad;
     private readonly int _cores = Environment.ProcessorCount;
     private readonly object _sync = new();
@@ -105,13 +110,18 @@ internal sealed class SentinelColony : IDisposable
     private volatile string? _restReason = "Réveil en cours";
     private double _duty = 0.1;
     private int _targetCount;
+    private ulong? _pendingKnowledge;
+    private DateTime _knowledgeSinceUtc, _knowledgeStableUtc;
+    private bool _vigilant;
     private volatile bool _disposed;
     private long _examined, _skipped;
     private int _threats;
 
     /// <param name="ignoreLoad">Auto-test et mesures : ne pas s'effacer quand le PC est occupé.</param>
-    public SentinelColony(ISentinelHost host, TimeSpan? wakeDelay = null, bool ignoreLoad = false)
+    /// <param name="settle">Temps sans nouvelle connaissance avant de tout ré-examiner.</param>
+    public SentinelColony(ISentinelHost host, TimeSpan? wakeDelay = null, bool ignoreLoad = false, TimeSpan? settle = null)
     {
+        _settle = settle ?? (wakeDelay == TimeSpan.Zero ? TimeSpan.Zero : TimeSpan.FromMinutes(1));
         _host = host;
         _ignoreLoad = ignoreLoad;
         _wakeDelay = wakeDelay ?? TimeSpan.FromSeconds(45); // le temps que Windows et les règles YARA soient prêts
@@ -231,9 +241,22 @@ internal sealed class SentinelColony : IDisposable
             {
                 Measure();
                 var (count, pace, calmOnly) = _settings.Effective(_cores);
+                var plan = _host.Plan;
+                count = SentinelInstincts.Squad(count, _settings.Mode, plan, SentinelSettings.MaxCount(_cores));
+                bool vigilant = plan?.Rhythm == Rhythm.Vigilant;
+                if (vigilant && !_vigilant)
+                {
+                    // Moment à risque : tout de suite un tour des nouveautés, là où les menaces arrivent.
+                    foreach (var t in _territories.Where(t => t.Hot))
+                    {
+                        t.LastScoutUtc = DateTime.MinValue;
+                    }
+                }
+
+                _vigilant = vigilant;
                 ulong? knowledge = _host.Knowledge;
                 bool fever = Fever;
-                calmOnly &= !fever; // une menace réveille aussi les modes les plus discrets
+                calmOnly &= !fever && !vigilant; // une menace ou un moment à risque réveille aussi les modes les plus discrets
                 if (fever)
                 {
                     count = Math.Min(SentinelSettings.MaxCount(_cores), count + (count + 1) / 2); // renforts
@@ -242,7 +265,7 @@ internal sealed class SentinelColony : IDisposable
                 bool battery = SentinelNative.OnBattery();
                 double factor = _ignoreLoad ? 1 : SentinelInstincts.Homeostasis(_otherCpu, battery, fever);
                 calmOnly &= !_ignoreLoad;
-                _duty = Math.Clamp(pace / 100.0 * factor * (fever ? 1.5 : 1), 0.02, 0.9);
+                _duty = Math.Clamp(pace / 100.0 * factor * (fever ? Math.Max(1.5, plan?.Pace ?? 1) : plan?.Pace ?? 1), 0.01, 0.9);
                 _restReason = !_settings.Enabled ? "Sentinelles au repos"
                     : knowledge is null || DateTime.UtcNow < _awakeUtc ? "Réveil en cours"
                     : _host.Busy ? "Une analyse est en cours : les sentinelles lui laissent la place"
@@ -254,7 +277,7 @@ internal sealed class SentinelColony : IDisposable
                     : null;
 
                 _targetCount = _settings.Enabled ? count : 0;
-                int baseCount = _settings.Enabled ? _settings.Effective(_cores).Count : 0;
+                int baseCount = _settings.Enabled ? Math.Min(count, _settings.Effective(_cores).Count) : 0;
                 while (_squad.Count > _targetCount)
                 {
                     _squad[^1].Stop();
@@ -267,7 +290,7 @@ internal sealed class SentinelColony : IDisposable
                     _squad.Add(new Sentinel(this, SentinelCatalog.Names[i % SentinelCatalog.Names.Length], scout: i % 3 == 0 && baseCount > 1, reinforcement: i >= baseCount));
                 }
 
-                if (knowledge is { } known && _memory.Vaccinate(known))
+                if (knowledge is { } known && Settled(known) && _memory.Vaccinate(known))
                 {
                     _host.Log.LogInformation("Sentinelles : connaissances mises à jour, tous les fichiers seront ré-examinés");
                 }
@@ -282,6 +305,39 @@ internal sealed class SentinelColony : IDisposable
         {
             _host.Log.LogDebug(ex, "Sentinelles : battement interrompu");
         }
+    }
+
+    /// <summary>
+    /// De nouvelles connaissances font tout ré-examiner. Pendant une série de quarantaines, chaque menace en apporte : la patrouille
+    /// recommençait de zéro toutes les quelques secondes. Elle attend donc une minute sans nouveauté, cinq au plus. Les copies
+    /// exactes et les variantes d'une menace, elles, sont cherchées tout de suite (anticorps, traque).
+    /// </summary>
+    private bool Settled(ulong knowledge)
+    {
+        var now = DateTime.UtcNow;
+        if (_memory.Generation == knowledge)
+        {
+            _pendingKnowledge = null;
+            return true;
+        }
+
+        if (_pendingKnowledge is null)
+        {
+            _knowledgeSinceUtc = now;
+        }
+
+        if (_pendingKnowledge != knowledge)
+        {
+            (_pendingKnowledge, _knowledgeStableUtc) = (knowledge, now);
+        }
+
+        bool ready = now - _knowledgeStableUtc >= _settle || now - _knowledgeSinceUtc >= TimeSpan.FromMinutes(5);
+        if (ready)
+        {
+            _pendingKnowledge = null;
+        }
+
+        return ready;
     }
 
     private void Measure()
@@ -356,10 +412,12 @@ internal sealed class SentinelColony : IDisposable
         lock (_sync)
         {
             territories = _territories;
-            if (scout)
+            if (scout || _vigilant)
             {
-                // Éclaireuse : d'abord les nouveautés des zones chaudes, toutes les 5 minutes.
-                var fresh = territories.Where(t => t.Hot && (now - t.LastScoutUtc).TotalMinutes >= 5).MinBy(t => t.LastScoutUtc);
+                // Éclaireuse : d'abord les nouveautés des zones chaudes, toutes les 5 minutes. À un moment à risque, toutes les
+                // sentinelles s'y mettent, chaque minute.
+                double every = _vigilant ? 1 : 5;
+                var fresh = territories.Where(t => t.Hot && (now - t.LastScoutUtc).TotalMinutes >= every).MinBy(t => t.LastScoutUtc);
                 if (fresh is not null)
                 {
                     fresh.LastScoutUtc = now;
@@ -742,7 +800,9 @@ internal sealed class SentinelColony : IDisposable
 
             var (count, pace, _) = _settings.Effective(_cores);
             bool fever = Fever && _settings.Enabled;
-            double effectivePace = fever ? Math.Min(90, pace * 1.5) : pace;
+            var plan = _host.Plan;
+            double effectivePace = Math.Min(90, pace * (fever ? Math.Max(1.5, plan?.Pace ?? 1) : plan?.Pace ?? 1));
+            count = SentinelInstincts.Squad(count, _settings.Mode, plan, SentinelSettings.MaxCount(_cores));
             string state = _restReason ?? (fever ? "Mobilisation : une menace vient d'être neutralisée" : "En patrouille");
             return new SentinelStatus
             {
@@ -751,6 +811,7 @@ internal sealed class SentinelColony : IDisposable
                 MaxCount = SentinelSettings.MaxCount(_cores),
                 TargetCount = _targetCount,
                 StateText = state,
+                Rhythm = _settings.Enabled ? plan?.Reason : null,
                 Resting = _restReason is not null,
                 Fever = fever,
                 CpuCeiling = _settings.Enabled ? SentinelSettings.CpuCeiling(fever ? _targetCount : count, effectivePace, _cores) : 0,

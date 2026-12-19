@@ -85,6 +85,8 @@ public sealed class ProtectionEngine : IDisposable
         Immune = new Immune.ImmuneSystem(this, Agents, loggerFactory.CreateLogger<Immune.ImmuneSystem>());
         Cleaner = new Cleaner.CleanerSystem(this, Agents, loggerFactory.CreateLogger<Cleaner.CleanerSystem>());
         Sentinels = new SentinelProxy(this, Agents, loggerFactory.CreateLogger<SentinelProxy>());
+        Adaptation = new AdaptationMonitor(() => Settings.AdaptationBrain, () => Settings.VigilanceBrain ? Vigilance.LastMomentUtc : DateTime.MinValue,
+            () => Sentinels.Pid, loggerFactory.CreateLogger<AdaptationMonitor>());
         Citadel = new SelfDefense.Citadel(this);
         Monitor = new Monitoring.SystemMonitor(this, loggerFactory.CreateLogger<Monitoring.SystemMonitor>());
         Actions = new Monitoring.SystemActions(this, loggerFactory.CreateLogger<Monitoring.SystemActions>());
@@ -151,6 +153,9 @@ public sealed class ProtectionEngine : IDisposable
 
     /// <summary>Les agents de Rempart (sentinelles, immunité, nettoyeurs), chacun dans son programme à icône.</summary>
     internal Agents.AgentSupervisor Agents { get; }
+
+    /// <summary>Cerveau « Adaptation » : consignes du travail de fond.</summary>
+    internal AdaptationMonitor Adaptation { get; }
 
     /// <summary>Mémoire immunitaire : les menaces déjà rencontrées, reconnues d'emblée (et leurs variantes).</summary>
     internal Immune.ImmuneSystem Immune { get; }
@@ -254,6 +259,7 @@ public sealed class ProtectionEngine : IDisposable
         Quarantine.Changed += Sentinels.RefreshAntibodies;
         try
         {
+            Adaptation.Start();
             Sentinels.Start();
         }
         catch (Exception ex)
@@ -767,6 +773,7 @@ public sealed class ProtectionEngine : IDisposable
         // D'abord le pilote : il suspend ses protections (fichiers, autodéfense) avant que le service ne disparaisse.
         Driver?.Dispose();
         Stories.Dispose();
+        Adaptation.Dispose();
         Sentinels.Dispose();
         Immune.Dispose();
         Cleaner.Dispose();
@@ -1100,6 +1107,7 @@ public sealed class ProtectionEngine : IDisposable
             MemoryProgramCount = Memory.ProgramCount,
             MemoryStartedUtc = Settings.MemoryBrain ? Memory.StartedUtc : null,
             VigilanceFileCount = Settings.VigilanceBrain ? Vigilance.FileCount : null,
+            Adaptation = Adaptation.Info,
             DriverConnected = Driver?.Connected == true,
             DriverStatus = Driver?.StatusText ?? "Pilote noyau non utilisé (mode non élevé)",
             QuarantineCount = Quarantine.Count,
@@ -1259,6 +1267,10 @@ public sealed class ProtectionEngine : IDisposable
                 var req = Require<ThreatsUnblockRequest>(data);
                 return History.Unblock(req.Ids, req.AllowSystemTools);
             }
+
+            case IpcCommands.Presence:
+                Adaptation.Presence(Require<PresenceRequest>(data).FullScreen);
+                return true;
 
             case IpcCommands.SentinelsGet:
                 return Sentinels.GetStatus();

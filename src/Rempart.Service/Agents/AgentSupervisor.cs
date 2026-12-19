@@ -12,6 +12,41 @@ internal interface IAgentReporter
     void Progress(double fraction, string text);
     void Item(object item);
     void Log(string text);
+
+    /// <summary>Contenu de fichier joint au travail (voir <see cref="AgentPayload"/>), ou null.</summary>
+    byte[]? Payload => null;
+}
+
+/// <summary>
+/// Contenu de fichier confié à un agent. Il voyage par petits morceaux : l'envoyer d'un bloc dans le message coûtait au service
+/// dix fois sa taille en mémoire, dont une bonne part gardée en réserve (19/12 : 5 Go pendant une série de quarantaines).
+/// </summary>
+internal static class AgentPayload
+{
+    /// <summary>Un morceau de 24 Ko tient, une fois écrit en texte, hors de la zone des gros objets de .NET.</summary>
+    public const int Chunk = 24 * 1024;
+
+    /// <summary>Au-delà, le reste du fichier n'est pas transmis.</summary>
+    public const int Limit = (int)Rempart.Core.Engine.Immune.ImmuneLearner.LearnLimit;
+
+    public static byte[]? ReadAll(Func<Stream?>? open)
+    {
+        using var source = open?.Invoke();
+        if (source is null)
+        {
+            return null;
+        }
+
+        using var all = new MemoryStream();
+        byte[] buffer = new byte[Chunk];
+        int read;
+        while (all.Length < Limit && (read = source.Read(buffer, 0, (int)Math.Min(buffer.Length, Limit - all.Length))) > 0)
+        {
+            all.Write(buffer, 0, read);
+        }
+
+        return all.ToArray();
+    }
 }
 
 /// <summary>Les travaux que savent faire les agents (une fonction par agent, utilisable aussi dans le service).</summary>
@@ -104,10 +139,11 @@ internal sealed class AgentSupervisor : IDisposable
 
     /// <summary>
     /// Confie un travail à un agent (un seul à la fois par agent). <paramref name="onItem"/> reçoit les trouvailles au fil de l'eau.
-    /// Retourne le résultat, ou null si le travail a échoué ou a été annulé.
+    /// Retourne le résultat, ou null si le travail a échoué ou a été annulé. <paramref name="payload"/> : ouvre le contenu de
+    /// fichier à joindre (rouvert si le travail doit finalement être fait dans le service).
     /// </summary>
     public async Task<JsonElement?> RunAsync(string id, object input, string activity, Action<JsonElement>? onItem = null,
-        CancellationToken ct = default, bool idle = false, long memoryLimitMB = 2048)
+        CancellationToken ct = default, bool idle = false, long memoryLimitMB = 2048, Func<Stream?>? payload = null)
     {
         var profile = AgentCatalog.Find(id) ?? throw new ArgumentException("Agent inconnu : " + id);
         var gate = _gates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
@@ -129,7 +165,7 @@ internal sealed class AgentSupervisor : IDisposable
             {
                 try
                 {
-                    var r = await RunInProcessOfItsOwn(profile, exe, element, onItem, cts.Token, idle, memoryLimitMB).ConfigureAwait(false);
+                    var r = await RunInProcessOfItsOwn(profile, exe, element, onItem, cts.Token, idle, memoryLimitMB, payload).ConfigureAwait(false);
                     info.OwnProcess = true;
                     return r;
                 }
@@ -144,7 +180,7 @@ internal sealed class AgentSupervisor : IDisposable
             }
 
             info.OwnProcess = false;
-            return RunInService(profile, element, onItem, cts.Token);
+            return RunInService(profile, element, onItem, cts.Token, payload);
         }
         catch (OperationCanceledException)
         {
@@ -174,7 +210,7 @@ internal sealed class AgentSupervisor : IDisposable
     }
 
     private async Task<JsonElement?> RunInProcessOfItsOwn(AgentProfile profile, string exe, JsonElement input, Action<JsonElement>? onItem,
-        CancellationToken ct, bool idle, long memoryLimitMB)
+        CancellationToken ct, bool idle, long memoryLimitMB, Func<Stream?>? payload)
     {
         var info = _infos[profile.Id];
         JsonElement? result = null;
@@ -221,7 +257,7 @@ internal sealed class AgentSupervisor : IDisposable
         _running[profile.Id] = proc;
         try
         {
-            if (!proc.Send(new { t = "job", data = input }))
+            if (!proc.SendJob(input, payload, ct))
             {
                 throw new IOException("L'agent n'a pas reçu son travail");
             }
@@ -266,7 +302,7 @@ internal sealed class AgentSupervisor : IDisposable
         }
     }
 
-    private JsonElement? RunInService(AgentProfile profile, JsonElement input, Action<JsonElement>? onItem, CancellationToken ct)
+    private JsonElement? RunInService(AgentProfile profile, JsonElement input, Action<JsonElement>? onItem, CancellationToken ct, Func<Stream?>? payload)
     {
         if (!AgentWork.Jobs.TryGetValue(profile.Id, out var job))
         {
@@ -274,7 +310,7 @@ internal sealed class AgentSupervisor : IDisposable
         }
 
         var info = _infos[profile.Id];
-        var reporter = new DirectReporter(this, info, onItem, _log, profile.Name);
+        var reporter = new DirectReporter(this, info, onItem, _log, profile.Name) { Payload = AgentPayload.ReadAll(payload) };
         object? r = job(input, reporter, ct);
         return r is null ? null : IpcProtocol.ToElement(r);
     }
@@ -335,6 +371,8 @@ internal sealed class AgentSupervisor : IDisposable
         private readonly Action<JsonElement>? _onItem;
         private readonly ILogger _log;
         private readonly string _name;
+
+        public byte[]? Payload { get; init; }
 
         public DirectReporter(AgentSupervisor owner, AgentInfo info, Action<JsonElement>? onItem, ILogger log, string name)
         {
