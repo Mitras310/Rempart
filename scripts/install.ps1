@@ -120,6 +120,7 @@ Write-Host "   Cible   : $InstallDir"
 Write-Host ""
 
 # --- Arret / suppression d'une version precedente ---
+$keepService = $false
 $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if ($existing) {
     Write-Host "==> Arret de la version installee..." -ForegroundColor Cyan
@@ -127,6 +128,15 @@ if ($existing) {
         throw "Rempart n'a pas pu etre arrete. Relancez ce script et acceptez la maintenance, ou redemarrez en mode sans echec."
     }
     & sc.exe delete $ServiceName | Out-Null
+    if ($LASTEXITCODE -eq 5) {
+        # Rempart abime (un fichier supprime, par exemple) : son service est mort en restant verrouille. Ses reglages sont
+        # encore les bons : il est garde tel quel, les fichiers sont remis et il redemarre.
+        $conf = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'"
+        if ($conf.PathName -ne ('"' + (Join-Path $InstallDir 'Rempart.Service.exe') + '"') -or $conf.StartMode -ne 'Auto' -or $conf.StartName -ne 'LocalSystem') {
+            throw "Le service de Rempart est verrouille et ses reglages ont change. Redemarrez Windows, puis relancez ce script."
+        }
+        $keepService = $true
+    }
     Start-Sleep -Seconds 1
 }
 Get-Process -Name 'Rempart' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -140,11 +150,16 @@ if ($LASTEXITCODE -ge 8) { throw "Copie impossible vers $InstallDir (robocopy $L
 # --- Service Windows ---
 Write-Host "==> Creation du service..." -ForegroundColor Cyan
 $exe = Join-Path $InstallDir 'Rempart.Service.exe'
-New-Service -Name $ServiceName -BinaryPathName "`"$exe`"" -DisplayName 'Rempart - Protection en temps reel' `
-    -Description 'Antivirus local et souverain : protection temps reel des fichiers, processus, scripts, reseau et anti-ransomware. Aucune telemetrie.' `
-    -StartupType Automatic | Out-Null
-& sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/10000/restart/30000 | Out-Null
-& sc.exe failureflag $ServiceName 1 | Out-Null
+if ($keepService) {
+    Write-Host "    Service existant garde tel quel (verrouille, reglages corrects)."
+}
+else {
+    New-Service -Name $ServiceName -BinaryPathName "`"$exe`"" -DisplayName 'Rempart - Protection en temps reel' `
+        -Description 'Antivirus local et souverain : protection temps reel des fichiers, processus, scripts, reseau et anti-ransomware. Aucune telemetrie.' `
+        -StartupType Automatic | Out-Null
+    & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/10000/restart/30000 | Out-Null
+    & sc.exe failureflag $ServiceName 1 | Out-Null
+}
 
 # --- Acces controle aux dossiers (Windows Defender) ---
 try {

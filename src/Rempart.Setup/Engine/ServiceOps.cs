@@ -17,6 +17,21 @@ internal sealed class MaintenanceRefusedException : Exception
     }
 }
 
+/// <summary>Réglages d'un service Windows, lus sans droits particuliers.</summary>
+internal sealed class ServiceSettings
+{
+    public uint Type { get; set; }
+    public uint Start { get; set; }
+    public string Binary { get; set; } = "";
+    public string Account { get; set; } = "";
+
+    /// <summary>Ce sont exactement les réglages que l'installateur écrirait : il n'y a rien à changer.</summary>
+    public bool Fits(string binary) =>
+        Type == Native.ServiceWin32OwnProcess && Start == Native.ServiceAutoStart &&
+        string.Equals(Binary, binary, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(Account, "LocalSystem", StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>Le service de Rempart, créé et piloté par les appels Windows (sans sc.exe).</summary>
 internal static class ServiceOps
 {
@@ -132,6 +147,15 @@ internal static class ServiceOps
             if (service == IntPtr.Zero)
             {
                 int error = Marshal.GetLastWin32Error();
+                if (error == Native.ErrorAccessDenied && ReadSettings(InstalledProduct.ServiceName) is { } settings && settings.Fits(binary))
+                {
+                    // Rempart verrouille son service, et ne le rouvre qu'en s'arrêtant proprement. S'il est mort autrement (un
+                    // fichier supprimé, par exemple), le verrou est resté. Ses réglages sont déjà les bons et un administrateur
+                    // garde le droit de le démarrer : les fichiers viennent d'être remis, il n'y a rien d'autre à réparer.
+                    log.Info("Service existant gardé tel quel : il est resté verrouillé, mais ses réglages sont les bons.");
+                    return false;
+                }
+
                 if (error != Native.ErrorServiceDoesNotExist)
                 {
                     throw new Win32Exception(error, Ui.Loc.Get("err.service.open"));
@@ -175,6 +199,61 @@ internal static class ServiceOps
         }
         finally
         {
+            Native.CloseServiceHandle(manager);
+        }
+    }
+
+    /// <summary>Réglages du service, ou null s'il est absent ou illisible. Simple lecture, permise à tout utilisateur.</summary>
+    public static ServiceSettings? ReadSettings(string name)
+    {
+        IntPtr manager = Native.OpenSCManager(null, null, Native.ScManagerConnect);
+        if (manager == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        IntPtr service = IntPtr.Zero, buffer = IntPtr.Zero;
+        try
+        {
+            service = Native.OpenService(manager, name, Native.ServiceQueryConfig);
+            if (service == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            Native.QueryServiceConfig(service, IntPtr.Zero, 0, out int size);
+            if (size <= 0)
+            {
+                return null;
+            }
+
+            buffer = Marshal.AllocHGlobal(size);
+            if (!Native.QueryServiceConfig(service, buffer, size, out _))
+            {
+                return null;
+            }
+
+            var data = Marshal.PtrToStructure<Native.QueryServiceConfigData>(buffer);
+            return new ServiceSettings
+            {
+                Type = data.ServiceType,
+                Start = data.StartType,
+                Binary = Marshal.PtrToStringUni(data.BinaryPathName) ?? "",
+                Account = Marshal.PtrToStringUni(data.ServiceStartName) ?? ""
+            };
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+
+            if (service != IntPtr.Zero)
+            {
+                Native.CloseServiceHandle(service);
+            }
+
             Native.CloseServiceHandle(manager);
         }
     }
@@ -240,7 +319,7 @@ internal static class ServiceOps
                     return;
                 }
 
-                throw new Win32Exception(error, Ui.Loc.Get("err.service.open"));
+                throw new Win32Exception(error, Ui.Loc.Get(error == Native.ErrorAccessDenied ? "err.service.broken" : "err.service.open"));
             }
 
             try

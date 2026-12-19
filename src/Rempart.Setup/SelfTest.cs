@@ -32,6 +32,7 @@ internal static class SelfTest
             Section("Textes", Texts);
             Section("Ligne de commande", Arguments);
             Section("État installé", States);
+            Section("Service verrouillé", LockedService);
             Section("Paquet embarqué", Embedded);
         }
         finally
@@ -271,6 +272,27 @@ internal static class SelfTest
         Check(InstalledProduct.Fake("0.2.0-preview").Compare(v) == InstallState.Same, "même version → réparer ou désinstaller");
         Check(InstalledProduct.Fake("0.2.0").Compare(v) == InstallState.Newer, "0.2.0 finale installée → plus récente");
         Check(InstalledProduct.Fake("0.3.0").Compare(v) == InstallState.Newer, "0.3.0 installée → plus récente");
+    }
+
+    // ------------------------------------------------------------------ Service resté verrouillé (Rempart abîmé)
+    private static void LockedService()
+    {
+        const string binary = "\"C:\\Program Files\\Rempart\\Rempart.Service.exe\"";
+        ServiceSettings Make(string path = binary, uint start = Native.ServiceAutoStart, string account = "LocalSystem", uint type = Native.ServiceWin32OwnProcess) =>
+            new() { Binary = path, Start = start, Account = account, Type = type };
+        Check(Make().Fits(binary), "mêmes réglages : service gardé tel quel");
+        Check(Make(path: binary.ToUpperInvariant()).Fits(binary), "majuscules du chemin ignorées");
+        Check(!Make(path: "\"C:\\Temp\\autre.exe\"").Fits(binary), "autre programme : refusé");
+        Check(!Make(path: binary + " --option").Fits(binary), "option ajoutée : refusée");
+        Check(!Make(start: 4).Fits(binary), "service désactivé : refusé");
+        Check(!Make(account: "NT AUTHORITY\\LocalService").Fits(binary), "autre compte : refusé");
+        Check(!Make(type: 0x20).Fits(binary), "service partagé : refusé");
+
+        // Lecture des réglages d'un service que tout Windows possède, sans droits particuliers.
+        var events = ServiceOps.ReadSettings("EventLog");
+        Check(events is not null && events.Binary.IndexOf("svchost.exe", StringComparison.OrdinalIgnoreCase) >= 0 && events.Start == Native.ServiceAutoStart && events.Account.Length > 0,
+            "réglages d'un service Windows lisibles");
+        Check(ServiceOps.ReadSettings("Rempart-service-qui-n-existe-pas") is null, "service absent : aucun réglage");
     }
 
     // ------------------------------------------------------------------ Paquet embarqué (installateur complet)

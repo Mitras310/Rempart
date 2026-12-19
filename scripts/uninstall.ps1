@@ -50,6 +50,11 @@ if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
         exit 1
     }
     & sc.exe delete $ServiceName | Out-Null
+    if ($LASTEXITCODE -eq 5) {
+        Write-Host "Rempart est abime et son service est reste verrouille : reinstallez d'abord Rempart, puis desinstallez-le." -ForegroundColor Red
+        if (-not $NoPrompt) { Read-Host "Appuyez sur Entree pour fermer" | Out-Null }
+        exit 1
+    }
 }
 Get-Process -Name 'Rempart' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Remove-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\Rempart' -Recurse -Force -ErrorAction SilentlyContinue

@@ -17,6 +17,9 @@ internal static class Native
     public const uint ServiceConfigDescription = 1;
     public const uint ServiceConfigFailureActions = 2;
     public const uint ServiceConfigFailureActionsFlag = 4;
+    public const uint ScManagerConnect = 0x1;
+    public const uint ServiceQueryConfig = 0x1;
+    public const int ErrorAccessDenied = 5;
     public const int ErrorServiceDoesNotExist = 1060;
     public const int ErrorServiceMarkedForDelete = 1072;
     public const int ErrorServiceExists = 1073;
@@ -45,6 +48,23 @@ internal static class Native
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool ChangeServiceConfig2(IntPtr service, uint infoLevel, ref ServiceFailureActionsFlag info);
+
+    [DllImport("advapi32.dll", EntryPoint = "QueryServiceConfigW", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool QueryServiceConfig(IntPtr service, IntPtr config, int size, out int needed);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct QueryServiceConfigData
+    {
+        public uint ServiceType;
+        public uint StartType;
+        public uint ErrorControl;
+        public IntPtr BinaryPathName;
+        public IntPtr LoadOrderGroup;
+        public uint TagId;
+        public IntPtr Dependencies;
+        public IntPtr ServiceStartName;
+        public IntPtr DisplayName;
+    }
 
     [DllImport("advapi32.dll", SetLastError = true)]
     public static extern bool DeleteService(IntPtr service);

@@ -262,7 +262,10 @@ internal sealed class Loc : INotifyPropertyChanged
         S("err.locked.noui", "Rempart se protège, mais son interface est introuvable pour vous demander votre accord. Redémarrez Windows en mode sans échec, puis relancez l'installateur.",
             "Rempart protects itself, but its interface can't be found to ask for your approval. Restart Windows in safe mode, then run setup again.");
         S("err.stop.timeout", "Le service de Rempart ne s'est pas arrêté à temps.", "Rempart's service did not stop in time.");
-        S("err.service.open", "Le service de Rempart est verrouillé.", "Rempart's service is locked.");
+        S("err.service.open", "Le service de Rempart est verrouillé et ses réglages ont changé. Redémarrez Windows, puis relancez l'installateur.",
+            "Rempart's service is locked and its settings have changed. Restart Windows, then run setup again.");
+        S("err.service.broken", "Rempart est abîmé et son service est resté verrouillé. Réinstallez d'abord Rempart avec l'installateur complet : vous pourrez ensuite le désinstaller.",
+            "Rempart is damaged and its service is still locked. Reinstall Rempart with the full setup first: you will then be able to uninstall it.");
         S("err.service.marked", "L'ancien service est en cours de suppression : redémarrez le PC, puis relancez l'installateur.",
             "The old service is being removed: restart the PC, then run setup again.");
         S("err.start.died", "Le service de Rempart s'est arrêté juste après son démarrage.", "Rempart's service stopped right after starting.");
