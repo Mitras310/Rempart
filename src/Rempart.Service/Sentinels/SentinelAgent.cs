@@ -271,10 +271,17 @@ internal static class SentinelAgent
             }
         }
 
+        private DateTime _officialsUtc;
+
         public void SetContext(SentinelContext c)
         {
             _context = c;
             MemoryTrim.ReserveMB = c.Plan?.ReserveMB ?? MemoryTrim.DefaultReserveMB;
+            if (DateTime.UtcNow - _officialsUtc > TimeSpan.FromMinutes(1))
+            {
+                _officialsUtc = DateTime.UtcNow;
+                Rempart.Core.Engine.Ml.KnownPrograms.Refresh(RempartPaths.OfficialsFile);
+            }
         }
 
         public void SetAntibodies(List<SentinelAntibody> list) => _antibodies = list;

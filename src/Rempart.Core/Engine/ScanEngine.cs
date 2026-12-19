@@ -39,6 +39,28 @@ public sealed class ScanOptions
     /// </summary>
     public bool LaunchedByScriptHost { get; init; }
 
+    /// <summary>
+    /// Contenu d'une archive ou d'un installateur officiel (empreinte publiée) : l'avis du modèle est laissé de côté, et les
+    /// programmes trouvés sont retenus pour être reconnus une fois extraits.
+    /// </summary>
+    public bool FromOfficial { get; init; }
+
+    /// <summary>Mêmes réglages, pour le contenu d'un paquet officiel.</summary>
+    public ScanOptions InsideOfficial() => new()
+    {
+        MaliciousThreshold = MaliciousThreshold,
+        SuspiciousThreshold = SuspiciousThreshold,
+        ScanArchives = ScanArchives,
+        MaxFileSizeBytes = MaxFileSizeBytes,
+        UseCache = UseCache,
+        LowPriorityIo = LowPriorityIo,
+        UseBrain = UseBrain,
+        UseScriptBrain = UseScriptBrain,
+        OpenInstalledPackages = OpenInstalledPackages,
+        LaunchedByScriptHost = LaunchedByScriptHost,
+        FromOfficial = true
+    };
+
     /// <summary>Mêmes réglages, en laissant le disque au reste du PC (jeu en plein écran, mémoire presque pleine).</summary>
     public ScanOptions Quiet() => new()
     {
@@ -51,7 +73,8 @@ public sealed class ScanOptions
         UseBrain = UseBrain,
         UseScriptBrain = UseScriptBrain,
         OpenInstalledPackages = OpenInstalledPackages,
-        LaunchedByScriptHost = LaunchedByScriptHost
+        LaunchedByScriptHost = LaunchedByScriptHost,
+        FromOfficial = FromOfficial
     };
 
     /// <summary>Mêmes réglages, pour un script que Windows Script Host vient de lancer (sans le cache d'une analyse antérieure).</summary>
@@ -66,7 +89,8 @@ public sealed class ScanOptions
         UseBrain = UseBrain,
         UseScriptBrain = UseScriptBrain,
         OpenInstalledPackages = OpenInstalledPackages,
-        LaunchedByScriptHost = true
+        LaunchedByScriptHost = true,
+        FromOfficial = FromOfficial
     };
 
     public static ScanOptions FromSettings(AppSettings settings, bool useCache = true)
@@ -445,7 +469,7 @@ public sealed class ScanEngine
             if (options.ScanArchives && !tooBig && ContainerReader.MightBeContainer(head, kind) && !IsInstalledPackage(full, ext, options))
             {
                 fs.Position = 0;
-                ScanArchive(fs, full, options, ct, 1, findings, result, ooxml, new ContainerBudget());
+                ScanArchive(fs, full, KnownPrograms.IsOfficial(result.Sha256) ? options.InsideOfficial() : options, ct, 1, findings, result, ooxml, new ContainerBudget());
             }
 
             findings.AddRange(NameHeuristics(full));
@@ -940,6 +964,12 @@ public sealed class ScanEngine
         Rules.Feed(state, data.AsSpan(0, (int)Math.Min(data.Length, PatternScanLimit)));
         var effectiveKind = kind == FileKind.Unknown && depth == 0 ? FileKind.Script : kind;
         bool readableText = !executed && kind == FileKind.Text && FileTypeDetector.IsReadableText(ext);
+        bool official = !executed && (options.FromOfficial || KnownPrograms.IsOfficial(result.Sha256));
+        if (official && options.FromOfficial && (kind & FileKind.PE) != 0)
+        {
+            KnownPrograms.Learn(result.Sha256);
+        }
+
         findings.AddRange(Rules.Evaluate(state, effectiveKind, extension: executed && FileTypeDetector.IsReadableText(ext) ? "" : ext));
         DropQuotedTestFile(findings, kind, data.Length);
         if (executed)
@@ -969,7 +999,7 @@ public sealed class ScanEngine
 
             // Programme extrait d'une archive : avis du cerveau. (Pas pour un contenu en cours d'exécution vu par AMSI :
             // le modèle n'a pas été réglé sur les assemblages chargés en mémoire.)
-            if (!executed && options.UseBrain && Brain.IsLoaded && !KnownPrograms.IsOfficial(result.Sha256) && Brain.Evaluate(data) is { } opinion)
+            if (!executed && options.UseBrain && Brain.IsLoaded && !official && Brain.Evaluate(data) is { } opinion)
             {
                 result.BrainProbability = opinion.Probability;
                 if (Brain.ToFinding(opinion) is { } finding)
@@ -1026,7 +1056,7 @@ public sealed class ScanEngine
             ContainerReader.MightBeContainer(data.AsSpan(0, Math.Min(data.Length, 16)), kind))
         {
             using var ms = new MemoryStream(data, writable: false);
-            ScanArchive(ms, result.Path, options, ct, depth + 1, findings, result, ooxml, budget ?? new ContainerBudget());
+            ScanArchive(ms, result.Path, official && !options.FromOfficial ? options.InsideOfficial() : options, ct, depth + 1, findings, result, ooxml, budget ?? new ContainerBudget());
         }
 
         findings.AddRange(NameHeuristics(virtualName));

@@ -10,11 +10,11 @@ namespace Rempart.Service.Cli;
 /// </summary>
 internal static class FalseAlertTests
 {
-    private static string S(params string[] parts) => string.Concat(parts);
-
     public static void Run(ScanEngine engine, Action<string, bool, string> truth)
     {
-        string dump = S("MiniDump", "WriteDump"), target = S("ls", "ass");
+        // Les mots d'attaque sont lus dans les règles elles-mêmes : écrits ici, ils feraient prendre Rempart pour un virus.
+        string Word(string rule, int group) => engine.Rules.Rules.First(r => r.Id == rule).Groups[group][^1];
+        string dump = Word("CRED.LSASS.API", 0), target = Word("CRED.LSASS.API", 1), tool = Word("CRED.LSASS.TOOL", 0);
 
         // Moteur de jeu Unreal : « No Levels Associated » contient, par hasard, le nom du programme qui garde les mots de passe.
         bool Seen(string text, FileKind kind, Encoding encoding, int block = int.MaxValue)
@@ -38,8 +38,8 @@ internal static class FalseAlertTests
             encodings.All(e => Seen(game + target + ".exe\0", FileKind.PE, e) && Seen(dump + "\0" + target + "\0", FileKind.PE, e, 5) &&
                                Seen(target + "Handle\0" + game, FileKind.PE, e) && Seen(dump + "\0find" + target + "\0", FileKind.PE, e)),
             "une seule vraie mention suffit, comme avant");
-        truth("Contre-épreuve : script de vidage", Seen(S("proc", "dump") + " -ma " + target + ".exe out.dmp", FileKind.Script, Encoding.UTF8) &&
-                                                  !Seen(S("proc", "dump") + " \"tools assets\" toolsassets levelsassociated", FileKind.Script, Encoding.UTF8),
+        truth("Contre-épreuve : script de vidage", Seen(tool + " " + target + ".exe", FileKind.Script, Encoding.UTF8) &&
+                                                  !Seen(tool + " \"tools assets\" toolsassets levelsassociated", FileKind.Script, Encoding.UTF8),
             "la commande est vue, les mots ordinaires non");
 
         // Programmes officiels reconnus à leur empreinte exacte.
@@ -47,5 +47,66 @@ internal static class FalseAlertTests
         truth("Programme officiel : empreinte exacte seulement", KnownPrograms.IsOfficial(official) && KnownPrograms.IsOfficial(official.ToUpperInvariant()) &&
               !KnownPrograms.IsOfficial("8" + official[1..]) && !KnownPrograms.IsOfficial(null) && !KnownPrograms.IsOfficial(""),
             "un caractère changé : le modèle juge de nouveau");
+        truth("Programmes officiels : liste livrée", KnownPrograms.PublishedCount > 4000, $"{KnownPrograms.PublishedCount} empreintes");
+        Archives(engine, truth);
+    }
+
+    /// <summary>Archive officielle : son programme est reconnu une fois extrait, mais un virus glissé dedans reste vu.</summary>
+    private static void Archives(ScanEngine engine, Action<string, bool, string> truth)
+    {
+        static string Sha(byte[] data) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).ToLowerInvariant();
+        static byte[] Zip(params (string Name, byte[] Data)[] files)
+        {
+            using var ms = new MemoryStream();
+            using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (var (name, data) in files)
+                {
+                    using var entry = zip.CreateEntry(name).Open();
+                    entry.Write(data);
+                }
+            }
+
+            return ms.ToArray();
+        }
+
+        string folder = Directory.CreateTempSubdirectory("rempart-officiels-").FullName;
+        KnownPrograms.ForgetLearned();
+        try
+        {
+            byte[] program = File.ReadAllBytes(typeof(KnownPrograms).Assembly.Location);
+            program[^1] ^= 1; // un fichier que personne ne connaît
+            byte[] script = Encoding.UTF8.GetBytes("Write-Host 'bonjour'");
+            var options = new ScanOptions();
+
+            byte[] unknown = Zip(("outil/outil.exe", program), ("lisez-moi.ps1", script));
+            engine.ScanBuffer(unknown, "outil.zip", options);
+            bool before = KnownPrograms.IsOfficial(Sha(program));
+            KnownPrograms.Learn(Sha(unknown)); // l'archive devient « officielle »
+            engine.ScanBuffer(unknown, "outil.zip", options);
+            truth("Archive officielle : programme reconnu une fois extrait", !before && KnownPrograms.IsOfficial(Sha(program)) && !KnownPrograms.IsOfficial(Sha(script)),
+                "le programme seulement, et seulement si l'archive est officielle");
+
+            string known = engine.Rules.Rules.First(r => r.Id == "TEST.EICAR").Groups[0][0]; // fichier de test des antivirus
+            byte[] trapped = Zip(("outil.exe", program), ("test.com", Encoding.ASCII.GetBytes(known)));
+            KnownPrograms.Learn(Sha(trapped));
+            var result = engine.ScanBuffer(trapped, "piege.zip", options);
+            truth("Contre-épreuve : menace connue dans une archive officielle", result.Verdict == Verdict.Malicious, "vue comme partout ailleurs");
+
+            string file = Path.Combine(folder, "officiels.bin");
+            int count = KnownPrograms.LearnedCount;
+            KnownPrograms.Save(file);
+            KnownPrograms.ForgetLearned();
+            bool forgotten = !KnownPrograms.IsOfficial(Sha(program));
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(-5));
+            KnownPrograms.Refresh(file);
+            truth("Programmes appris : gardés après un redémarrage", forgotten && count == 3 && KnownPrograms.LearnedCount == 3 && KnownPrograms.IsOfficial(Sha(program)) &&
+                  new FileInfo(file).Length == 48, "enregistrés puis relus");
+        }
+        finally
+        {
+            KnownPrograms.ForgetLearned();
+            Directory.Delete(folder, recursive: true);
+        }
     }
 }

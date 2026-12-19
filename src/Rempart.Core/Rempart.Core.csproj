@@ -17,6 +17,8 @@
                       Condition="Exists('Engine\Ml\Model\rempart-pe.model.gz')" />
     <EmbeddedResource Include="Engine\Ml\Model\rempart-pe.json" LogicalName="Rempart.Brain.Settings"
                       Condition="Exists('Engine\Ml\Model\rempart-pe.json')" />
+    <EmbeddedResource Include="Engine\Ml\Model\programmes-officiels.bin" LogicalName="Rempart.Brain.Officials"
+                      Condition="Exists('Engine\Ml\Model\programmes-officiels.bin')" />
   </ItemGroup>
 
 </Project>

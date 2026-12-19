@@ -61,6 +61,7 @@ public sealed class ProtectionEngine : IDisposable
         Scanner.Hold = RuleHold.Load(RempartPaths.RuleHoldFile);
         Memory = PcMemory.Load(RempartPaths.PcMemoryFile, DateTime.UtcNow);
         Vigilance = Vigilance.Load(RempartPaths.VigilanceFile, DateTime.UtcNow);
+        Rempart.Core.Engine.Ml.KnownPrograms.Refresh(RempartPaths.OfficialsFile);
         // Vigilance : un fichier sorti d'une archive ou déposé par un programme venus d'Internet est analysé comme tel.
         ScanEngine.LineageOf = path => Settings.VigilanceBrain ? Vigilance.Recall(path, DateTime.UtcNow) : null;
         Quarantine = new QuarantineManager(RempartPaths.Quarantine);
@@ -961,7 +962,7 @@ public sealed class ProtectionEngine : IDisposable
     /// </summary>
     private void SaveMemory(bool force = true)
     {
-        if (!Memory.IsDirty && !Vigilance.IsDirty || !force && DateTime.UtcNow - _memorySavedUtc < TimeSpan.FromMinutes(10))
+        if (!Memory.IsDirty && !Vigilance.IsDirty && !Rempart.Core.Engine.Ml.KnownPrograms.IsDirty || !force && DateTime.UtcNow - _memorySavedUtc < TimeSpan.FromMinutes(10))
         {
             return;
         }
@@ -976,6 +977,11 @@ public sealed class ProtectionEngine : IDisposable
             if (Vigilance.IsDirty)
             {
                 Vigilance.Save(RempartPaths.VigilanceFile, DateTime.UtcNow);
+            }
+
+            if (Rempart.Core.Engine.Ml.KnownPrograms.IsDirty)
+            {
+                Rempart.Core.Engine.Ml.KnownPrograms.Save(RempartPaths.OfficialsFile);
             }
 
             _memorySavedUtc = DateTime.UtcNow;

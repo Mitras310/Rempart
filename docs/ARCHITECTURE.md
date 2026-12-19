@@ -152,8 +152,12 @@
 * **Fausses alertes corrigées à la source** (`Rules/DetectionRule.cs`, `Ml/KnownPrograms.cs`) : une règle peut nommer les mots
   ordinaires qui contiennent par hasard un de ses motifs (« NoLevelsAssociated », présent dans tous les jeux Unreal, contient le
   nom du programme qui garde les mots de passe) ; ces apparitions sont retranchées, une seule autre suffit à la déclencher. Un
-  petit programme officiel non signé, reconnu à son empreinte SHA-256 exacte publiée, n'est plus jugé par le modèle ; toutes les
-  autres couches continuent de le juger.
+  programme officiel, reconnu à son empreinte SHA-256 exacte publiée, n'est plus jugé par le modèle ; toutes les autres couches
+  continuent de le juger. La liste (environ 5 200 empreintes, 16 octets chacune) est faite par `scripts/programmes-officiels.py`
+  à partir des catalogues publics Scoop « Main » et « Extras », sans les outils que les pirates détournent (contrôle à distance,
+  tunnels, mineurs, attaque, injection). Les programmes trouvés dans une archive ou un installateur de la liste sont retenus
+  (`programmes-officiels.bin` du dossier de données, 50 000 au plus) pour être reconnus une fois extraits. Limites : une version
+  sortie après la liste est jugée comme un inconnu, et un catalogue dit qui publie un fichier, pas qu'il est sans danger.
 * **Lecture des scripts — ajouts du 17/12** (`Engine/Scripts/ScriptUnfolder.cs`, `ScriptBrain.cs`) : un script est lu dans
   son vrai langage (un fichier de commandes Batch nommé « .ps1 » est lu comme du Batch) ; le PowerShell écrit sur la ligne
   de commande d'un fichier Batch, ou le fichier entier quand PowerShell le relit (`%~f0`), est déplié comme du PowerShell ;

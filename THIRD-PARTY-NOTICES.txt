@@ -51,3 +51,10 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+-------------------------------------------------------------------------------
+Scoop catalogues (Main, Extras) - https://github.com/ScoopInstaller
+-------------------------------------------------------------------------------
+
+Rempart ships a list of SHA-256 fingerprints of official programs, derived from the public Scoop catalogues, which are released
+into the public domain under the Unlicense (https://unlicense.org). No program and no manifest is included.

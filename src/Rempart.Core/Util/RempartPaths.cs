@@ -27,6 +27,9 @@ public static class RempartPaths
     public static string PcMemoryFile => Path.Combine(DataRoot, "pc-memory.json");
     public static string VigilanceFile => Path.Combine(DataRoot, "vigilance.json");
 
+    /// <summary>Programmes trouvés dans des archives officielles (empreintes seulement).</summary>
+    public static string OfficialsFile => Path.Combine(DataRoot, "programmes-officiels.bin");
+
     /// <summary>Paquet téléchargé en attente du contrôle local, avant de remplacer les signatures en service.</summary>
     public static string SignatureStaging => Path.Combine(DataRoot, "Signatures.nouveau");
 
