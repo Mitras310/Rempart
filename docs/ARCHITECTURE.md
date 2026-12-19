@@ -149,6 +149,11 @@
   écran, économiseur, PC au calme. Le rythme ne tombe jamais à zéro de son fait. Les boucliers en temps réel, les règles et les
   seuils n'en dépendent pas (vérifié par l'auto-test : réglages de détection identiques, cerveau allumé ou éteint). Seul un
   oui/non « plein écran » vient de l'interface, jamais le nom de l'application ; aucune frappe, aucun délai d'inactivité.
+* **Fausses alertes corrigées à la source** (`Rules/DetectionRule.cs`, `Ml/KnownPrograms.cs`) : une règle peut nommer les mots
+  ordinaires qui contiennent par hasard un de ses motifs (« NoLevelsAssociated », présent dans tous les jeux Unreal, contient le
+  nom du programme qui garde les mots de passe) ; ces apparitions sont retranchées, une seule autre suffit à la déclencher. Un
+  petit programme officiel non signé, reconnu à son empreinte SHA-256 exacte publiée, n'est plus jugé par le modèle ; toutes les
+  autres couches continuent de le juger.
 * **Lecture des scripts — ajouts du 17/12** (`Engine/Scripts/ScriptUnfolder.cs`, `ScriptBrain.cs`) : un script est lu dans
   son vrai langage (un fichier de commandes Batch nommé « .ps1 » est lu comme du Batch) ; le PowerShell écrit sur la ligne
   de commande d'un fichier Batch, ou le fichier entier quand PowerShell le relit (`%~f0`), est déplié comme du PowerShell ;

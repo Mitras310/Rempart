@@ -241,6 +241,7 @@ public sealed class AhoCorasick
     {
         int s = automatonState;
         bool[] matched = state.Matched;
+        int[] counts = state.Counts;
         for (int i = 0; i < data.Length; i++)
         {
             byte c = data[i];
@@ -256,6 +257,7 @@ public sealed class AhoCorasick
                 for (int p = _outHead[o]; p >= 0; p = _patternNext[p])
                 {
                     int logical = map[p];
+                    counts[logical]++;
                     if (!matched[logical])
                     {
                         matched[logical] = true;
@@ -303,11 +305,15 @@ public sealed class MatchState
     public MatchState(int logicalPatternCount)
     {
         Matched = new bool[Math.Max(1, logicalPatternCount)];
+        Counts = new int[Matched.Length];
     }
 
     public int CaseInsensitiveState;
     public int ExactState;
     public readonly bool[] Matched;
+
+    /// <summary>Nombre d'apparitions de chaque motif (pour en retrancher celles qui font partie d'un mot ordinaire).</summary>
+    public readonly int[] Counts;
     public int MatchedCount;
     public long BytesFed;
 }

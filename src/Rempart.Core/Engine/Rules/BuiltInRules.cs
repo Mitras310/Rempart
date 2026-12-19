@@ -213,10 +213,10 @@ public static class BuiltInRules
                 "comsvcs.dll{~}, minidump", "comsvcs.dll{~} minidump", "comsvcs{~}.dll,#24", "r{~}undll32 comsvcs",
                 "-m{~}a lsass", "-m{~}a lsass.exe", "procdump{~} -accepteula -m{~}a lsass", "o{~}ut-minidump"),
 
-            AllOf("CRED.LSASS.TOOL", "Rempart:HackTool/LsassDump.Tool", ThreatCategory.HackTool, 90, ScriptLike,
+            WithoutWords(LsassLookalikes, AllOf("CRED.LSASS.TOOL", "Rempart:HackTool/LsassDump.Tool", ThreatCategory.HackTool, 90, ScriptLike,
                 "Outil de copie de mémoire dirigé contre LSASS (vol des mots de passe Windows).", true,
                 G("c{~}reatedump", "r{~}drleakdiag", "p{~}rocdump", "s{~}qldumper", "d{~}umpminitool", "x{~}ordump", "n{~}anodump", "c{~}omsvcs"),
-                G("l{~}sass")),
+                G("l{~}sass"))),
 
             AllOf("CRED.SHADOW.HIVE", "Rempart:HackTool/ShadowCopySecrets", ThreatCategory.HackTool, 90, ScriptLike,
                 "Lecture des bases de mots de passe de Windows (SAM, SECURITY, NTDS) depuis un cliché instantané.", true,
@@ -234,9 +234,9 @@ public static class BuiltInRules
                 "g{~}hosttask", "i{~}nvoke-powerdump", "p{~}owerdump.ps1", "i{~}nvoke-allchecks", "p{~}owerup.ps1", "w{~}inpwn",
                 "s{~}et-servicebinarypath", "--silent-process{~}-exit"),
 
-            AllOf("CRED.LSASS.API", "Rempart:HackTool/LsassDump.Api", ThreatCategory.HackTool, 55, PeOnly | ScriptLike,
+            WithoutWords(LsassLookalikes, AllOf("CRED.LSASS.API", "Rempart:HackTool/LsassDump.Api", ThreatCategory.HackTool, 55, PeOnly | ScriptLike,
                 "Code combinant l'API de vidage mémoire et le processus LSASS.", false,
-                G("m{~}inidumpwritedump"), G("l{~}sass.exe", "l{~}sass")),
+                G("m{~}inidumpwritedump"), G("l{~}sass.exe", "l{~}sass"))),
 
             // Injection de code : noms des fonctions de Windows écrits dans le programme — importées, ou résolues au dernier
             // moment pour échapper à l'analyse des importations (programmes écrits en Go, chargeurs de code). Scores modérés :
@@ -610,6 +610,21 @@ public static class BuiltInRules
         }
 
         return rules;
+    }
+
+    /// <summary>
+    /// Mots anglais collés au pluriel qui les précède, comme dans les noms de fonctions : « NoLevelsAssociated » (dans tous les jeux faits
+    /// avec Unreal), « ToolsAssets », « ItemsAssembly »… Le vrai nom n'est jamais suivi de ces lettres.
+    /// </summary>
+    private static readonly string[] LsassLookalikes =
+    {
+        "l{~}sassoci", "l{~}sasset", "l{~}sassert", "l{~}sassess", "l{~}sassembl", "l{~}sassign", "l{~}sassist", "l{~}sassum"
+    };
+
+    private static DetectionRule WithoutWords(string[] ordinaryWords, DetectionRule rule)
+    {
+        rule.OrdinaryWords = ordinaryWords.Select(DetectionRule.Clean).ToArray();
+        return rule;
     }
 
     private static DetectionRule Definitive(DetectionRule rule)

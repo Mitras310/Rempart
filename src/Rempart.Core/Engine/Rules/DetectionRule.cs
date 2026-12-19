@@ -31,6 +31,12 @@ public sealed class DetectionRule
     /// <summary>Extensions exclues (ex. code JavaScript pour une règle propre aux scripts PowerShell).</summary>
     public string[] ExcludedExtensions { get; set; } = Array.Empty<string>();
 
+    /// <summary>
+    /// Mots ordinaires qui contiennent par hasard un motif de la règle : ces apparitions-là ne comptent pas, une seule autre suffit.
+    /// Aucun de ces mots ne doit en contenir un autre (une apparition serait retranchée deux fois).
+    /// </summary>
+    public string[] OrdinaryWords { get; set; } = Array.Empty<string>();
+
     public const string Marker = "{~}";
 
     public static string Clean(string pattern) => pattern.Replace(Marker, string.Empty, StringComparison.Ordinal);

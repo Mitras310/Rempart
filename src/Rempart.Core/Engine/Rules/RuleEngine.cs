@@ -20,6 +20,9 @@ public sealed class RuleEngine
     private readonly int[][][] _ruleGroups;
     private readonly int _logicalCount;
 
+    /// <summary>Par règle : motif → mots ordinaires qui le contiennent (null : aucun).</summary>
+    private readonly Dictionary<int, int[]>?[] _ordinary;
+
     public IReadOnlyList<DetectionRule> Rules => _rules;
 
     public int LogicalPatternCount => _logicalCount;
@@ -34,7 +37,27 @@ public sealed class RuleEngine
         var exactPatterns = new List<byte[]>();
         var exactMap = new List<int>();
 
+        int TextPattern(string pattern)
+        {
+            string lower = pattern.ToLowerInvariant();
+            if (!logicalIds.TryGetValue("t:" + lower, out int logical))
+            {
+                logical = logicalIds.Count;
+                logicalIds["t:" + lower] = logical;
+                ciPatterns.Add(Encoding.UTF8.GetBytes(lower));
+                ciMap.Add(logical);
+                if (lower.Length >= 3)
+                {
+                    ciPatterns.Add(Encoding.Unicode.GetBytes(lower));
+                    ciMap.Add(logical);
+                }
+            }
+
+            return logical;
+        }
+
         _ruleGroups = new int[_rules.Count][][];
+        _ordinary = new Dictionary<int, int[]>?[_rules.Count];
         for (int r = 0; r < _rules.Count; r++)
         {
             var rule = _rules[r];
@@ -51,30 +74,30 @@ public sealed class RuleEngine
                     }
 
                     bool isHex = pattern.StartsWith("hex:", StringComparison.OrdinalIgnoreCase);
-                    string key = isHex ? "h:" + pattern[4..].Replace(" ", string.Empty).ToUpperInvariant() : "t:" + pattern.ToLowerInvariant();
+                    if (!isHex)
+                    {
+                        int text = TextPattern(pattern);
+                        ids.Add(text);
+                        var words = rule.OrdinaryWords.Select(DetectionRule.Clean)
+                            .Where(w => w.Length > pattern.Length && w.Contains(pattern, StringComparison.OrdinalIgnoreCase)).Select(TextPattern).Distinct().ToArray();
+                        if (words.Length > 0)
+                        {
+                            (_ordinary[r] ??= new())[text] = words;
+                        }
+
+                        continue;
+                    }
+
+                    string key = "h:" + pattern[4..].Replace(" ", string.Empty).ToUpperInvariant();
                     if (!logicalIds.TryGetValue(key, out int logical))
                     {
                         logical = logicalIds.Count;
                         logicalIds[key] = logical;
-                        if (isHex)
+                        byte[]? bytes = ParseHex(pattern[4..]);
+                        if (bytes is { Length: > 0 })
                         {
-                            byte[]? bytes = ParseHex(pattern[4..]);
-                            if (bytes is { Length: > 0 })
-                            {
-                                exactPatterns.Add(bytes);
-                                exactMap.Add(logical);
-                            }
-                        }
-                        else
-                        {
-                            string lower = pattern.ToLowerInvariant();
-                            ciPatterns.Add(Encoding.UTF8.GetBytes(lower));
-                            ciMap.Add(logical);
-                            if (lower.Length >= 3)
-                            {
-                                ciPatterns.Add(Encoding.Unicode.GetBytes(lower));
-                                ciMap.Add(logical);
-                            }
+                            exactPatterns.Add(bytes);
+                            exactMap.Add(logical);
                         }
                     }
 
@@ -155,12 +178,18 @@ public sealed class RuleEngine
     {
         var groups = _ruleGroups[ruleIndex];
         var rule = _rules[ruleIndex];
+        var ordinary = _ordinary[ruleIndex];
+
+        // Trouvé, et pas seulement à l'intérieur de mots ordinaires.
+        bool Found(int id) => state.Matched[id] &&
+                              (ordinary is null || !ordinary.TryGetValue(id, out var words) || state.Counts[id] > words.Sum(w => (long)state.Counts[w]));
+
         if (groups.Length == 1)
         {
             int count = 0;
             foreach (int id in groups[0])
             {
-                if (state.Matched[id])
+                if (Found(id))
                 {
                     count++;
                 }
@@ -174,7 +203,7 @@ public sealed class RuleEngine
             bool any = false;
             foreach (int id in group)
             {
-                if (state.Matched[id])
+                if (Found(id))
                 {
                     any = true;
                     break;

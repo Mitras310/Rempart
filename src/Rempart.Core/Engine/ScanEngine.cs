@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Rempart.Core.Engine.Containers;
 using Rempart.Core.Engine.Immune;
+using Rempart.Core.Engine.Ml;
 using Rempart.Core.Engine.Rules;
 using Rempart.Core.Models;
 using Rempart.Core.Services;
@@ -491,7 +492,7 @@ public sealed class ScanEngine
 
             // Cerveau « programmes » : mêmes garde-fous que YARA (inutile là où une heuristique ne peut pas changer le verdict).
             var brain = Brain;
-            if ((kind & FileKind.PE) != 0 && options.UseBrain && brain.IsLoaded && fi.Length <= brain.MaxBytes &&
+            if ((kind & FileKind.PE) != 0 && options.UseBrain && brain.IsLoaded && fi.Length <= brain.MaxBytes && !KnownPrograms.IsOfficial(result.Sha256) &&
                 YaraCanChangeVerdict(trust, location, options))
             {
                 ct.ThrowIfCancellationRequested();
@@ -968,7 +969,7 @@ public sealed class ScanEngine
 
             // Programme extrait d'une archive : avis du cerveau. (Pas pour un contenu en cours d'exécution vu par AMSI :
             // le modèle n'a pas été réglé sur les assemblages chargés en mémoire.)
-            if (!executed && options.UseBrain && Brain.IsLoaded && Brain.Evaluate(data) is { } opinion)
+            if (!executed && options.UseBrain && Brain.IsLoaded && !KnownPrograms.IsOfficial(result.Sha256) && Brain.Evaluate(data) is { } opinion)
             {
                 result.BrainProbability = opinion.Probability;
                 if (Brain.ToFinding(opinion) is { } finding)
