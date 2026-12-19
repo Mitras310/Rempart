@@ -84,7 +84,7 @@ internal sealed class AdaptationMonitor : IDisposable
 
             var (battery, saver) = SentinelNative.Power();
             var plan = Adaptation.Decide(_profile, new PcMoment(FreeMemoryMB(), _otherCpu, now - _busyUtc, battery, saver,
-                Environment.TickCount64 < Interlocked.Read(ref _fullScreenUntil), now - _lastRiskUtc() < Adaptation.RiskWindow));
+                Environment.TickCount64 < Interlocked.Read(ref _fullScreenUntil), now - _lastRiskUtc() < Adaptation.RiskWindow, _plan.Tight));
             if (plan.Rhythm != _plan.Rhythm && _enabled())
             {
                 _log.LogInformation("Adaptation : {Reason}", plan.Reason);

@@ -178,6 +178,11 @@ if (ArgValue("--endurance") is { } enduranceFiles)
         int.TryParse(ArgValue("--only"), out int only) ? only : null);
 }
 
+if (ArgValue("--endurance-memory") is { } weighed)
+{
+    return EnduranceTools.Memory(weighed, int.TryParse(ArgValue("--seconds"), out int weighing) ? weighing : 40);
+}
+
 if (ArgValue("--endurance-padding") is { } paddedScripts)
 {
     return EnduranceTools.Padding(paddedScripts, ArgValue("--shard"), args.Contains("--plain"));

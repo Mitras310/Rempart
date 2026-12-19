@@ -41,8 +41,9 @@ public sealed record PcProfile(int Threads, int MemoryMB, DiskKind Disk, bool Ha
 /// <param name="OtherCpu">Processeur pris par les autres programmes (%).</param>
 /// <param name="Calm">Depuis combien de temps les autres programmes laissent le processeur tranquille.</param>
 /// <param name="Risk">Moment à risque signalé par le cerveau Vigilance, encore proche.</param>
+/// <param name="WasTight">La mémoire manquait déjà à la mesure précédente.</param>
 public sealed record PcMoment(int FreeMemoryMB, double OtherCpu = 0, TimeSpan Calm = default, bool OnBattery = false, bool PowerSaver = false,
-    bool FullScreen = false, bool Risk = false);
+    bool FullScreen = false, bool Risk = false, bool WasTight = false);
 
 public enum Rhythm
 {
@@ -71,7 +72,11 @@ public enum Rhythm
 /// <param name="HeavyMB">Total des gros fichiers ouverts en même temps par une analyse complète.</param>
 /// <param name="ReserveMB">Mémoire de travail que les sentinelles peuvent garder avant de la rendre à Windows.</param>
 /// <param name="Reason">Phrase montrée à l'utilisateur.</param>
-public sealed record AdaptationPlan(Rhythm Rhythm, double Pace, int MaxSentinels, int ScanLanes, int HeavyMB, int ReserveMB, string Reason);
+public sealed record AdaptationPlan(Rhythm Rhythm, double Pace, int MaxSentinels, int ScanLanes, int HeavyMB, int ReserveMB, string Reason)
+{
+    /// <summary>Consignes données parce que la mémoire du PC est presque pleine.</summary>
+    public bool Tight { get; init; }
+}
 
 /// <summary>
 /// Cerveau « Adaptation » : lit la puissance du PC et ce qui s'y passe, et règle l'effort du travail de fond en conséquence.
@@ -108,12 +113,15 @@ public static class Adaptation
             lanes = Math.Max(1, lanes / 2);
         }
 
-        bool tight = now.FreeMemoryMB > 0 && now.FreeMemoryMB < LowMemoryMB(pc.MemoryMB);
+        // Une fois la mémoire à l'étroit, il faut qu'elle respire vraiment pour reprendre : sinon le rythme changerait toutes les
+        // quelques secondes, autour de la limite (85 changements en une soirée, le 19/12).
+        int limit = LowMemoryMB(pc.MemoryMB);
+        bool tight = now.FreeMemoryMB > 0 && now.FreeMemoryMB < (now.WasTight ? limit * 8 / 5 : limit);
         if (tight)
         {
             // Même à un moment à risque : un PC qui manque de mémoire se fige, et les boucliers avec lui.
             return new AdaptationPlan(now.Risk ? Rhythm.Vigilant : Rhythm.Econome, now.Risk ? 1 : 0.3, 1, 1, 32, 80,
-                now.Risk ? "Moment à risque : sentinelles mobilisées, mémoire du PC presque pleine" : "La mémoire du PC est presque pleine");
+                now.Risk ? "Moment à risque : sentinelles mobilisées, mémoire du PC presque pleine" : "La mémoire du PC est presque pleine") { Tight = true };
         }
 
         if (now.Risk)

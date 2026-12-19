@@ -13,6 +13,8 @@ public static class MemoryTrim
     private static readonly object Gate = new();
     private static Timer? _watch;
     private static long _useful, _lastTick;
+    private static long _lowest = long.MaxValue;
+    private static bool _confirmed = true;
 
     /// <summary>Réserve habituelle : au-delà, la mémoire est rendue à Windows.</summary>
     public const int DefaultReserveMB = 500;
@@ -55,6 +57,14 @@ public static class MemoryTrim
         return extra > reserve && sinceLast >= TimeSpan.FromSeconds(30) || extra > reserve * 2 / 5 && sinceLast >= TimeSpan.FromMinutes(5);
     }
 
+    /// <summary>
+    /// Second rangement, au calme. Un rangement fait en pleine activité (des dizaines de fichiers en cours d'analyse) prend leurs blocs
+    /// de travail pour de la mémoire utile : le programme resterait gros ensuite (19/12 : 600 Mo au lieu de 380). Une seule fois, trois
+    /// minutes après, et seulement si la mémoire est restée nettement plus haute que d'habitude.
+    /// </summary>
+    public static bool ShouldConfirm(long now, long lowest, TimeSpan sinceLast, bool confirmed) =>
+        !confirmed && sinceLast >= TimeSpan.FromMinutes(3) && lowest != long.MaxValue && now > lowest + Math.Max(lowest / 4, 100 * Megabyte);
+
     private static void Check(Action<string>? log)
     {
         if (Interlocked.Exchange(ref _busy, 1) != 0)
@@ -65,13 +75,16 @@ public static class MemoryTrim
         try
         {
             long before = Occupied();
-            if (!ShouldTrim(before, Interlocked.Read(ref _useful), TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastTick)), ReserveMB))
+            var sinceLast = TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastTick));
+            bool trim = ShouldTrim(before, Interlocked.Read(ref _useful), sinceLast, ReserveMB);
+            if (!trim && !ShouldConfirm(before, _lowest, sinceLast, _confirmed))
             {
                 return;
             }
 
             var pause = Stopwatch.StartNew();
             long after = Release();
+            _confirmed = !trim;
             pause.Stop();
             if (before - after >= 500 * Megabyte)
             {
@@ -94,6 +107,7 @@ public static class MemoryTrim
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         long after = Occupied();
         Interlocked.Exchange(ref _useful, after);
+        _lowest = Math.Min(_lowest, after);
         Interlocked.Exchange(ref _lastTick, Environment.TickCount64);
         return after;
     }

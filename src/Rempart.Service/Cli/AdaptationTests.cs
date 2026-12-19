@@ -47,6 +47,10 @@ internal static class AdaptationTests
         truth("Adaptation : batterie ménagée", Plan(Middle, cpu: 3, calm: 5, battery: true).Pace <= 1 && Plan(Middle, battery: true, saver: true) is { Rhythm: Rhythm.Econome, Pace: < 1 },
             "pas d'avance prise sur batterie, effort réduit avec l'économiseur");
         var full = Plan(Big, free: 600);
+        int low = Adaptation.LowMemoryMB(Big.MemoryMB);
+        static bool Tight(int free, bool was) => Adaptation.Decide(Big, new PcMoment(free, WasTight: was)).Tight;
+        truth("Adaptation : mémoire juste à la limite", !Tight(low + 50, false) && Tight(low - 50, false) && Tight(low + 50, true) && !Tight(low * 2, true),
+            "le rythme ne change pas toutes les quelques secondes");
         truth("Adaptation : mémoire presque pleine", full is { Rhythm: Rhythm.Econome, ScanLanes: 1, MaxSentinels: 1 }, full.Reason);
         truth("Adaptation : un moment à risque passe avant le jeu et la batterie",
             Plan(Big, risk: true) is { Rhythm: Rhythm.Vigilant, Pace: > 1 } && Plan(Big, full: true, risk: true) is { Rhythm: Rhythm.Vigilant, Pace: >= 1 } &&

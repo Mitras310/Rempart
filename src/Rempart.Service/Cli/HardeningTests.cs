@@ -191,6 +191,9 @@ internal static class HardeningTests
         truth("Mémoire : laissée tranquille en temps normal", !MemoryTrim.ShouldTrim(2400 * mb, 250 * mb, TimeSpan.FromSeconds(15)) && !MemoryTrim.ShouldTrim(500 * mb, 250 * mb, TimeSpan.FromMinutes(1)) &&
             !MemoryTrim.ShouldTrim(400 * mb, 250 * mb, TimeSpan.FromHours(1)) && !MemoryTrim.ShouldTrim(1300 * mb, 1250 * mb, TimeSpan.FromHours(1)), "jamais deux fois de suite, jamais pour une mémoire vraiment utile");
 
+        truth("Mémoire : second rangement au calme", MemoryTrim.ShouldConfirm(640 * mb, 380 * mb, TimeSpan.FromMinutes(3), false) && !MemoryTrim.ShouldConfirm(640 * mb, 380 * mb, TimeSpan.FromMinutes(1), false) &&
+            !MemoryTrim.ShouldConfirm(640 * mb, 380 * mb, TimeSpan.FromHours(1), true) && !MemoryTrim.ShouldConfirm(440 * mb, 380 * mb, TimeSpan.FromHours(1), false), "une seule fois, et seulement si la mémoire est restée haute");
+
         // Chemin vers un autre ordinateur (19/12) : jugé sur son adresse, jamais contacté. Demander si « \\serveur\x.exe » existe
         // suffit pour que Windows s'y connecte et lui présente l'identité de ce PC. (203.0.113.0/24 : adresses réservées aux essais.)
         truth("Autre ordinateur : adresses réseau reconnues", new[] { @"\\203.0.113.99\x\a.exe", "//serveur/x/a.exe", @"\\serveur@SSL\DavWWWRoot\a.exe", @"\\?\UNC\serveur\x\a.exe",

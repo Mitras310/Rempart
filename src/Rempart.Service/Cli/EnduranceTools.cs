@@ -20,6 +20,103 @@ internal static class EnduranceTools
     private sealed record Seed(string Name, byte[] Data);
 
     /// <summary>
+    /// --endurance-memory &lt;dossier&gt; [--seconds 40] : analyse des fichiers en parallèle, comme la protection temps réel, puis pèse une à
+    /// une les mémoires internes (en les vidant). Montre laquelle grossit. Aucun fichier n'est modifié.
+    /// </summary>
+    public static int Memory(string folder, int seconds)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        static double Heap()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+            }
+
+            return GC.GetTotalMemory(forceFullCollection: true) / 1048576.0;
+        }
+
+        double empty = Heap();
+        var engine = CliTools.CreateEngine(quiet: true);
+        var files = Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Take(60_000).ToList();
+        foreach (string file in files.Take(60))
+        {
+            engine.ScanFile(file, new ScanOptions());
+        }
+
+        double start = Heap();
+        Console.WriteLine($"Moteur chargé : {start - empty:0} Mo");
+        var watch = Stopwatch.StartNew();
+        int done = 0;
+        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = 8 }, (file, loop) =>
+        {
+            if (watch.Elapsed.TotalSeconds > seconds)
+            {
+                loop.Stop();
+                return;
+            }
+
+            engine.ScanFile(file, new ScanOptions());
+            Interlocked.Increment(ref done);
+        });
+        double full = Heap();
+        Console.WriteLine($"Après {done} fichiers en {watch.Elapsed.TotalSeconds:0} s : {full - empty:0} Mo, soit {(full - start) * 1024 / Math.Max(1, done):0.00} Ko par fichier");
+
+        // Toutes les listes atteignables depuis le moteur et les champs statiques : les plus longues d'abord, pesées en les vidant.
+        var found = new List<(string Where, object List, int Count)>();
+        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+        void Look(object? value, string where, int depth)
+        {
+            if (value is null || value is string || value.GetType().IsPrimitive || depth > 6 || !visited.Add(value))
+            {
+                return;
+            }
+
+            var type = value.GetType();
+            if (type.GetProperty("Count")?.GetValue(value) is int count && type.GetMethod("Clear", Type.EmptyTypes) is not null)
+            {
+                found.Add((where, value, count));
+                return;
+            }
+
+            if (type.Assembly.GetName().Name?.StartsWith("Rempart", StringComparison.Ordinal) != true)
+            {
+                return;
+            }
+
+            foreach (var field in type.GetFields(Any | System.Reflection.BindingFlags.Instance).Where(f => !f.FieldType.IsPrimitive && !f.FieldType.IsValueType))
+            {
+                Look(field.GetValue(value), where + "." + field.Name, depth + 1);
+            }
+        }
+
+        Look(engine, "moteur", 0);
+        foreach (var type in typeof(ScanEngine).Assembly.GetTypes().Where(t => !t.ContainsGenericParameters))
+        {
+            foreach (var field in type.GetFields(Any | System.Reflection.BindingFlags.Static).Where(f => !f.IsLiteral && !f.FieldType.IsValueType))
+            {
+                Look(field.GetValue(null), type.Name + "." + field.Name, 0);
+            }
+        }
+
+        double now = full;
+        foreach (var (where, list, count) in found.Where(f => f.Count > 0 && (f.Where.Contains("ache", StringComparison.Ordinal) || f.Where.Contains("cratch", StringComparison.Ordinal) || f.Count > 500))
+                     .OrderByDescending(f => f.Count).Take(25))
+        {
+            list.GetType().GetMethod("Clear", Type.EmptyTypes)!.Invoke(list, null);
+            double after = Heap();
+            Console.WriteLine($"  {now - after,7:0.0} Mo  {count,8} élément(s)  {where}");
+            now = after;
+        }
+
+        Console.WriteLine($"Reste : {now - empty:0} Mo");
+        GC.KeepAlive(engine);
+        return 0;
+    }
+
+    /// <summary>
     /// --endurance &lt;dossier ou @liste&gt; [--seconds 60] [--seed 1] [--only n] : chaque fichier est abîmé au hasard puis analysé. Aucun
     /// fichier n'est exécuté ni écrit. Affiche les analyses trop longues et les erreurs du code, même rattrapées.
     /// </summary>
