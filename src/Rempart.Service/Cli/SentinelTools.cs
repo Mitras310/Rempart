@@ -221,6 +221,22 @@ internal static class SentinelTools
             colony.Start();
             truth("Colonie : nouvelles règles, tout est ré-examiné", WaitFor(() => colony.GetStatus().FilesExamined >= 2), "relecture complète");
         }
+
+        // Un fichier « à examiner » est revu en premier, même hors des territoires, et quitte la liste s'il est innocenté.
+        string cleared = Path.Combine(data, "innocent.bat"), gone = Path.Combine(data, "disparu.bat");
+        File.WriteAllText(cleared, "@echo off\r\necho bonjour\r\n");
+        JsonFileStore.Save(Path.Combine(data, "sentinels-suspects.json"), new List<SentinelSuspect>
+        {
+            new() { Path = cleared, Score = 60, Reason = "ancienne règle" }, new() { Path = gone, Score = 60, Reason = "ancienne règle" }
+        });
+        host.Knowledge = 3;
+        using (var colony = new SentinelColony(host, TimeSpan.Zero, ignoreLoad: true))
+        {
+            colony.Start();
+            bool listed = JsonFileStore.Load<List<SentinelSuspect>>(Path.Combine(data, "sentinels-suspects.json")).Count == 2;
+            truth("Colonie : fichiers « à examiner » revus d'abord", listed && WaitFor(() => colony.GetStatus() is { FilesExamined: >= 1, Suspects.Count: 0 }),
+                "le fichier innocenté et le fichier disparu quittent la liste");
+        }
     }
 
     private static bool WaitFor(Func<bool> condition, int seconds = 20)

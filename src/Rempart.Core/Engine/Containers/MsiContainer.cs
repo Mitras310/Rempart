@@ -284,7 +284,7 @@ internal sealed class MsiContainer(CompoundFile cfb) : IContainer, ICommandConta
                     i++;
                 }
 
-                if (offset + length > data.Length)
+                if (length < 0 || length > data.Length - offset)
                 {
                     break;
                 }

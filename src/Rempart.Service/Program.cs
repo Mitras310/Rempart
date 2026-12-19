@@ -171,6 +171,24 @@ if (scanIndex >= 0)
     return CliTools.Scan(args[scanIndex + 1], args.Any(a => a.Equals("--all", StringComparison.OrdinalIgnoreCase)));
 }
 
+#if DEBUG
+if (ArgValue("--endurance") is { } enduranceFiles)
+{
+    return EnduranceTools.Files(enduranceFiles, int.TryParse(ArgValue("--seconds"), out int duration) ? duration : 60, int.TryParse(ArgValue("--seed"), out int seed) ? seed : 1,
+        int.TryParse(ArgValue("--only"), out int only) ? only : null);
+}
+
+if (ArgValue("--endurance-padding") is { } paddedScripts)
+{
+    return EnduranceTools.Padding(paddedScripts, ArgValue("--shard"), args.Contains("--plain"));
+}
+
+if (args.Any(a => a.Equals("--endurance-text", StringComparison.OrdinalIgnoreCase)))
+{
+    return EnduranceTools.Texts(ArgValue("--shard"));
+}
+#endif
+
 if (args.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)))
 {
     return CliTools.SelfTest();

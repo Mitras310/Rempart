@@ -287,6 +287,7 @@ public sealed class SpywareShield : ShieldBase
             }
 
             _seen[key] = now;
+            _seen.ForgetOld(TimeSpan.FromMinutes(1));
             _work.TryAdd(() => EvaluateStoreAccess(pid, store, captured));
         });
     }
@@ -382,6 +383,7 @@ public sealed class SpywareShield : ShieldBase
         }
 
         _seen[key] = now;
+        _seen.ForgetOld(TimeSpan.FromMinutes(1));
         _work.TryAdd(() => EvaluateLsassAccess(caller, access));
     }
 

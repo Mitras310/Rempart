@@ -659,6 +659,14 @@ public sealed class FileSystemShield : ShieldBase
                 return;
             }
 
+            if (!result.IsThreat && result.Incomplete && DateTime.UtcNow - item.FirstSeenUtc < InstallPatience)
+            {
+                Log.LogInformation("Script relu plus tard (PC surchargé, bac à sable interrompu) : {Path}", path);
+                item.NotBeforeUtc = DateTime.UtcNow.AddSeconds(20);
+                _pending.TryAdd(path, item);
+                return;
+            }
+
             CountEvent();
             Engine.IncrementFilesScanned();
             if (result.Skipped || result.Error is not null)

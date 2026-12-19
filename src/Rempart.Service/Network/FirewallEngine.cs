@@ -538,6 +538,7 @@ public sealed class FirewallEngine : IDisposable
         if (request.Policy == AppNetPolicy.Default)
         {
             _muted[prompt.Path + prompt.Direction] = DateTime.UtcNow.AddMinutes(10); // « Plus tard »
+            _muted.ForgetOld(TimeSpan.Zero, above: 100);
             RemovePrompt(prompt);
             return _config;
         }

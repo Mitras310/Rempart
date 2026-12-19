@@ -165,6 +165,8 @@ public static class Loc
             Miss(french);
         }
 
+        MissWord(french);
+
         return french;
     }
 
@@ -357,6 +359,15 @@ public static class Loc
         }
     }
 
+    /// <summary>Mot seul sans accent (« Emplacement », « Corbeille ») : noté à part, car ce peut être un nom de programme.</summary>
+    private static void MissWord(string text)
+    {
+        if (MissingLog is not null && text.Length >= 3 && text.All(char.IsLetter) && text.Any(char.IsLower) && !EnglishValues.Contains(text))
+        {
+            MissingLog.Add("(mot) " + text);
+        }
+    }
+
     /// <summary>Texte à trous : <c>Loc.F("{0} menaces bloquées", n)</c>. Le modèle français est la clé.</summary>
     public static string F(string frenchFormat, params object?[] args) => string.Format(Culture, T(frenchFormat), args);
 
@@ -465,6 +476,13 @@ public static class Loc
     /// </summary>
     private static void ApplyTextBlock(TextBlock tb)
     {
+        if (Presenter(tb) is { } presenter)
+        {
+            // Bouton, onglet, case : l'affichage suit le contenu lui-même, pas le texte déjà traduit.
+            Watch(tb, ContentWatchProperty, ContentPresenter.ContentProperty, presenter);
+            return;
+        }
+
         if (IsBound(tb, TextBlock.TextProperty))
         {
             Watch(tb, TextWatchProperty, TextBlock.TextProperty); // texte venant du code : traduit à chaque changement
@@ -498,16 +516,45 @@ public static class Loc
     private static readonly DependencyProperty TranslatedProperty = DependencyProperty.RegisterAttached(
         "Translated", typeof(string), typeof(Loc), new PropertyMetadata(null));
 
-    private static void Watch(DependencyObject d, DependencyProperty watch, DependencyProperty text)
+    private static void Watch(DependencyObject d, DependencyProperty watch, DependencyProperty text, ContentPresenter? presenter = null)
     {
         if (BindingOperations.GetBindingExpressionBase(d, watch) is null)
         {
             // La pose de la liaison appelle aussitôt le rappel : le texte actuel est traduit tout de suite.
-            BindingOperations.SetBinding(d, watch, new Binding { Path = new PropertyPath(text), Source = d, Mode = BindingMode.OneWay });
+            BindingOperations.SetBinding(d, watch, new Binding { Path = new PropertyPath(text), Source = presenter ?? d, Mode = BindingMode.OneWay });
+        }
+        else if (presenter is not null)
+        {
+            TranslatePresented(d);
         }
         else
         {
             TranslateBound(d, text);
+        }
+    }
+
+    /// <summary>
+    /// Texte fabriqué par WPF pour le contenu d'un bouton, d'un onglet ou d'une case (« Content="{Binding …}" »). Une
+    /// traduction écrite dans ce texte y resterait pour toujours : le bouton garderait son premier libellé (« Uninstall
+    /// all 0 », « Delete »). La valeur est donc relue à la source, le contenu, à chaque changement.
+    /// </summary>
+    private static readonly DependencyProperty ContentWatchProperty = DependencyProperty.RegisterAttached(
+        "ContentWatch", typeof(object), typeof(Loc), new PropertyMetadata(null, (d, _) => TranslatePresented(d)));
+
+    /// <summary>Le contenu affiché par ce texte, s'il a été fabriqué par WPF (aucun modèle écrit dans le XAML).</summary>
+    private static ContentPresenter? Presenter(TextBlock tb) =>
+        tb.TemplatedParent is ContentPresenter { Content: string, ContentTemplate: null, ContentTemplateSelector: null } presenter &&
+        ReferenceEquals(VisualTreeHelper.GetParent(tb), presenter) && !BindingOperations.IsDataBound(tb, TextBlock.TextProperty) ? presenter : null;
+
+    private static void TranslatePresented(DependencyObject d)
+    {
+        if (d is TextBlock { TemplatedParent: ContentPresenter { Content: string content } } tb)
+        {
+            string wanted = Translate(content, data: true); // inchangé en français
+            if (tb.Text != wanted)
+            {
+                tb.SetCurrentValue(TextBlock.TextProperty, wanted);
+            }
         }
     }
 

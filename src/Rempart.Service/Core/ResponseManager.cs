@@ -412,7 +412,7 @@ public sealed class ResponseManager
         if (blockNetwork || (_engine.Settings.AutoBlockNetworkOnThreat && (score >= malicious || suspendOnSuspicious)))
         {
             // Anti-exfiltration : le réseau est coupé AVANT toute autre action.
-            _engine.Network.BlockTemporarily(proc.ImagePath);
+            _engine.Network.BlockTemporarily(proc);
         }
 
         if (score >= malicious && HasEnded(proc))
@@ -581,7 +581,7 @@ public sealed class ResponseManager
     /// Le programme a déjà pris fin : événement d'arrêt reçu, plus aucun processus sous ce PID, ou ce PID appartient désormais à
     /// un programme lancé après lui (Windows réutilise les PID).
     /// </summary>
-    private static bool HasEnded(ProcessRecord proc)
+    internal static bool HasEnded(ProcessRecord proc)
     {
         if (proc.EndUtc is not null || !ProcessNative.IsAlive(proc.Pid))
         {
@@ -717,23 +717,26 @@ public sealed class ResponseManager
                         "Exclu depuis une alerte");
                 }
 
-                if (proc is { Suspended: true })
-                {
-                    ProcessNative.Resume(proc.Pid);
-                    proc.Suspended = false;
-                }
-
+                Release(proc);
                 return "Ajouté aux exclusions.";
 
             default:
-                if (proc is { Suspended: true })
-                {
-                    ProcessNative.Resume(proc.Pid);
-                    proc.Suspended = false;
-                }
-
+                Release(proc);
                 return "Alerte ignorée.";
         }
+    }
+
+    /// <summary>Laisse repartir un programme mis en pause, avec son accès à Internet : sans lui, il repartait privé de réseau.</summary>
+    private void Release(ProcessRecord? proc)
+    {
+        if (proc is not { Suspended: true })
+        {
+            return;
+        }
+
+        ProcessNative.Resume(proc.Pid);
+        proc.Suspended = false;
+        _engine.Network.UnblockTemporary(proc.ImagePath);
     }
 
     public void Publish(ActivityKind kind, Severity severity, string title, string? detail, string? path, string? processName,

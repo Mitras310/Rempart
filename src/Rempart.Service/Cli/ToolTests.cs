@@ -3,6 +3,7 @@ using Rempart.Core.Engine;
 using Rempart.Core.Engine.Rules;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
+using Rempart.Service.Core;
 
 namespace Rempart.Service.Cli;
 
@@ -214,6 +215,33 @@ internal static class ToolTests
         truth("Exécuter : commande déguisée par des espaces repérée",
             Shields.PersistenceShield.IsDangerousRunCommand(S("powershell -c Get-Date", new string('\u00A0', 40), "# Vérification humaine")), "alerte");
         Legit(ps, "powershell -NoProfile -File C:\\Scripts\\sauvegarde.ps1 # nightly", Sys + "explorer.exe");
+
+        // Script entier donné d'un bloc par un outil de développement : ses commentaires sont de vrais commentaires.
+        string block = "bash.exe -c \"set -e\ncd projet\n# le formulaire utilise un cap" + "tcha\nnpm run build\n" + new string(' ', 24) + "# fin de la boucle\necho fini\nexit 0\"";
+        Legit(@"C:\Program Files\Git\bin\bash.exe", block, @"C:\Program Files\Git\bin\bash.exe");
+        truth($"Outil détourné : le même script collé depuis l'Explorateur ({Judge(@"C:\Program Files\Git\bin\bash.exe", block, Sys + "explorer.exe").Score})",
+            Judge(@"C:\Program Files\Git\bin\bash.exe", block, Sys + "explorer.exe").Score >= options.MaliciousThreshold, "lancement refusé");
+
+        // Mémoire à durée limitée : le service tourne des semaines, ses listes « déjà vu » ne doivent pas grossir sans fin.
+        var remembered = new System.Collections.Concurrent.ConcurrentDictionary<string, DateTime>();
+        for (int i = 0; i < 3_000; i++)
+        {
+            remembered[$"vu {i}"] = DateTime.UtcNow.AddMinutes(i < 2_500 ? -90 : -5);
+        }
+
+        int forgotten = remembered.ForgetOld(TimeSpan.FromHours(1)), again = remembered.ForgetOld(TimeSpan.Zero, above: 1_000);
+        truth($"Mémoire du service : les vieux « déjà vu » s'effacent ({forgotten} oubliés, {remembered.Count} gardés)",
+            forgotten == 2_500 && again == 0 && remembered.Count == 500, "seul ce qui sert encore reste en mémoire");
+
+        // Réseau coupé d'office : rendu aux programmes que d'autres utilisent, une fois le processus en cause terminé.
+        string git = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Git\bin\bash.exe");
+        truth("Réseau coupé : rendu à un programme partagé quand le processus en cause a fini",
+            Shields.NetworkShield.CutIsOver(git, TrustLevel.Signed, true) &&
+            Shields.NetworkShield.CutIsOver(@"C:\Users\Bob\AppData\Local\Programs\Python\python.exe", TrustLevel.Signed, true) &&
+            !Shields.NetworkShield.CutIsOver(git, TrustLevel.Signed, false) &&
+            !Shields.NetworkShield.CutIsOver(git, TrustLevel.Unsigned, true) &&
+            !Shields.NetworkShield.CutIsOver(@"C:\Users\Bob\AppData\Local\Temp\outil.exe", TrustLevel.Signed, true),
+            "un programme inconnu, ou dont le processus tourne encore, reste coupé");
 
         // Navigateur piloté à distance (voleurs de mots de passe 2024-2026) et EDR-Freeze.
         string chrome = @"C:\Program Files\Google\Chrome\Application\chrome.exe";

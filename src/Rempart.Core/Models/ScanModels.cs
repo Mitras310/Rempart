@@ -50,6 +50,14 @@ public sealed class ScanResult
     public string? Signer { get; set; }
     public List<ThreatFinding> Findings { get; set; } = new();
     public bool Skipped { get; set; }
+
+    /// <summary>
+    /// Un script n'a pas pu être exécuté jusqu'au bout dans le bac à sable parce que le PC était surchargé : le fichier doit être relu
+    /// plus tard, et ce résultat n'est pas gardé en mémoire.
+    /// </summary>
+    [JsonIgnore]
+    public bool Incomplete { get; set; }
+
     public string? SkipReason { get; set; }
     public string? Error { get; set; }
     public double DurationMs { get; set; }

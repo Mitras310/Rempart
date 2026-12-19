@@ -316,6 +316,7 @@ public sealed class ScanEngine
         var result = new ScanResult { Path = full, Size = fi.Length };
         var findings = new List<ThreatFinding>();
         string ext = Path.GetExtension(full).ToLowerInvariant();
+        int missed = Scripts.ScriptEmulator.Missed;
         byte[]? yaraBuffer = null;
         try
         {
@@ -449,6 +450,15 @@ public sealed class ScanEngine
                 }
 
                 ExcuseOfficialInstall(findings, scriptText);
+            }
+
+            // Script gonflé (commentaires, répétitions par mégaoctets) : ce qui reste une fois le remplissage retiré est jugé aussi.
+            if ((kind & FileKind.Script) != 0 && options.UseScriptBrain && ScriptBrainEnabled && fi.Length >= Scripts.ScriptCondenser.From &&
+                YaraCanChangeVerdict(null, GetLocationTrust(full), options))
+            {
+                ct.ThrowIfCancellationRequested();
+                ExamineCondensed(scriptText is null ? Scripts.ScriptCondenser.FromStream(fs, ext) : Scripts.ScriptCondenser.Condense(scriptText, ext),
+                    fi.Length, ext, full, options, ct, findings, 0, null);
             }
 
             // Raccourci : lu comme Windows le lirait (cible et arguments), puis jugé comme la ligne de commande qu'il lance.
@@ -617,7 +627,8 @@ public sealed class ScanEngine
 
         result.DurationMs = sw.Elapsed.TotalMilliseconds;
         Interlocked.Increment(ref _filesScanned);
-        if (result.Error is null && options.UseCache && stamped)
+        result.Incomplete = Scripts.ScriptEmulator.Missed != missed;
+        if (result.Error is null && !result.Incomplete && options.UseCache && stamped)
         {
             _cache[full] = new CacheEntry(stamp, result, DateTime.UtcNow);
             if (_cache.Count > 200_000)
@@ -634,14 +645,14 @@ public sealed class ScanEngine
     /// analyse complète des programmes trouvés encodés à l'intérieur. Une règle déjà relevée sur le fichier n'est pas recomptée.
     /// </summary>
     private void ExamineScript(string text, string ext, string path, ScanOptions options, CancellationToken ct, List<ThreatFinding> findings,
-        int depth, ContainerBudget? budget, string? entryName = null)
+        int depth, ContainerBudget? budget, string? entryName = null, bool mayRun = true)
     {
         Scripts.ScriptOpinion opinion;
         try
         {
             // Bac à sable : le script JavaScript est exécuté à part, sur un faux Windows, pour voir ce qu'il fait vraiment.
             Scripts.EmulationEvidence? emulation = null;
-            if (Scripts.ScriptEmulator.ShouldEmulate(text, ext, () => options.LaunchedByScriptHost || IsExposedScript(path)))
+            if (mayRun && Scripts.ScriptEmulator.ShouldEmulate(text, ext, () => options.LaunchedByScriptHost || IsExposedScript(path)))
             {
                 ct.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(entryName ?? path);
@@ -785,6 +796,47 @@ public sealed class ScanEngine
     }
 
     /// <summary>
+    /// Juge un script débarrassé de son remplissage. Seuls des indices nouveaux, ou plus graves que ceux déjà relevés sur le
+    /// texte complet, sont retenus : un script gonflé n'est jamais mieux noté que le même script sans remplissage.
+    /// </summary>
+    private void ExamineCondensed(string? core, long fullLength, string ext, string path, ScanOptions options, CancellationToken ct,
+        List<ThreatFinding> findings, int depth, ContainerBudget? budget, string? entryName = null)
+    {
+        if (core is null || core.Length < 16)
+        {
+            return;
+        }
+
+        var own = new List<ThreatFinding>();
+        if (fullLength > MaxScriptBytes)
+        {
+            own.AddRange(ScriptAnalyzer.Analyze(core, Scripts.ScriptUnfolder.EffectiveExtension(core, ext)));
+        }
+
+        // Déjà exécuté en entier au bac à sable, avec un avis ? Une fois suffit. Sinon le remplissage a pu épuiser son temps : on rejoue.
+        bool convinced = findings.Any(f => f.RuleId == "SCRIPT.BRAIN" && f.Score >= 50);
+        ExamineScript(core, ext, path, options, ct, own, depth, budget, entryName, mayRun: !convinced || fullLength > Scripts.ScriptEmulator.MaxScriptChars);
+        foreach (var f in own)
+        {
+            int same = findings.FindIndex(x => x.RuleId == f.RuleId);
+            if (same >= 0 && findings[same].Score >= f.Score)
+            {
+                continue;
+            }
+
+            var found = new ThreatFinding(f.RuleId, f.Name, f.Category, f.Score, "Sous un long remplissage : " + f.Description) { NeedsWitness = f.NeedsWitness };
+            if (same >= 0)
+            {
+                findings[same] = found;
+            }
+            else
+            {
+                findings.Add(found);
+            }
+        }
+    }
+
+    /// <summary>
     /// « Télécharge puis exécute » à l'adresse officielle d'un outil connu (Node.js livre un fichier qui installe Chocolatey ainsi) :
     /// noté, plus compté comme un virus. Les autres indices du fichier gardent tout leur poids.
     /// </summary>
@@ -825,14 +877,28 @@ public sealed class ScanEngine
             findings.Add(new ThreatFinding("LNK.REMOTE", "Rempart:Trojan/Shortcut.Remote", ThreatCategory.Trojan, remote.Score, remote.Text));
         }
 
-        string command = link.CommandLine;
-        var analysis = CommandLineAnalyzer.Analyze(Rules, target, command, null);
-        foreach (var f in analysis.Findings)
+        // Plusieurs programmes dans un même raccourci : chacun est jugé, car celui qui s'affiche n'est pas toujours celui qui part.
+        var links = link.OtherTargets.Select(t => link with { Target = t, OtherTargets = [] }).Prepend(link).ToList();
+        foreach (var one in links)
         {
-            if (known.Add(f.RuleId))
+            foreach (var f in CommandLineAnalyzer.Analyze(Rules, one.Target!, one.CommandLine, null).Findings)
             {
-                findings.Add(new ThreatFinding(f.RuleId, f.Name, f.Category, f.Score, "Raccourci : " + f.Description) { NeedsWitness = f.NeedsWitness });
+                if (known.Add(f.RuleId))
+                {
+                    findings.Add(new ThreatFinding(f.RuleId, f.Name, f.Category, f.Score, "Raccourci : " + f.Description) { NeedsWitness = f.NeedsWitness });
+                }
             }
+        }
+
+        if (links.FirstOrDefault(l => CommandLineAnalyzer.IsScriptHostOrLolBin(l.Target!)) is { } hidden)
+        {
+            if (links.Find(l => !CommandLineAnalyzer.IsScriptHostOrLolBin(l.Target!)) is { } shown && known.Add("LNK.TWOTARGETS"))
+            {
+                findings.Add(new ThreatFinding("LNK.TWOTARGETS", "Rempart:Trojan/Shortcut.Disguised", ThreatCategory.Trojan, 45,
+                    $"Raccourci qui désigne deux programmes : {Path.GetFileName(shown.Target)} et {Path.GetFileName(hidden.Target)}. Windows peut en afficher un et lancer l'autre."));
+            }
+
+            (link, target) = (hidden, hidden.Target!);
         }
 
         if (!CommandLineAnalyzer.IsScriptHostOrLolBin(target) || link.Arguments.Length == 0)
@@ -1027,6 +1093,14 @@ public sealed class ScanEngine
                 }
 
                 ExcuseOfficialInstall(findings, bufferText);
+            }
+
+            if (!executed && (kind & FileKind.Script) != 0 && options.UseScriptBrain && ScriptBrainEnabled && data.Length >= Scripts.ScriptCondenser.From)
+            {
+                string written = ext.Length == 0 ? ".ps1" : ext;
+                using var whole = new MemoryStream(data, writable: false);
+                ExamineCondensed(bufferText is null ? Scripts.ScriptCondenser.FromStream(whole, written) : Scripts.ScriptCondenser.Condense(bufferText, written),
+                    data.Length, written, result.Path, options, ct, findings, depth, budget, virtualName);
             }
         }
 

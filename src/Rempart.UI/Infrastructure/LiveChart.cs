@@ -85,6 +85,8 @@ public sealed class LiveChart : FrameworkElement
         var b = Values2 ?? Array.Empty<double>();
         double peak = Math.Max(a.Count > 0 ? a.Max() : 0, b.Count > 0 ? b.Max() : 0);
         double max = Maximum > 0 ? Maximum : Nice(peak);
+        // Les deux repères de temps ont leur propre bande, sous les courbes : une courbe proche de zéro ne les barre plus.
+        double plot = Compact ? h : Math.Max(4, h - 24);
         dc.DrawRoundedRectangle(Res.Brush("Card2Brush"), null, new Rect(0, 0, w, h), Compact ? 6 : 10, Compact ? 6 : 10);
         dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h), Compact ? 6 : 10, Compact ? 6 : 10));
 
@@ -94,24 +96,24 @@ public sealed class LiveChart : FrameworkElement
         {
             for (int i = 1; i < 4; i++)
             {
-                double y = Math.Round(h * i / 4) + 0.5;
+                double y = Math.Round(plot * i / 4) + 0.5;
                 dc.DrawLine(grid, new Point(0, y), new Point(w, y));
             }
         }
 
-        Series(dc, b, Stroke2, max, w, h, fill: false);
-        Series(dc, a, Stroke, max, w, h, fill: b.Count == 0);
+        Series(dc, b, Stroke2, max, w, plot, fill: false);
+        Series(dc, a, Stroke, max, w, plot, fill: b.Count == 0);
 
         if (!Compact)
         {
             dc.DrawText(Text(Format(max, Unit), 11, "TextMutedBrush"), new Point(10, 6));
             var left = Text(Duration(Points * Seconds), 11, "TextMutedBrush");
             dc.DrawText(left, new Point(10, h - left.Height - 5));
-            var right = Text("maintenant", 11, "TextMutedBrush");
+            var right = Text(Loc.T("maintenant"), 11, "TextMutedBrush");
             dc.DrawText(right, new Point(w - right.Width - 10, h - right.Height - 5));
             if (_hover >= 0 && a.Count > 0)
             {
-                Hover(dc, a, b, max, w, h, grid);
+                Hover(dc, a, b, max, w, plot, grid);
             }
         }
 
@@ -140,14 +142,14 @@ public sealed class LiveChart : FrameworkElement
 
         var lines = new List<(Color? Key, FormattedText Value, FormattedText Label)>
         {
-            (Stroke, Text(Format(a[index], Unit), 12.5, "TextBrush", true), Text(NameA, 11.5, "TextSecondaryBrush"))
+            (Stroke, Text(Format(a[index], Unit), 12.5, "TextBrush", true), Text(Loc.T(NameA), 11.5, "TextSecondaryBrush"))
         };
         if (hasB)
         {
-            lines.Add((Stroke2, Text(Format(b[indexB], Unit), 12.5, "TextBrush", true), Text(NameB, 11.5, "TextSecondaryBrush")));
+            lines.Add((Stroke2, Text(Format(b[indexB], Unit), 12.5, "TextBrush", true), Text(Loc.T(NameB), 11.5, "TextSecondaryBrush")));
         }
 
-        var when = Text(fromEnd == 0 ? "maintenant" : "il y a " + Duration(fromEnd * Seconds), 11, "TextMutedBrush");
+        var when = Text(fromEnd == 0 ? Loc.T("maintenant") : Loc.F("il y a {0}", Duration(fromEnd * Seconds)), 11, "TextMutedBrush");
         double width = Math.Max(when.Width, lines.Max(l => 18 + l.Value.Width + 8 + l.Label.Width)) + 20;
         double height = 14 + when.Height + lines.Count * 19;
         double left = x + 12 + width > w ? x - 12 - width : x + 12;

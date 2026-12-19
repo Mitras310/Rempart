@@ -6,6 +6,7 @@ using Microsoft.Win32;
 using Rempart.Core.Ipc;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
+using Rempart.Service.Core;
 
 namespace Rempart.Service.SelfDefense;
 
@@ -562,6 +563,7 @@ public sealed class Citadel : IDisposable
         }
 
         _recent[key] = now;
+        _recent.ForgetOld(TimeSpan.FromMinutes(10));
         if (attack)
         {
             Interlocked.Increment(ref _attempts);

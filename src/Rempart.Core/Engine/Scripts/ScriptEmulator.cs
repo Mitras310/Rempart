@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Jint;
 using Jint.Runtime;
@@ -46,6 +47,10 @@ public sealed class EmulationReport
     public string World { get; set; } = "windows";
 
     public long ElapsedMs { get; set; }
+
+    /// <summary>Coupé parce que le PC était surchargé, pas parce que le script est long : ce qui a été vu compte, mais il faudra le relire.</summary>
+    [JsonIgnore]
+    public bool Hurried { get; set; }
 }
 
 /// <summary>Demande transmise au programme isolé qui exécute le bac à sable.</summary>
@@ -204,6 +209,15 @@ public static partial class ScriptEmulator
         return !(extension.ToLowerInvariant() is ".mjs" or ".cjs" || ScriptUnfolder.LooksLikeWebScript(text)) || exposed();
     }
 
+    [ThreadStatic]
+    private static int _missed;
+
+    /// <summary>
+    /// Nombre de fois où, sur ce fil, le bac à sable n'a pas pu faire son travail (PC surchargé, programme isolé indisponible).
+    /// L'analyse d'un fichier pendant laquelle ce nombre augmente est incomplète : son verdict « sain » n'est pas définitif.
+    /// </summary>
+    public static int Missed => _missed;
+
     /// <summary>Exécute (une seule fois par contenu) le script dans le bac à sable isolé et en tire des preuves.</summary>
     public static EmulationEvidence? TryEmulate(string text, string extension, string name, CancellationToken ct = default)
     {
@@ -226,15 +240,22 @@ public static partial class ScriptEmulator
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
-            return null;
+            report = null;
         }
 
         if (report is null)
         {
+            _missed++;
             return null; // bac à sable indisponible (occupé, arrêt) : pas de mise en cache, on réessaiera
         }
 
         var evidence = Evidence(report);
+        if (report.Hurried)
+        {
+            _missed++;
+            return evidence; // vu trop vite : sert maintenant, mais ne tient pas lieu de réponse définitive
+        }
+
         if (Cache.Count > 4_096)
         {
             Cache.Clear();

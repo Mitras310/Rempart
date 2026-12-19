@@ -6,6 +6,7 @@ using Rempart.Core.Engine.Adapting;
 using Rempart.Core.Models;
 using Rempart.Core.Services;
 using Rempart.Core.Util;
+using Rempart.Service.Core;
 
 namespace Rempart.Service.Sentinels;
 
@@ -78,6 +79,10 @@ internal sealed class SentinelColony : IDisposable
     private readonly SentinelMemory _memory = new();
     private readonly DangerField _danger = new();
     private readonly ConcurrentDictionary<string, SentinelSuspect> _suspects = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Fichiers « à examiner » à revoir avant tout le reste : de nouvelles règles peuvent les innocenter ou les condamner.</summary>
+    private readonly ConcurrentQueue<string> _review = new();
+    private readonly ConcurrentDictionary<string, byte> _hurried = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _quorumAnnounced = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Menaces déjà signalées (chemin → état du fichier) : une menace impossible à isoler n'est pas re-signalée en boucle.</summary>
@@ -292,7 +297,14 @@ internal sealed class SentinelColony : IDisposable
 
                 if (knowledge is { } known && Settled(known) && _memory.Vaccinate(known))
                 {
-                    _host.Log.LogInformation("Sentinelles : connaissances mises à jour, tous les fichiers seront ré-examinés");
+                    _review.Clear();
+                    foreach (string suspect in _suspects.Keys)
+                    {
+                        _review.Enqueue(suspect);
+                    }
+
+                    _host.Log.LogInformation("Sentinelles : connaissances mises à jour, tous les fichiers seront ré-examinés ({Count} suspect(s) d'abord)",
+                        _review.Count);
                 }
             }
 
@@ -391,6 +403,7 @@ internal sealed class SentinelColony : IDisposable
             (!_quorumAnnounced.TryGetValue(folder, out var last) || (now - last).TotalMinutes > 30))
         {
             _quorumAnnounced[folder] = now;
+            _quorumAnnounced.ForgetOld(TimeSpan.FromMinutes(30));
             _host.Announce(Severity.Medium, $"Foyer repéré par les sentinelles : {Path.GetFileName(folder)}",
                 $"Plusieurs menaces en quelques minutes dans {folder}. Les sentinelles convergent et y examinent tous les fichiers.");
         }
@@ -398,7 +411,7 @@ internal sealed class SentinelColony : IDisposable
 
     // ------------------------------------------------------------------ Missions
 
-    private sealed record Mission(Territory? Territory, string Folder, bool Danger, bool Scout);
+    private sealed record Mission(Territory? Territory, string Folder, bool Danger, bool Scout, bool Review = false);
 
     private Mission? NextMission(bool scout)
     {
@@ -406,6 +419,14 @@ internal sealed class SentinelColony : IDisposable
         if (_danger.NextToVisit(now) is { } hotspot && Directory.Exists(hotspot))
         {
             return new Mission(null, hotspot, Danger: true, Scout: false);
+        }
+
+        while (_review.TryDequeue(out string? suspect))
+        {
+            if (File.Exists(suspect) && !_host.Exclusions.IsPathExcluded(suspect))
+            {
+                return new Mission(null, suspect, Danger: false, Scout: false, Review: true);
+            }
         }
 
         List<Territory> territories;
@@ -453,6 +474,12 @@ internal sealed class SentinelColony : IDisposable
 
     private void Patrol(Sentinel s, Mission m)
     {
+        if (m.Review)
+        {
+            Examine(s, m, new FileInfo(m.Folder));
+            return;
+        }
+
         if (m.Scout)
         {
             s.Say("Repère les nouveautés", m.Territory!.Name, alert: false);
@@ -664,6 +691,7 @@ internal sealed class SentinelColony : IDisposable
             else
             {
                 _suspects.TryRemove(path, out _); // n'est plus suspect (règles affinées, fichier remplacé)
+                settled = !result.Incomplete || _hurried.Count >= 5_000 || !_hurried.TryAdd(path, 0); // lu trop vite : revu une fois
             }
 
             if (settled)

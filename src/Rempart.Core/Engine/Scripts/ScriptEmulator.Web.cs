@@ -394,8 +394,11 @@ public static partial class ScriptEmulator
       var now = Server.prototype.emit;
       if (now === plain || now === hooked || typeof now !== 'function') { return false; }
       hooked = now;
-      var urls = ['/'], re = /["'`](\/[\w\-\/.]{1,60})["'`]/g, m, src = Function.prototype.toString.call(now) + '\n' + SELF.slice(0, 300000);
-      while (urls.length < 6 && (m = re.exec(src))) { urls.push(m[1]); }
+      // D'abord les adresses comparees a celle de la demande (« req.url === '/api/etat' »), ou qu'elles soient dans le fichier ;
+      // puis les autres, dans la fonction, au debut et a la fin. Un long remplissage ou des adresses pour rien ne les cachent pas.
+      var urls = ['/'], m, own = Function.prototype.toString.call(now), seek = function (re, src, max) { while (urls.length < max && (m = re.exec(src))) { if (urls.indexOf(m[1]) < 0) { urls.push(m[1]); } } };
+      seek(/(?:\burl|\bpath(?:name)?)\s*(?:={2,3}|\.\s*(?:startsWith|includes|indexOf|endsWith)\s*\()\s*["'`](\/[\w\-\/.]{1,60})["'`]/g, own + '\n' + SELF, 9);
+      seek(/["'`](\/[\w\-\/.]{1,60})["'`]/g, own + '\n' + SELF.slice(0, 300000) + '\n' + (SELF.length > 300000 ? SELF.slice(-300000) : ''), 14);
       urls.forEach(function (u) { later(function () { var p = visit(u); now.call(new Server(), 'request', p.req, p.res); }); });
       return true;
     });

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Rempart.Core.Engine.Adapting;
 using Rempart.Core.Models;
+using Rempart.Service.Core;
 
 namespace Rempart.Service.Sentinels;
 
@@ -133,6 +134,7 @@ internal sealed class DangerField
             if (best is not null)
             {
                 _visited[best] = now; // une seule sentinelle part : les autres continuent leur ronde
+                _visited.ForgetOld(TimeSpan.FromMinutes(40));
             }
 
             return best;

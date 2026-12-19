@@ -441,18 +441,25 @@
                         <Trigger Property="IsIndeterminate" Value="True">
                             <Setter TargetName="Indeterminate" Property="Visibility" Value="Visible" />
                             <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed" />
-                            <Trigger.EnterActions>
+                        </Trigger>
+                        <!-- Seulement à l'écran : une animation sans fin dans une zone masquée continue sinon de consommer du processeur. -->
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsIndeterminate" Value="True" />
+                                <Condition Property="IsVisible" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <MultiTrigger.EnterActions>
                                 <BeginStoryboard x:Name="Pulse">
-                                    <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                    <Storyboard RepeatBehavior="Forever" AutoReverse="True" Timeline.DesiredFrameRate="20">
                                         <DoubleAnimation Storyboard.TargetName="Indeterminate" Storyboard.TargetProperty="Opacity"
                                                          From="0.25" To="0.85" Duration="0:0:0.9" />
                                     </Storyboard>
                                 </BeginStoryboard>
-                            </Trigger.EnterActions>
-                            <Trigger.ExitActions>
+                            </MultiTrigger.EnterActions>
+                            <MultiTrigger.ExitActions>
                                 <StopStoryboard BeginStoryboardName="Pulse" />
-                            </Trigger.ExitActions>
-                        </Trigger>
+                            </MultiTrigger.ExitActions>
+                        </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

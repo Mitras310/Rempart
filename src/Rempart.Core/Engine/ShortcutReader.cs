@@ -10,6 +10,12 @@ public sealed record ShortcutInfo(string? Target, string Arguments, string? Work
     public string CommandLine =>
         Target is null ? Arguments : (Target.Contains(' ') ? "\"" + Target + "\"" : Target) + (Arguments.Length > 0 ? " " + Arguments : "");
 
+    /// <summary>
+    /// Autres programmes écrits dans le même raccourci. Un raccourci peut en désigner plusieurs (bloc d'emplacement, variables,
+    /// liste du Shell) : l'Explorateur en affiche un, Windows en lance un autre. Un raccourci piégé en profite.
+    /// </summary>
+    public IReadOnlyList<string> OtherTargets { get; init; } = [];
+
     /// <summary>Fenêtre réduite (7) ou cachée : le raccourci ne veut pas qu'on voie ce qu'il lance.</summary>
     public bool Minimized => ShowCommand == 7;
 }
@@ -50,20 +56,21 @@ public static class ShortcutReader
         int pos = 0x4C;
         string? fromIds = null, fromInfo = null, fromEnv = null;
 
+        // Un bloc abîmé ou coupé n'efface pas ce qui a déjà été lu : le raccourci reste jugé sur le reste.
         if ((flags & HasLinkTargetIdList) != 0)
         {
-            int size = BinaryPrimitives.ReadUInt16LittleEndian(d[pos..]);
+            int size = Math.Min(BinaryPrimitives.ReadUInt16LittleEndian(d[pos..]), d.Length - pos - 2);
             pos += 2;
-            fromIds = TargetFromIdList(d.Slice(pos, size));
+            fromIds = IdListPath(d.Slice(pos, size));
             pos += size;
         }
 
-        if ((flags & HasLinkInfo) != 0)
+        if ((flags & HasLinkInfo) != 0 && pos + 4 <= d.Length)
         {
             int size = (int)BinaryPrimitives.ReadUInt32LittleEndian(d[pos..]);
             if (size < 0x1C || size > d.Length - pos)
             {
-                return null;
+                return Clean(fromIds) is { } only ? new ShortcutInfo(only, "", null, null, null, show) : null;
             }
 
             fromInfo = InfoPath(d.Slice(pos, size));
@@ -95,17 +102,31 @@ public static class ShortcutReader
             pos += size;
         }
 
+        // « %comspec% » désigne l'invite de commandes : les raccourcis de Visual Studio l'écrivent ainsi.
+        fromEnv = fromEnv?.Replace("%comspec%", @"%windir%\system32\cmd.exe", StringComparison.OrdinalIgnoreCase);
         string? target = Clean(fromInfo) ?? Clean(fromEnv) ?? Clean(fromIds) ?? Clean(relative);
-        return new ShortcutInfo(target, args ?? "", work, icon, name, show);
+        return new ShortcutInfo(target, args ?? "", work, icon, name, show)
+        {
+            OtherTargets = new[] { Clean(fromEnv), Clean(fromIds), Clean(relative) }.OfType<string>()
+                .Where(t => ProgramName(t) is { Length: > 0 } n && !n.StartsWith('%') && !n.Equals(ProgramName(target!), StringComparison.OrdinalIgnoreCase)).DistinctBy(ProgramName, StringComparer.OrdinalIgnoreCase).ToList()
+        };
     }
 
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
+    private static string ProgramName(string path) => path[(path.LastIndexOfAny(['\\', '/']) + 1)..];
+
     private static string? ReadCounted(ReadOnlySpan<byte> d, ref int pos, bool unicode)
     {
+        if (pos + 2 > d.Length)
+        {
+            pos = d.Length;
+            return null;
+        }
+
         int count = BinaryPrimitives.ReadUInt16LittleEndian(d[pos..]);
         pos += 2;
-        int bytes = unicode ? count * 2 : count;
+        int bytes = Math.Min(unicode ? count * 2 : count, d.Length - pos); // texte coupé : sa première partie suffit souvent à juger
         var slice = d.Slice(pos, bytes);
         pos += bytes;
         return unicode ? Encoding.Unicode.GetString(slice) : Encoding.Latin1.GetString(slice);
@@ -117,6 +138,18 @@ public static class ShortcutReader
         try
         {
             return LocalBasePath(info);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    private static string? IdListPath(ReadOnlySpan<byte> list)
+    {
+        try
+        {
+            return TargetFromIdList(list);
         }
         catch (ArgumentOutOfRangeException)
         {
@@ -243,10 +276,29 @@ public static class ShortcutReader
         return parts.Count == 0 ? null : string.Join("\\", parts);
     }
 
-    /// <summary>Premier nom Unicode plausible après le nom court (bloc d'extension 0xBEEF0004).</summary>
+    /// <summary>
+    /// Nom Unicode rangé après le nom court (bloc d'extension 0xBEEF0004). Sa place dépend de la version du bloc ; ailleurs, les
+    /// dates du fichier ressemblent à un nom de quelques lettres chinoises. Version inconnue : premier nom plausible.
+    /// </summary>
     private static string? LongName(ReadOnlySpan<byte> item, int from)
     {
         int sig = item.IndexOf(new byte[] { 0x04, 0x00, 0xEF, 0xBE });
+        if (sig >= 4)
+        {
+            int at = sig - 4 + (BinaryPrimitives.ReadUInt16LittleEndian(item[(sig - 2)..]) switch
+            {
+                >= 9 => 46,
+                8 => 42,
+                7 => 38,
+                >= 3 => 20,
+                _ => 18
+            });
+            if (at + 2 <= item.Length && Utf16Z(item[at..]) is { Length: > 0 } exact && exact.All(IsNameChar))
+            {
+                return exact;
+            }
+        }
+
         int start = sig >= 0 ? sig + 4 : from;
         for (int i = start + (start & 1); i + 4 <= item.Length; i += 2)
         {

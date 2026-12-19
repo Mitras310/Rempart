@@ -193,7 +193,7 @@ internal sealed class CompoundFile
     /// <summary>Contenu d'un flux (type 2), dans la limite de <paramref name="max"/> octets.</summary>
     public byte[] Read(Entry entry, long max)
     {
-        if (entry.Size > max)
+        if (entry.Size > max || entry.Size < 0)
         {
             throw new InvalidDataException("CFB : flux trop gros");
         }

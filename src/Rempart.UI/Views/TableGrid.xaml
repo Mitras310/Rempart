@@ -21,7 +21,7 @@
                                Foreground="{StaticResource TextMutedBrush}" />
                     <Image x:Name="RealIcon" Source="{Binding Icon}" Width="18" Height="18" RenderOptions.BitmapScalingMode="HighQuality" />
                 </Grid>
-                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                <StackPanel x:Name="Names" Grid.Column="2" VerticalAlignment="Center">
                     <TextBlock Text="{Binding Cells[0]}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Cells[0]}" />
                     <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"
                                Visibility="{Binding Subtitle, Converter={StaticResource NullToVis}}" />
@@ -34,6 +34,10 @@
                            Foreground="{DynamicResource AccentBrush}" Visibility="{Binding Pinned, Converter={StaticResource BoolToVis}}" />
             </Grid>
             <DataTemplate.Triggers>
+                <!-- Deux lignes (nom et titre de la fenêtre) : un peu d'air, pour ne pas toucher la ligne suivante. -->
+                <DataTrigger Binding="{Binding Subtitle, Converter={StaticResource NullToVis}}" Value="Visible">
+                    <Setter TargetName="Names" Property="Margin" Value="0,4,0,5" />
+                </DataTrigger>
                 <DataTrigger Binding="{Binding Expanded}" Value="True">
                     <Setter TargetName="Arrow" Property="Text" Value="&#xE70D;" />
                 </DataTrigger>

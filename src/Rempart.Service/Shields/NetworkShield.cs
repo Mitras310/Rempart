@@ -20,7 +20,8 @@ public sealed class NetworkShield : ShieldBase
 
     private readonly WfpFirewall _firewall = new();
     private readonly ConcurrentDictionary<string, ConnectionInfo> _connections = new();
-    private readonly ConcurrentDictionary<string, byte> _temporaryBlocks = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Programmes dont le réseau est coupé d'office, avec les processus qui en sont la cause.</summary>
+    private readonly ConcurrentDictionary<string, ConcurrentBag<ProcessRecord>> _temporaryBlocks = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _alerted = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _fileBlocklist = new(StringComparer.OrdinalIgnoreCase);
     private Timer? _poll;
@@ -185,8 +186,9 @@ public sealed class NetworkShield : ShieldBase
 
     // ------------------------------------------------------------------ API utilisée par le moteur
 
-    public void BlockTemporarily(string imagePath)
+    public void BlockTemporarily(ProcessRecord proc)
     {
+        string imagePath = proc.ImagePath;
         if (string.IsNullOrEmpty(imagePath) || !_firewall.IsAvailable || ProcessTracker.IsAbusable(imagePath) && IsSystemBinary(imagePath))
         {
             // Ne jamais couper le réseau de PowerShell/cmd du système pour tout le monde : le processus est arrêté à la place.
@@ -196,7 +198,7 @@ public sealed class NetworkShield : ShieldBase
         try
         {
             _firewall.BlockApp(imagePath);
-            _temporaryBlocks[imagePath] = 0;
+            _temporaryBlocks.GetOrAdd(imagePath, _ => []).Add(proc);
             Engine.Activity.Publish(new ActivityEvent
             {
                 Kind = ActivityKind.Network,
@@ -212,6 +214,47 @@ public sealed class NetworkShield : ShieldBase
         catch (Exception ex)
         {
             Log.LogWarning(ex, "Coupure réseau automatique impossible : {Path}", imagePath);
+        }
+    }
+
+    /// <summary>
+    /// La coupure vise ce que faisait UN processus, mais le pare-feu coupe tout le programme. Un programme que d'autres utilisent
+    /// (Python, Git, Node.js, un logiciel signé installé) retrouve Internet quand le processus en cause a fini : sinon il en restait
+    /// privé jusqu'au redémarrage du PC. Un programme inconnu, lui, reste coupé.
+    /// </summary>
+    internal static bool CutIsOver(string imagePath, TrustLevel trust, bool causesEnded)
+    {
+        if (!causesEnded)
+        {
+            return false;
+        }
+
+        bool installed = new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.Windows }
+            .Select(Environment.GetFolderPath).Any(d => d.Length > 3 && imagePath.StartsWith(d.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+        return trust is TrustLevel.Signed or TrustLevel.Microsoft && (installed || ProcessTracker.IsAbusable(imagePath));
+    }
+
+    private void ReleaseFinishedCuts()
+    {
+        foreach (var (path, causes) in _temporaryBlocks)
+        {
+            if (!causes.All(ResponseManager.HasEnded) || !causes.TryPeek(out var cause) ||
+                !CutIsOver(path, Engine.Processes.GetTrust(cause).Level, causesEnded: true))
+            {
+                continue;
+            }
+
+            UnblockTemporary(path);
+            Engine.Activity.Publish(new ActivityEvent
+            {
+                Kind = ActivityKind.Network,
+                Severity = Severity.Low,
+                Title = $"Réseau rendu : {Path.GetFileName(path)}",
+                Detail = "Le processus en cause a fini : ce programme, utilisé par d'autres logiciels, retrouve Internet.",
+                Path = path,
+                ProcessName = Path.GetFileName(path),
+                ShieldId = Id
+            });
         }
     }
 
@@ -296,6 +339,7 @@ public sealed class NetworkShield : ShieldBase
 
         try
         {
+            ReleaseFinishedCuts();
             var current = new HashSet<string>();
             foreach (var conn in TcpTable.GetConnections())
             {
@@ -448,6 +492,7 @@ public sealed class NetworkShield : ShieldBase
             }
 
             _alerted[alertKey] = DateTime.UtcNow;
+            _alerted.ForgetOld(TimeSpan.FromHours(1));
             Engine.Response.HandleProcessThreat(rec, 55, "Rempart:Network/RemoteControlPort", ThreatCategory.Backdoor,
                 $"{rec.Name} (non signé, lancé depuis un dossier à risque) se connecte au port {info.RemotePort}, typique des outils de prise de contrôle à distance.",
                 this, quarantineImage: false, suspendOnSuspicious: false);

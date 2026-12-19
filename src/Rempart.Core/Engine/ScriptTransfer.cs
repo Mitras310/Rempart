@@ -12,6 +12,12 @@ public static partial class ScriptTransfer
     /// <param name="fromFile">Le texte vient d'un fichier (module, script) : il DÉFINIT peut-être des fonctions sans les lancer.</param>
     public static ToolHit? Analyze(string text, bool fromFile = false)
     {
+        if (text.Length > 400_000)
+        {
+            // Trop long pour être lu ainsi, sauf s'il n'est que gonflé : c'est alors ce qu'il contient vraiment qui est jugé.
+            text = Scripts.ScriptCondenser.Condense(text, ".ps1") ?? "";
+        }
+
         if (text.Length is < 12 or > 400_000)
         {
             return null;

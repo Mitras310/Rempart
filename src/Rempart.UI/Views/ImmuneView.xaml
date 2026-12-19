@@ -255,7 +255,7 @@
                     <RadioButton Style="{StaticResource Segment}" GroupName="ImmuneTab" Content="Comment ça marche"
                                  IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=guide}" />
                 </WrapPanel>
-                <TextBox Grid.Column="1" Style="{StaticResource SearchInput}" Tag="Rechercher une menace, un fichier…" Width="280" HorizontalAlignment="Right" VerticalAlignment="Top"
+                <TextBox Grid.Column="1" Style="{StaticResource SearchInput}" Tag="Rechercher une menace, un fichier…" Width="240" Margin="12,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Top"
                          Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=memory}" />
             </Grid>
 

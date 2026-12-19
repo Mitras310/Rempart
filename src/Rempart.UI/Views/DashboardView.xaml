@@ -1,6 +1,7 @@
 <UserControl x:Class="Rempart.UI.Views.DashboardView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="clr-namespace:Rempart.UI.Infrastructure">
     <UserControl.Resources>
         <!-- Case de chiffre cliquable : fond discret au survol, le chevron s'allume -->
         <Style x:Key="MetricCell" TargetType="Button">
@@ -98,26 +99,13 @@
 
                     <!-- Emblème : le bouclier au centre de deux anneaux, avec un halo qui respire lentement -->
                     <Grid Width="116" Height="116" VerticalAlignment="Center">
-                        <Ellipse Margin="-12" Opacity="0.3">
+                        <Ellipse Margin="-12" Opacity="0.3" infra:Motion.Breath="0.18,0.42">
                             <Ellipse.Fill>
                                 <RadialGradientBrush>
                                     <GradientStop Offset="0" Color="{Binding Shell.State, Converter={StaticResource StateColor}}" />
                                     <GradientStop Offset="1" Color="#00000000" />
                                 </RadialGradientBrush>
                             </Ellipse.Fill>
-                            <Ellipse.Triggers>
-                                <EventTrigger RoutedEvent="Loaded">
-                                    <BeginStoryboard>
-                                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
-                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.18" To="0.42" Duration="0:0:3">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <SineEase EasingMode="EaseInOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </EventTrigger>
-                            </Ellipse.Triggers>
                         </Ellipse>
                         <Ellipse Stroke="{Binding Shell.State, Converter={StaticResource StateBrush}}" StrokeThickness="1" Opacity="0.22" />
                         <Ellipse Margin="16" Fill="{Binding Shell.State, Converter={StaticResource StateBrush}, ConverterParameter=soft}" />
@@ -228,26 +216,14 @@
 
                         <!-- Pastille : bouclier, avec un halo qui respire pendant une attaque -->
                         <Grid Width="48" Height="48" VerticalAlignment="Top">
-                            <Border CornerRadius="17" Margin="-5" Background="#40FF4D6A">
+                            <Border CornerRadius="17" Margin="-5" Background="#40FF4D6A" infra:Motion.BreathSeconds="1.4">
                                 <Border.Style>
                                     <Style TargetType="Border">
                                         <Setter Property="Opacity" Value="0" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding Shell.UnderAttack}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard x:Name="Breath">
-                                                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.15" To="0.9" Duration="0:0:1.4">
-                                                                <DoubleAnimation.EasingFunction>
-                                                                    <SineEase EasingMode="EaseInOut" />
-                                                                </DoubleAnimation.EasingFunction>
-                                                            </DoubleAnimation>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <StopStoryboard BeginStoryboardName="Breath" />
-                                                </DataTrigger.ExitActions>
+                                                <Setter Property="Opacity" Value="0.6" />
+                                                <Setter Property="infra:Motion.Breath" Value="0.15,0.9" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>

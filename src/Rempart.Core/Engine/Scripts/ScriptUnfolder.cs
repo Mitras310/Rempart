@@ -319,12 +319,11 @@ public static partial class ScriptUnfolder
             // Conteneurs Windows Script Host : chaque bloc <script> dans son langage.
             var sb = new StringBuilder();
             bool any = false;
-            foreach (Match m in ScriptBlock().Matches(text))
+            foreach (var (attributes, body) in ScriptBlocks(text))
             {
                 any = true;
-                var lang = m.Groups["attr"].Value.Contains("vbs", StringComparison.OrdinalIgnoreCase)
-                    ? ScriptLanguage.VBScript : ScriptLanguage.JScript;
-                sb.Append(UnfoldCore(run, m.Groups["body"].Value, lang, 0, isTop: true)).Append('\n');
+                var lang = attributes.Contains("vbs", StringComparison.OrdinalIgnoreCase) ? ScriptLanguage.VBScript : ScriptLanguage.JScript;
+                sb.Append(UnfoldCore(run, body, lang, 0, isTop: true)).Append('\n');
             }
 
             result.Normalized = any ? sb.ToString() : UnfoldCore(run, text, ScriptLanguage.JScript, 0, isTop: true);
@@ -342,12 +341,11 @@ public static partial class ScriptUnfolder
     internal static string HtaJavaScript(string text)
     {
         var sb = new StringBuilder();
-        foreach (Match m in ScriptBlock().Matches(text.Length > 4_000_000 ? text[..4_000_000] : text))
+        foreach (var (attributes, body) in ScriptBlocks(text.Length > 4_000_000 ? text[..4_000_000] : text))
         {
-            string attributes = m.Groups["attr"].Value;
-            if (!attributes.Contains("vbs", StringComparison.OrdinalIgnoreCase) && m.Groups["body"].Value.Trim().Length > 0)
+            if (!attributes.Contains("vbs", StringComparison.OrdinalIgnoreCase) && body.Trim().Length > 0)
             {
-                sb.Append(m.Groups["body"].Value).Append("\n;\n");
+                sb.Append(body).Append("\n;\n");
             }
         }
 
@@ -355,13 +353,56 @@ public static partial class ScriptUnfolder
     }
 
     /// <summary>La page HTA va-t-elle chercher son script à une adresse Internet ?</summary>
-    internal static bool HtaLoadsRemoteScript(string text) => RemoteScriptTag().IsMatch(text.Length > 1_000_000 ? text[..1_000_000] : text);
+    internal static bool HtaLoadsRemoteScript(string text)
+    {
+        // Balise par balise, en avançant toujours : des milliers de « <script » jamais refermés prenaient des minutes à un seul motif.
+        for (int at = text.IndexOf("<script", StringComparison.OrdinalIgnoreCase); at >= 0;)
+        {
+            int end = text.IndexOf('>', at);
+            end = end < 0 ? text.Length : end;
+            if (RemoteSource().IsMatch(text.AsSpan(at, end - at)))
+            {
+                return true;
+            }
 
-    [GeneratedRegex(@"<script\b[^>]*\bsrc\s*=\s*[""']?\s*(?:https?:)?//", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex RemoteScriptTag();
+            at = end < text.Length ? text.IndexOf("<script", end, StringComparison.OrdinalIgnoreCase) : -1;
+        }
 
-    [GeneratedRegex(@"<script\b(?<attr>[^>]*)>(?<body>.*?)</script\s*>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
-    private static partial Regex ScriptBlock();
+        return false;
+    }
+
+    [GeneratedRegex(@"\bsrc\s*=\s*(?:[""']\s*)?(?:https?:)?//", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RemoteSource();
+
+    /// <summary>
+    /// Blocs « &lt;script …&gt; … &lt;/script&gt; » d'une page, dans l'ordre. Lus en avançant toujours : une balise jamais refermée,
+    /// répétée des milliers de fois, faisait relire toute la page à chaque fois.
+    /// </summary>
+    internal static IEnumerable<(string Attributes, string Body)> ScriptBlocks(string text)
+    {
+        const string Open = "<script";
+        for (int at = text.IndexOf(Open, StringComparison.OrdinalIgnoreCase); at >= 0;)
+        {
+            int after = at + Open.Length;
+            if (after < text.Length && (char.IsLetterOrDigit(text[after]) || text[after] == '_'))
+            {
+                at = text.IndexOf(Open, after, StringComparison.OrdinalIgnoreCase); // « <scripting » n'est pas une balise de script
+                continue;
+            }
+
+            int start = text.IndexOf('>', after);
+            if (start < 0 || ScriptEnd().Match(text, start + 1) is not { Success: true } end)
+            {
+                yield break; // plus aucune balise complète ensuite
+            }
+
+            yield return (text[after..start], text[(start + 1)..end.Index]);
+            at = text.IndexOf(Open, end.Index + end.Length, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [GeneratedRegex(@"</script\s*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ScriptEnd();
 
     /// <summary>Compteurs partagés par tout le dépliage d'un fichier (couches comprises).</summary>
     private sealed class Run
@@ -2064,8 +2105,13 @@ public static partial class ScriptUnfolder
     }
 
     [GeneratedRegex(@"(?:^|[""'\s(&|;])(?<cmd>(?:[a-z]:\\[^""'\r\n]{0,200}?\\)?(?:powershell|pwsh|cmd|mshta|rundll32|regsvr32|wscript|cscript|msiexec|curl|bitsadmin|certutil|schtasks|reg|wmic|forfiles|conhost|installutil|msbuild|regasm|regsvcs|odbcconf|hh)(?:\.exe)?[""']?\s+[^\r\n]{3,4000})",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline, 2000)]
     private static partial Regex CommandLike();
+
+    /// <summary>La même recherche sans le chemin du programme : sert quand un texte rempli de faux chemins épuise la première.</summary>
+    [GeneratedRegex(@"(?:^|[""'\s(&|;\\])(?<cmd>(?:powershell|pwsh|cmd|mshta|rundll32|regsvr32|wscript|cscript|msiexec|curl|bitsadmin|certutil|schtasks|reg|wmic|forfiles|conhost|installutil|msbuild|regasm|regsvcs|odbcconf|hh)(?:\.exe)?[""']?\s+[^\r\n]{3,4000})",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline, 2000)]
+    private static partial Regex BareCommand();
 
     private static void CollectCommands(Run run, string text)
     {
@@ -2075,7 +2121,27 @@ public static partial class ScriptUnfolder
         }
 
         string scope = text.Length > 2_000_000 ? text[..2_000_000] : text;
-        foreach (Match m in CommandLike().Matches(scope))
+        try
+        {
+            CollectCommands(run, CommandLike(), scope);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            run.Result.Partial = true;
+            try
+            {
+                CollectCommands(run, BareCommand(), scope);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                // ce qui a été trouvé reste
+            }
+        }
+    }
+
+    private static void CollectCommands(Run run, Regex pattern, string scope)
+    {
+        foreach (Match m in pattern.Matches(scope))
         {
             string cmd = m.Groups["cmd"].Value.Trim().TrimEnd('"', '\'', ')', ';');
             if (cmd.Length >= 8 && !run.Result.Commands.Contains(cmd))
@@ -2709,8 +2775,26 @@ public static partial class ScriptUnfolder
     };
 
     /// <summary>« set "nom=valeur" » au milieu d'une ligne (après &amp;, une parenthèse, do ou else).</summary>
-    [GeneratedRegex(@"(?:[&|(;]|\bdo\b|\belse\b)[\s@(]*set\s+""(?<n>[^=""]{1,400})=(?<v>[^""]*)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bset\s+""(?<n>[^=""]{1,400})=(?<v>[^""]*)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BatchInnerSet();
+
+    /// <summary>Une commande peut-elle commencer ici ? Lu à reculons : chercher « ( ( ( ( set » vers l'avant prenait un temps fou.</summary>
+    private static bool StartsCommand(string line, int at)
+    {
+        int i = at - 1;
+        for (; i >= 0 && (char.IsWhiteSpace(line[i]) || line[i] is '@' or '('); i--)
+        {
+            if (line[i] == '(')
+            {
+                return true;
+            }
+        }
+
+        return i >= 0 && (line[i] is '&' or '|' or ';' || EndsWith("do") || EndsWith("else"));
+
+        bool EndsWith(string word) => i + 1 >= word.Length && line.AsSpan(i + 1 - word.Length, word.Length).Equals(word, StringComparison.OrdinalIgnoreCase) &&
+                                      (i + 1 == word.Length || !char.IsLetterOrDigit(line[i - word.Length]) && line[i - word.Length] != '_');
+    }
 
     [GeneratedRegex(@"^\s*@?set\s+(?!/p)(?<arith>/a\s+)?(?:""(?<n>[^=""]+)=(?<v>[^""]*)""|(?<n>[^=\s""]+)=(?<v>[^\r\n]*))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BatchSet();
@@ -2758,7 +2842,7 @@ public static partial class ScriptUnfolder
             }
 
             // Définitions plus loin dans la ligne : elles servent aux lignes suivantes (Windows développe une ligne entière d'un coup).
-            foreach (Match inner in BatchInnerSet().Matches(value.Length > 100_000 ? value[..100_000] : value))
+            foreach (Match inner in BatchInnerSet().Matches(value.Length > 100_000 ? value[..100_000] : value).Where(m => StartsCommand(value, m.Index)))
             {
                 vars[inner.Groups["n"].Value] = inner.Groups["v"].Value;
             }

@@ -16,7 +16,12 @@ namespace Rempart.Service.Core;
 internal static class ScriptSandbox
 {
     private const int MemoryLimitMB = 768;
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(12);
+
+    /// <summary>
+    /// Temps donné au programme isolé. Il se compte en travail réellement fait : sur un PC surchargé (démarrage, gros téléchargement),
+    /// un programme peut attendre son tour plusieurs secondes sans avoir rien exécuté. <see cref="Patience"/> borne l'attente.
+    /// </summary>
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(12), Work = TimeSpan.FromSeconds(8), Patience = TimeSpan.FromSeconds(30);
     private static readonly SemaphoreSlim Slots = new(2, 2);
 
     /// <summary>Branche le bac à sable sur le moteur d'analyse (service et outils en ligne de commande).</summary>
@@ -78,24 +83,46 @@ internal static class ScriptSandbox
                 // déjà terminé
             }
 
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             var output = process.StandardOutput.ReadToEndAsync(ct);
             _ = process.StandardError.ReadToEndAsync(ct);
             process.StandardInput.Write(JsonSerializer.Serialize(request));
             process.StandardInput.Close();
-            if (!output.Wait((int)Deadline.TotalMilliseconds, ct))
+            TimeSpan Worked()
             {
+                try
+                {
+                    return process.TotalProcessorTime;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+                {
+                    return TimeSpan.MaxValue; // illisible : compté comme du travail, pour ne jamais attendre sans raison
+                }
+            }
+
+            for (var wait = Deadline; !output.Wait((int)wait.TotalMilliseconds, ct); wait = TimeSpan.FromSeconds(1))
+            {
+                bool starved = Worked() < Work;
+                if (starved && System.Diagnostics.Stopwatch.GetElapsedTime(started) < Patience)
+                {
+                    continue;
+                }
+
                 TryKill(process);
-                return new EmulationReport { TimedOut = true, Error = "bac à sable arrêté (délai dépassé)" };
+                return new EmulationReport { TimedOut = true, Hurried = starved, Error = "bac à sable arrêté (délai dépassé)" };
             }
 
             process.WaitForExit(2_000);
+            var lasted = System.Diagnostics.Stopwatch.GetElapsedTime(started);
             string json = output.Result;
             if (string.IsNullOrWhiteSpace(json))
             {
                 return new EmulationReport { Crashed = true, Error = "bac à sable arrêté brutalement" };
             }
 
-            return JsonSerializer.Deserialize<EmulationReport>(json) ?? new EmulationReport { Crashed = true };
+            var report = JsonSerializer.Deserialize<EmulationReport>(json) ?? new EmulationReport { Crashed = true };
+            report.Hurried = report.TimedOut && Worked() < lasted / 2; // arrêté par sa limite de temps sans avoir eu le processeur
+            return report;
         }
         catch (OperationCanceledException)
         {

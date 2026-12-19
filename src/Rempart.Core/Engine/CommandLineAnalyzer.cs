@@ -348,9 +348,11 @@ public static partial class CommandLineAnalyzer
         // Commande collée par l'utilisateur sur l'ordre d'une page web (ClickFix dans « Exécuter », FileFix dans la barre d'adresse
         // de l'Explorateur) : la vraie commande est poussée hors de vue par une longue suite d'espaces, puis suivie d'un
         // commentaire rassurant (« # Je ne suis pas un robot », faux chemin de document). Aucun logiciel n'écrit ses commandes ainsi.
-        if (ShellLike.Contains(image) && PasteLure(cmd) is { } lure)
+        // Un script de plusieurs lignes donné d'un bloc par un outil de développement a, lui, de vrais commentaires, souvent en
+        // retrait : ce n'est pas une commande collée (la boîte « Exécuter » et la barre d'adresse n'ont qu'une ligne).
+        bool typed = parent.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
+        if (ShellLike.Contains(image) && (typed || cmd.AsSpan().Trim().Count('\n') < ScriptLines) && PasteLure(cmd) is { } lure)
         {
-            bool typed = parent.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
             Add("PASTE.LURE", "Rempart:Trojan/PasteAndRun.Lure", ThreatCategory.Trojan, typed ? 85 : 65,
                 lure + (typed ? " Lancée depuis l'Explorateur ou la boîte « Exécuter » : c'est la méthode des fausses vérifications (ClickFix/FileFix)." : ""));
         }
@@ -396,13 +398,16 @@ public static partial class CommandLineAnalyzer
         return analysis;
     }
 
+    /// <summary>À partir de ce nombre de retours à la ligne, une commande est un script entier, pas une ligne collée.</summary>
+    private const int ScriptLines = 5;
+
     /// <summary>Longue suite d'espaces (ordinaires, insécables ou invisibles) puis un commentaire : commande cachée hors de vue.</summary>
     [GeneratedRegex(@"[\s\u00A0\u2000-\u200B\u2800\u3000\u3164\uFFA0]{20,}(?:#|rem\b|::|//)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PaddedComment();
 
     /// <summary>Commentaire de fausse vérification (« # ✅ I am not a robot - reCAPTCHA Verification ID: 1234 »).</summary>
-    [GeneratedRegex(@"(?:#|\brem\b|::)[^\r\n]{0,120}?(?:captcha|\brobot\b|\bhuman\b|\bhumain|cloudflare|\bray[ -]?id\b|not a bot|i am not|i'm not|je ne suis pas|verification id|v[ée]rification (?:humaine|de s[ée]curit[ée])|verify you are)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?=captcha|\brobot\b|\bhuman\b|\bhumain|cloudflare|\bray[ -]?id\b|not a bot|i am not|i'm not|je ne suis pas|verification id|v[ée]rification (?:humaine|de s[ée]curit[ée])|verify you are)(?<=(?:#|\brem\b|::)[^\r\n]{0,120})",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] // les mots d'abord, le signe de commentaire ensuite, à reculons : des milliers de « # » ne coûtent rien
     private static partial Regex LureComment();
 
     /// <summary>Faux chemin de document en commentaire, à la fin de la commande (FileFix : « # C:\RH\Politique.docx »).</summary>

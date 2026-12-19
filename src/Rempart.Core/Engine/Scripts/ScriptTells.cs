@@ -116,6 +116,59 @@ public static class ScriptTells
         return text;
     }
 
+    /// <summary>
+    /// Très gros script : seulement ce qui entoure les adresses en chiffres, puis les endroits où reviennent le programme ou la
+    /// variable qui en dépendent. Le reste (remplissage, bibliothèques recopiées) ne compte pas pour ce procédé.
+    /// </summary>
+    private static string AroundAddresses(string text)
+    {
+        var spans = new List<(int From, int To)>();
+        foreach (Match m in NumberAddress.Matches(Head(text, 16_000_000)))
+        {
+            if (IsInternetAddress(m.Groups["ip"].Value) && spans.Count < 40)
+            {
+                spans.Add((m.Index - 1_500, m.Index + 3_000));
+            }
+        }
+
+        if (spans.Count == 0)
+        {
+            return "";
+        }
+
+        string near = Cut(text, spans);
+        var words = ProgramName.Matches(near).Select(m => m.Groups["n"].Value)
+            .Concat(Assignment.Matches(near).Where(m => NumberAddress.IsMatch(m.Groups["t"].Value)).Select(m => "$" + m.Groups["v"].Value))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+        foreach (string word in words)
+        {
+            int at = -1;
+            for (int n = 0; n < 12 && (at = text.IndexOf(word, at + 1, StringComparison.OrdinalIgnoreCase)) >= 0; n++)
+            {
+                spans.Add((at - 600, at + 600));
+            }
+        }
+
+        return Cut(text, spans);
+    }
+
+    private static string Cut(string text, List<(int From, int To)> spans)
+    {
+        var sb = new System.Text.StringBuilder();
+        int done = 0;
+        foreach (var (from, to) in spans.OrderBy(s => s.From))
+        {
+            int start = Math.Max(done, Math.Max(0, from)), end = Math.Min(text.Length, to);
+            if (end > start && sb.Length < 400_000)
+            {
+                sb.Append(start > done ? "\n" : "").Append(text, start, end - start);
+                done = end;
+            }
+        }
+
+        return sb.ToString();
+    }
+
     private static readonly Regex Variable = new(@"\$(?:\((?=\$\w+\))\$)?\{?(?<v>[a-z_]\w{0,40})\}?\)?(?!\s*=(?!=)|[\w:])", Opt, Budget);
 
     /// <summary>
@@ -125,7 +178,12 @@ public static class ScriptTells
     /// </summary>
     public static ScriptTell? RawDelivery(string text) => Guarded(() =>
     {
-        if (text.Length is < 30 or > 200_000 || !NumberAddress.Matches(text).Any(m => IsInternetAddress(m.Groups["ip"].Value)))
+        if (text.Length > 200_000)
+        {
+            text = AroundAddresses(text);
+        }
+
+        if (text.Length < 30 || !NumberAddress.Matches(text).Any(m => IsInternetAddress(m.Groups["ip"].Value)))
         {
             return null;
         }
@@ -233,6 +291,36 @@ public static class ScriptTells
     private static readonly Regex LibraryBanner = new(
         @"/\*!?[\s*]{0,8}(?:jquery|bootstrap|lodash|underscore|moment|popper|modernizr|swiper|slick|owl carousel|font awesome|vue|react|angular|axios|d3|chart)\b", Opt, Budget);
 
+    /// <summary>Le script à partir de sa première ligne utile : des commentaires ajoutés devant ne repoussent rien hors de vue.</summary>
+    private static string AfterLeadingComments(string text)
+    {
+        int at = 0;
+        while (at < text.Length)
+        {
+            if (char.IsWhiteSpace(text[at]) || text[at] == '\uFEFF')
+            {
+                at++;
+                continue;
+            }
+
+            bool line = string.CompareOrdinal(text, at, "//", 0, 2) == 0, block = !line && string.CompareOrdinal(text, at, "/*", 0, 2) == 0;
+            if (!line && !block || block && LibraryBanner.Match(text, at, Math.Min(200, text.Length - at)) is { Success: true } banner && banner.Index == at)
+            {
+                break;
+            }
+
+            int end = line ? text.IndexOf('\n', at) : text.IndexOf("*/", at + 2, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                break;
+            }
+
+            at = end + (line ? 1 : 2);
+        }
+
+        return at == 0 ? text : text[at..];
+    }
+
     private static readonly Regex PhoneTest = new(@"pointer\s*:\s*coarse|Android\s*\|\s*(?:webOS\s*\|\s*)?iPhone|iPhone\s*\|\s*iPad", Opt, Budget);
 
     /// <summary>
@@ -246,7 +334,7 @@ public static class ScriptTells
             return null;
         }
 
-        string head = Head(text, 12_000);
+        string head = Head(AfterLeadingComments(text), 12_000);
         var jump = Redirect.Match(head);
         if (!jump.Success)
         {
@@ -301,7 +389,7 @@ public static class ScriptTells
         @"\bif\s+(?:/i\s+)?(?:not\s+)?[""']?%~z0[""']?\s*(?:lss|leq|gtr|geq|equ|neq|==)\s*[""']?(?<n>\d{3,12})[""']?", Opt, Budget);
 
     /// <summary>« if !x51c500f! equ 4 call :_2sa8fm » : marche à suivre coupée en étapes numérotées, appelées par des noms sans sens.</summary>
-    private static readonly Regex NumberedStep = new(@"^\s*@?if\s+[!%](?<v>\w{2,40})[!%]\s*(?:equ|==)\s*\d{1,5}\s+(?:call\s+|goto\s+)?:(?<l>\w{3,60})", Opt | RegexOptions.Multiline, Budget);
+    private static readonly Regex NumberedStep = new(@"^[ \t]*@?if\s+[!%](?<v>\w{2,40})[!%]\s*(?:equ|==)\s*\d{1,5}\s+(?:call\s+|goto\s+)?:(?<l>\w{3,60})", Opt | RegexOptions.Multiline, Budget);
 
     /// <summary>
     /// Fichier .bat ou .cmd qui se méfie qu'on l'ait modifié : il compare sa taille à un nombre écrit d'avance et s'arrête si elle a
@@ -403,8 +491,9 @@ public static class ScriptTells
     /// </summary>
     public static bool OnlyOfficialInstall(string text) => Guarded(() =>
     {
-        string t = Head(text, 400_000);
-        if (!t.Contains("https://", StringComparison.OrdinalIgnoreCase) || Encoded.IsMatch(t))
+        // Une excuse ne vaut que pour un texte lu en entier : au-delà, un téléchargement caché plus loin en profiterait.
+        string t = text;
+        if (t.Length > 400_000 || !t.Contains("https://", StringComparison.OrdinalIgnoreCase) || Encoded.IsMatch(t))
         {
             return false;
         }

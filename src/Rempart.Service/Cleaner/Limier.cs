@@ -35,7 +35,7 @@ internal static class Limier
     private static readonly Regex Noise = new(@"\(x64\)|\(x86\)|\(64[- ]bit\)|\(32[- ]bit\)|\bx64\b|\bx86\b|\b64[- ]bit\b|\b32[- ]bit\b|\bv?\d+(\.\d+)+[a-z]?\b|\bversion\b|\bédition\b|\bedition\b|\(remove only\)|\b(19|20)\d\d\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private static readonly Regex Company = new(@",?\s*\b(inc|incorporated|llc|ltd|limited|gmbh|corp|corporation|co|s\.?a\.?s?|ag|bv|srl|pty|technologies|software|games|studios|entertainment|interactive)\b\.?",
+    private static readonly Regex Company = new(@"(?:,\s{0,8}|\s{1,8})?\b(inc|incorporated|llc|ltd|limited|gmbh|corp|corporation|co|s\.?a\.?s?|ag|bv|srl|pty|technologies|software|games|studios|entertainment|interactive)\b\.?",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static string Core(string name)
