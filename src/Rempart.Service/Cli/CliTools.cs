@@ -966,6 +966,14 @@ public static class CliTools
         }
         Console.WriteLine($"Dossiers : {string.Join(" ; ", dirs.Where(Directory.Exists))}");
         Console.WriteLine($"Chargement : {sw.Elapsed.TotalSeconds:F2} s — mémoire gérée : {GC.GetTotalMemory(true) / 1048576.0:F0} Mo");
+        var patterns = yara.Rules.SelectMany(r => r.Strings).Where(s => s.Regex is not null).ToList();
+        Console.WriteLine($"Expressions régulières : {patterns.Count}, dont {patterns.Count(s => s.Regex!.Ready)} prête(s)");
+        if (Environment.GetEnvironmentVariable("REMPART_YARA_ALL") == "1")
+        {
+            patterns.ForEach(s => s.Regex!.Get());
+            Console.WriteLine($"Toutes prêtes : {GC.GetTotalMemory(true) / 1048576.0:F0} Mo");
+        }
+
         Console.WriteLine($"Règles actives : {yara.RuleCount} · ignorées : {yara.SkippedCount}");
         foreach (var (reason, count) in yara.SkipReasons.OrderByDescending(p => p.Value).Take(15))
         {
@@ -1089,6 +1097,19 @@ public static class CliTools
         Console.WriteLine();
         Console.WriteLine($"{files.Count} fichier(s) analysé(s) en {sw.Elapsed.TotalSeconds:F1} s ({bytes / 1048576.0:F0} Mo, " +
                           $"{bytes / 1048576.0 / Math.Max(0.001, sw.Elapsed.TotalSeconds):F1} Mo/s) — {threats} menace(s) / élément(s) suspect(s).");
+        if (Environment.GetEnvironmentVariable("REMPART_MEMOIRE") is { Length: > 0 } memoryReport)
+        {
+            // Mesure : mémoire encore utilisée, et expressions des règles YARA réellement préparées pendant l'analyse.
+            var ready = engine.Yara.Rules.SelectMany(r => r.Strings.Where(s => s.Regex is { Ready: true }).Select(s => $"{r.Name} {s.Id}")).ToList();
+            long managed = GC.GetTotalMemory(true);
+            using var self = Process.GetCurrentProcess();
+            long before = self.PrivateMemorySize64;
+            MemoryTrim.AfterLoading();
+            self.Refresh();
+            Console.WriteLine($"Mémoire gérée : {managed / 1048576.0:F0} Mo ; du programme : {before / 1048576.0:F0} puis {self.PrivateMemorySize64 / 1048576.0:F0} Mo ; expressions prêtes : {ready.Count}");
+            File.WriteAllLines(memoryReport + "." + Environment.ProcessId + ".txt", ready);
+        }
+
         if (files.Count > 1)
         {
             Console.WriteLine("Fichiers les plus longs à analyser :");
@@ -1814,6 +1835,10 @@ public static class CliTools
             return rx.Scan(d, d.Length, d.Length, null, FileKind.PE).Any(f => f.RuleId == "YARA.Rempart_Test_Regex");
         }
 
+        // Une expression prête occupe environ 1 Mo : elle n'est préparée que si son atome apparaît dans un fichier.
+        int RxReady() => rx.Rules.SelectMany(r => r.Strings).Count(s => s.Regex is { Ready: true });
+        check("YARA : expressions régulières au repos tant qu'elles ne servent pas",
+            RxReady() == 0 && !Rx("un texte sans rapport") && RxReady() == 0 ? Verdict.Clean : Verdict.Suspicious, RxReady(), v => v == Verdict.Clean, "Clean");
         check("YARA : expressions régulières compilées", rx.RuleCount == 1 ? Verdict.Clean : Verdict.Suspicious, rx.RuleCount, v => v == Verdict.Clean, "Clean");
         check("YARA : expressions régulières (adresse + marque sans casse)",
             Rx("... http://serveur.exemple.invalid/gate.php ... rempart-123X ...") ? Verdict.Malicious : Verdict.Clean, 75, v => v == Verdict.Malicious, "Malicious");

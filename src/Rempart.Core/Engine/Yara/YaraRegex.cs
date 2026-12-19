@@ -4,6 +4,41 @@ using System.Text.RegularExpressions;
 namespace Rempart.Core.Engine.Yara;
 
 /// <summary>
+/// Expression préparée à sa première utilisation seulement. Une expression prête occupe beaucoup de mémoire, la base en compte
+/// des milliers, et la plupart ne servent jamais : leur atome n'apparaît dans aucun fichier du PC.
+/// </summary>
+public sealed class YaraPattern
+{
+    private readonly string _pattern;
+    private readonly RegexOptions _options;
+    private Regex? _regex;
+
+    public YaraPattern(string pattern, RegexOptions options)
+    {
+        _pattern = pattern;
+        _options = options;
+    }
+
+    public bool Ready => _regex is not null;
+
+    // Deux analyses simultanées peuvent la préparer chacune : le résultat est le même, une seule est gardée.
+    public Regex Get() => _regex ??= Build();
+
+    private Regex Build()
+    {
+        try
+        {
+            // Temps garanti linéaire (aucun retour arrière catastrophique) ; sinon, moteur classique borné dans le temps.
+            return new Regex(_pattern, _options | RegexOptions.NonBacktracking);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return new Regex(_pattern, _options, TimeSpan.FromMilliseconds(20));
+        }
+    }
+}
+
+/// <summary>
 /// Chaînes YARA écrites en expression régulière (« $a = /https?:\/\/[a-z0-9.]{4,40}\/gate\.php/ »). Pour rester rapide, chaque
 /// expression fournit un ou plusieurs « atomes » : un bout de texte fixe que toute correspondance contient forcément. L'atome
 /// est cherché avec les autres (Aho-Corasick) ; l'expression n'est évaluée qu'autour de chaque atome trouvé. Une expression
@@ -22,7 +57,7 @@ public static class YaraRegex
     /// Compile l'expression et ses atomes ; null si elle n'est pas exploitable. MaxLength : longueur maximale d'une
     /// correspondance (bornée à <see cref="Span"/>), qui limite la fenêtre examinée autour de chaque atome trouvé.
     /// </summary>
-    public static (Regex Regex, List<byte[]> Atoms, int MaxLength)? Compile(string pattern, bool noCase, bool dotAll)
+    public static (YaraPattern Regex, List<byte[]> Atoms, int MaxLength)? Compile(string pattern, bool noCase, bool dotAll)
     {
         var atoms = Atoms(pattern);
         if (atoms is null)
@@ -32,25 +67,16 @@ public static class YaraRegex
 
         string net = ToDotNet(pattern);
         var options = RegexOptions.CultureInvariant | (noCase ? RegexOptions.IgnoreCase : 0) | (dotAll ? RegexOptions.Singleline : 0);
-        Regex regex;
         try
         {
-            // Temps garanti linéaire (aucun retour arrière catastrophique) ; sinon, moteur classique borné dans le temps.
-            regex = new Regex(net, options | RegexOptions.NonBacktracking);
+            _ = new Regex(net, options); // écriture valide ? La vraie préparation attend la première utilisation.
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        catch (ArgumentException)
         {
-            try
-            {
-                regex = new Regex(net, options, TimeSpan.FromMilliseconds(20));
-            }
-            catch (ArgumentException)
-            {
-                return null;
-            }
+            return null;
         }
 
-        return (regex, atoms, MaxLength(pattern));
+        return (new YaraPattern(net, options), atoms, MaxLength(pattern));
     }
 
     // ------------------------------------------------------------------ Longueur maximale d'une correspondance

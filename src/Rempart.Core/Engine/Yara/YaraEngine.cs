@@ -32,7 +32,7 @@ public sealed class YaraEngine
         public int Segment;
 
         /// <summary>Chaîne en expression régulière : évaluée autour de l'atome trouvé, dans une fenêtre de RegexSpan caractères.</summary>
-        public System.Text.RegularExpressions.Regex? Regex;
+        public YaraPattern? Regex;
         public int RegexSpan;
     }
 
@@ -736,7 +736,7 @@ public sealed class YaraEngine
 
         try
         {
-            for (var m = atom.Regex!.Match(window, startAt); m.Success; m = m.NextMatch())
+            for (var m = atom.Regex!.Get().Match(window, startAt); m.Success; m = m.NextMatch())
             {
                 int matchStart = windowStart + m.Index * step;
                 int matchEnd = matchStart + m.Length * step;

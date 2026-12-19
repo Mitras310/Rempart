@@ -317,6 +317,7 @@ public sealed class ProtectionEngine : IDisposable
                 var engine = YaraEngine.LoadFromDirectories(RempartPaths.SignatureDirectories(), m => _log.LogInformation("{Message}", m));
                 Scanner.Yara = engine;
                 Scanner.ClearCache(); // les verdicts mis en cache avant le chargement des règles ne sont plus valables
+                MemoryTrim.AfterLoading();
                 _log.LogInformation("Moteur YARA prêt en {Ms} ms : {Rules} règles", sw.ElapsedMilliseconds, engine.RuleCount);
                 NotifyStatusChanged();
             }

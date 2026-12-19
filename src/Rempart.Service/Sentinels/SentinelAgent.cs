@@ -214,6 +214,7 @@ internal static class SentinelAgent
                     Scanner.Brain = Rempart.Core.Engine.Ml.ProgramBrain.LoadEmbedded();
                 }
                 Scanner.ClearCache();
+                MemoryTrim.AfterLoading();
             }
             catch (Exception ex)
             {

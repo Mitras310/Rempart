@@ -32,7 +32,7 @@ public sealed class YaraString
     public List<HexVariant> HexVariants { get; } = new();
 
     /// <summary>Chaîne écrite en expression régulière : l'expression compilée et ses atomes (textes fixes obligatoires).</summary>
-    public System.Text.RegularExpressions.Regex? Regex { get; init; }
+    public YaraPattern? Regex { get; init; }
     public List<byte[]> RegexAtoms { get; init; } = new();
     public int RegexMaxLength { get; init; } = YaraRegex.Span;
 
