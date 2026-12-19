@@ -29,7 +29,9 @@ internal static class AgentRuntime
             // sans importance
         }
 
-        if (id.Equals("sentinelles", StringComparison.OrdinalIgnoreCase))
+        bool resident = id.Equals("sentinelles", StringComparison.OrdinalIgnoreCase);
+        Rempart.Core.Util.MemoryTrim.Watch(resident ? text => Emit(new { t = "log", text }) : null);
+        if (resident)
         {
             return Sentinels.SentinelAgent.Run(Emit, ReadCommands(), Cancel.Token);
         }

@@ -199,6 +199,7 @@ public sealed class ProtectionEngine : IDisposable
 
         // Les règles YARA (plusieurs milliers) sont compilées en arrière-plan : la protection démarre sans attendre.
         _ = Task.Run(LoadYara);
+        MemoryTrim.Watch(text => _log.LogInformation("{Message}", text));
         AdoptPendingPackageAtStartup();
 
         NtPathConverter.Refresh();

@@ -1,14 +1,91 @@
+using System.Diagnostics;
 using System.Runtime;
 
 namespace Rempart.Core.Util;
 
-/// <summary>Rend à Windows la mémoire de travail d'un gros chargement (bases de règles), au lieu de la garder en réserve.</summary>
+/// <summary>
+/// Rend à Windows la mémoire qui ne sert plus. Analyser un fichier de 100 Mo demande de gros blocs de travail ; .NET les garde
+/// longtemps en réserve tant que le PC a de la mémoire libre (19/12 : 2,5 Go pour les sentinelles, dont 250 Mo utiles).
+/// </summary>
 public static class MemoryTrim
 {
-    /// <summary>À n'appeler qu'après un chargement rare : le programme s'arrête une fraction de seconde.</summary>
-    public static void AfterLoading()
+    private const long Megabyte = 1 << 20;
+    private static readonly object Gate = new();
+    private static Timer? _watch;
+    private static long _useful, _lastTick;
+    private static int _busy;
+
+    /// <summary>Après un gros chargement (bases de règles). Le programme s'arrête une fraction de seconde.</summary>
+    public static void AfterLoading() => Release();
+
+    /// <summary>
+    /// Surveille la mémoire de ce programme pendant toute sa vie. <paramref name="log"/> : reçoit une phrase quand au moins 500 Mo
+    /// ont été rendus.
+    /// </summary>
+    public static void Watch(Action<string>? log = null)
+    {
+        lock (Gate)
+        {
+            _watch ??= new Timer(_ => Check(log), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+        }
+    }
+
+    /// <summary>
+    /// Faut-il ranger maintenant ? <paramref name="now"/> : mémoire occupée ; <paramref name="useful"/> : ce qui restait après le
+    /// dernier rangement, donc vraiment utilisé. Beaucoup de trop : au plus toutes les 30 secondes ; un peu : toutes les 5 minutes.
+    /// </summary>
+    public static bool ShouldTrim(long now, long useful, TimeSpan sinceLast)
+    {
+        long extra = now - useful;
+        return extra > 500 * Megabyte && sinceLast >= TimeSpan.FromSeconds(30) || extra > 200 * Megabyte && sinceLast >= TimeSpan.FromMinutes(5);
+    }
+
+    private static void Check(Action<string>? log)
+    {
+        if (Interlocked.Exchange(ref _busy, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            long before = Occupied();
+            if (!ShouldTrim(before, Interlocked.Read(ref _useful), TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastTick))))
+            {
+                return;
+            }
+
+            var pause = Stopwatch.StartNew();
+            long after = Release();
+            pause.Stop();
+            if (before - after >= 500 * Megabyte)
+            {
+                log?.Invoke($"Mémoire rendue à Windows : {before / Megabyte} → {after / Megabyte} Mo en {pause.ElapsedMilliseconds} ms");
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // mesure impossible : rien à ranger cette fois
+        }
+        finally
+        {
+            Volatile.Write(ref _busy, 0);
+        }
+    }
+
+    private static long Release()
     {
         GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        long after = Occupied();
+        Interlocked.Exchange(ref _useful, after);
+        Interlocked.Exchange(ref _lastTick, Environment.TickCount64);
+        return after;
+    }
+
+    private static long Occupied()
+    {
+        using var self = Process.GetCurrentProcess();
+        return self.PrivateMemorySize64;
     }
 }

@@ -185,6 +185,12 @@ internal static class HardeningTests
         truth("Shell inversé : shell de connexion d'un éditeur de code", Shell(S("var j='exec /bi", "n/sh -ilc \"$1\" ;;';\n"), "moteur.cjs").Verdict == Verdict.Clean, "pas accusé");
         InstallerTests(truth);
 
+        // Gardien de la mémoire (19/12) : les blocs de travail des gros fichiers sont rendus à Windows, sans interrompre l'analyse sans cesse.
+        const long mb = 1 << 20;
+        truth("Mémoire : rendue après de gros fichiers", MemoryTrim.ShouldTrim(2400 * mb, 250 * mb, TimeSpan.FromSeconds(30)) && MemoryTrim.ShouldTrim(500 * mb, 250 * mb, TimeSpan.FromMinutes(5)), "oui");
+        truth("Mémoire : laissée tranquille en temps normal", !MemoryTrim.ShouldTrim(2400 * mb, 250 * mb, TimeSpan.FromSeconds(15)) && !MemoryTrim.ShouldTrim(500 * mb, 250 * mb, TimeSpan.FromMinutes(1)) &&
+            !MemoryTrim.ShouldTrim(400 * mb, 250 * mb, TimeSpan.FromHours(1)) && !MemoryTrim.ShouldTrim(1300 * mb, 1250 * mb, TimeSpan.FromHours(1)), "jamais deux fois de suite, jamais pour une mémoire vraiment utile");
+
         // Chemin vers un autre ordinateur (19/12) : jugé sur son adresse, jamais contacté. Demander si « \\serveur\x.exe » existe
         // suffit pour que Windows s'y connecte et lui présente l'identité de ce PC. (203.0.113.0/24 : adresses réservées aux essais.)
         truth("Autre ordinateur : adresses réseau reconnues", new[] { @"\\203.0.113.99\x\a.exe", "//serveur/x/a.exe", @"\\serveur@SSL\DavWWWRoot\a.exe", @"\\?\UNC\serveur\x\a.exe",

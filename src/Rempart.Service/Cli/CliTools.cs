@@ -1039,6 +1039,11 @@ public static class CliTools
             files = files.Where((_, i) => i % of == part - 1).ToList();
         }
 
+        if (files.Count > 1)
+        {
+            MemoryTrim.Watch(Environment.GetEnvironmentVariable("REMPART_MEMOIRE") is { Length: > 0 } ? Console.WriteLine : null);
+        }
+
         var sw = Stopwatch.StartNew();
         int threats = 0;
         long bytes = 0;

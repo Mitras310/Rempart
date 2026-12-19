@@ -241,8 +241,15 @@ internal static class SentinelTools
             var host = new TestHost(engine, data) { Options = ScanOptions.FromSettings(new AppSettings()) };
             using var self = Process.GetCurrentProcess();
             using var colony = new SentinelColony(host, TimeSpan.Zero, ignoreLoad);
+            MemoryTrim.AfterLoading();
+            if (Environment.GetEnvironmentVariable("REMPART_SANS_GARDIEN") != "1")
+            {
+                MemoryTrim.Watch(text => Console.WriteLine("        " + text)); // comme dans le vrai programme des sentinelles
+            }
+
             colony.Start();
             Thread.Sleep(3000); // mise en route
+            long peak = 0;
             self.Refresh();
             var startCpu = self.TotalProcessorTime;
             var watch = Stopwatch.StartNew();
@@ -250,14 +257,16 @@ internal static class SentinelTools
             {
                 Thread.Sleep(5000);
                 var st = colony.GetStatus();
-                Console.WriteLine($"  {watch.Elapsed.TotalSeconds,4:F0} s  {st.StateText,-40} examinés {st.FilesExamined,6}  connus {st.SkippedByMemory,6}  menaces {st.ThreatsFound}  à examiner {st.Suspects.Count}  (autres programmes : {st.OtherCpu:F0} %)");
+                self.Refresh();
+                peak = Math.Max(peak, self.PrivateMemorySize64);
+                Console.WriteLine($"  {watch.Elapsed.TotalSeconds,4:F0} s  {st.StateText,-40} examinés {st.FilesExamined,6}  connus {st.SkippedByMemory,6}  menaces {st.ThreatsFound}  à examiner {st.Suspects.Count}  (autres programmes : {st.OtherCpu:F0} %)  mémoire {self.PrivateMemorySize64 / 1048576} Mo");
             }
 
             self.Refresh();
             double cpu = 100 * (self.TotalProcessorTime - startCpu).TotalSeconds / (watch.Elapsed.TotalSeconds * Environment.ProcessorCount);
             var final = colony.GetStatus();
             Console.WriteLine();
-            Console.WriteLine($"Mode {mode} : {final.TargetCount} sentinelle(s), {Environment.ProcessorCount} cœurs. Processeur mesuré : {cpu:F2} % (plafond annoncé : {final.CpuCeiling:F2} %). Mémoire : {self.WorkingSet64 / 1048576} Mo (dont .NET {GC.GetTotalMemory(false) / 1048576} Mo, réservés {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576} Mo).");
+            Console.WriteLine($"Mode {mode} : {final.TargetCount} sentinelle(s), {Environment.ProcessorCount} cœurs. Processeur mesuré : {cpu:F2} % (plafond annoncé : {final.CpuCeiling:F2} %). Mémoire : {self.WorkingSet64 / 1048576} Mo, {peak / 1048576} au plus (dont .NET {GC.GetTotalMemory(false) / 1048576} Mo, réservés {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576} Mo).");
             foreach (var t in host.Threats)
             {
                 Console.WriteLine($"  MENACE {t.Score,3} {t.ThreatName} : {t.Path}");
