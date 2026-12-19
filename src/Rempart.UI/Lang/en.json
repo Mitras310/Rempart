@@ -2861,5 +2861,20 @@
   "Script d'origine arrêté : {0}": "Originating script stopped: {0}",
   "Ce script venu d'Internet a lancé un programme malveillant ({0}).": "This script from the Internet launched a malicious program ({0}).",
   "Ce script venu d'Internet a lancé un programme malveillant ({0}). Fichier mis en quarantaine.": "This script from the Internet launched a malicious program ({0}). File quarantined.",
-  "Lance l'installateur « {0} » : {1}": "Runs the installer “{0}”: {1}"
+  "Lance l'installateur « {0} » : {1}": "Runs the installer “{0}”: {1}",
+  "prend un programme ({0}) sur un serveur désigné par de simples chiffres, puis le lance": "fetches a program ({0}) from a server named only by numbers, then runs it",
+  "prend un programme ({0}) sur un serveur désigné par de simples chiffres, puis le lance sans fenêtre": "fetches a program ({0}) from a server named only by numbers, then runs it without a window",
+  "prend un programme ({0}) sur un serveur désigné par de simples chiffres, puis le lance sans fenêtre, pendant qu'un document s'ouvre pour détourner l'attention": "fetches a program ({0}) from a server named only by numbers, then runs it without a window while a document opens as a distraction",
+  "prend un programme ({0}) sur un serveur désigné par de simples chiffres, puis le lance pendant qu'un document s'ouvre pour détourner l'attention": "fetches a program ({0}) from a server named only by numbers, then runs it while a document opens as a distraction",
+  "Programme visé nettoyé : {0}": "Targeted program cleaned: {0}",
+  "{0} (PID {1}) avait reçu du code injecté : {2}.": "{0} (PID {1}) had received injected code: {2}.",
+  "code injecté arrêté": "injected code stopped",
+  "code injecté arrêté ({0} tâches)": "injected code stopped ({0} threads)",
+  "Programme visé vérifié : {0}": "Targeted program checked: {0}",
+  "{0} (PID {1}) avait reçu du code injecté. Rempart l'a arrêté, et plus rien n'y tourne.": "{0} (PID {1}) had received injected code. Rempart stopped it, and nothing is left running there.",
+  "{0} (PID {1}) avait reçu du code injecté. Ce code n'y tourne plus.": "{0} (PID {1}) had received injected code. That code is no longer running there.",
+  "Redémarrez le PC : {0} a reçu du code injecté": "Restart the PC: {0} has received injected code",
+  "{0} (PID {1}) a reçu du code injecté, et Rempart n'a pas pu tout arrêter. Ce code ne vit que dans la mémoire : redémarrer le PC l'efface.": "{0} (PID {1}) has received injected code, and Rempart could not stop all of it. That code lives only in memory: restarting the PC erases it.",
+  "{0} (PID {1}) a reçu du code injecté, et Rempart n'a pas pu vérifier ce qu'il en reste. Ce code ne vit que dans la mémoire : redémarrer le PC l'efface.": "{0} (PID {1}) has received injected code, and Rempart could not check what is left of it. That code lives only in memory: restarting the PC erases it.",
+  "Redémarrez le PC pour effacer le code injecté": "Restart the PC to erase the injected code"
 }

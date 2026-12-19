@@ -235,6 +235,14 @@
     n'a délivré (`TRUST.FORGED`, 70).
   * *Scripts* : mots piochés lettre par lettre dans un texte mélangé (`TPicked`), y compris dans une commande encodée ; fichier
     .bat qui vérifie sa propre taille ; page HTA réglée pour rester invisible ; script gonflé qui se recopie sans fenêtre.
+* **Ajouts du 19/12** (58/60 ; défauts vus sur ce lot) :
+  * *Programme pris à une adresse en chiffres* (`ScriptTells.RawDelivery`) : un script télécharge un programme depuis un serveur
+    sans nom, l'enregistre et lance ce même programme. Sans fenêtre, ou avec un document ouvert pour détourner l'attention : 85.
+    Lancé normalement : 70. Les adresses du réseau local et les programmes seulement téléchargés ne comptent pas.
+  * *Code injecté* (`MemoryInspector.ExpelInjectedThreads`) : après une injection avérée, toutes les tâches étrangères du programme
+    visé sont arrêtées (pas seulement la première), puis il est revérifié après 3 s et 15 s. S'il en reste, Rempart demande de
+    redémarrer le PC. Auparavant, un virus déjà refermé pouvait laisser son code tourner dans l'Explorateur sans que Rempart le dise.
+  * *Surveillance seule* : le jugement des comportements ne met plus rien en quarantaine et n'arrête plus rien dans ce mode.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
@@ -317,7 +325,8 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   dépannage de celui d'un escroc (même outil, même signature). Rempart pose donc la question à l'utilisateur ; il ne tranche pas.
   Un outil dont les réglages ne sont pas écrits dans l'installateur passe pour un logiciel ordinaire.
 * **Faux composants de Windows** : le virus est retiré, mais un code déjà injecté dans un programme de Windows en marche
-  (l'Explorateur, par exemple) y reste jusqu'au redémarrage du PC.
+  (l'Explorateur, par exemple) peut y rester jusqu'au redémarrage du PC s'il ne s'est pas fait remarquer. Après une injection
+  vue par Rempart, ce code est arrêté et le programme visé revérifié ; s'il en reste, Rempart demande de redémarrer le PC.
 * **Bac à sable des scripts** : seul JavaScript (JScript, Node, page web) est exécuté ; VBScript et PowerShell sont dépliés, pas exécutés. Un
   script qui attend longtemps, vérifie qu'il est dans une vraie machine ou exige une réponse précise de son serveur peut ne
   rien montrer dans le temps imparti : il reste jugé par le dépliage, les règles et le comportement au lancement.

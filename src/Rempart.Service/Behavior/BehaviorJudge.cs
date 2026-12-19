@@ -691,7 +691,7 @@ public sealed class BehaviorJudge : IDisposable
             // Programme déjà terminé (très bref) : on isole tout de même son fichier s'il est malveillant et non signé.
             string image = rec?.ImagePath ?? d.ImagePath;
             var action = ActionTaken.Logged;
-            if (level == 2 && image.Length > 3 && File.Exists(image) && !d.Abusable && !_engine.Exclusions.IsBuiltInExcluded(image) &&
+            if (level == 2 && !WatchOnly && image.Length > 3 && File.Exists(image) && !d.Abusable && !_engine.Exclusions.IsBuiltInExcluded(image) &&
                 _engine.Trust.Verify(image).Level is not (TrustLevel.Microsoft or TrustLevel.Signed))
             {
                 try
@@ -721,11 +721,14 @@ public sealed class BehaviorJudge : IDisposable
                 quarantineImage: true, suspendOnSuspicious: true);
         }
 
-        if (level == 2)
+        if (level == 2 && !WatchOnly)
         {
             CleanVictims(d, evidence);
         }
     }
+
+    /// <summary>Réglage « Surveillance seule » : Rempart prévient, sans rien arrêter ni mettre de côté.</summary>
+    private bool WatchOnly => _engine.Settings.ResponseMode == ResponseMode.AuditOnly;
 
     /// <summary>Phrase d'explication lisible : qui, ce qui a été observé, conclusion et certitude.</summary>
     private static string Explain(string name, Dossier d, List<Evidence> evidence, string verdict, int score)
@@ -736,14 +739,18 @@ public sealed class BehaviorJudge : IDisposable
     }
 
     /// <summary>
-    /// Nettoie les programmes visés : thread injecté arrêté, programmes lancés par le code injecté arrêtés, et programme
-    /// « sacrifié » (ouvert juste avant pour servir d'hôte) arrêté. Les programmes système critiques ne sont jamais arrêtés.
+    /// Nettoie les programmes visés : code injecté arrêté (tout de suite, puis revérifié deux fois), programmes lancés par lui
+    /// arrêtés, et programme « sacrifié » (ouvert juste avant pour servir d'hôte) arrêté. Les programmes système critiques ne
+    /// sont jamais arrêtés : s'il y reste du code injecté, Rempart le dit et demande de redémarrer le PC.
     /// </summary>
     private void CleanVictims(Dossier injector, List<Evidence> evidence)
     {
         foreach (var e in evidence.Where(x => x.VictimPid > 0 && x.Id.StartsWith("REMOTE", StringComparison.Ordinal))
                      .GroupBy(x => x.VictimPid).Select(g => g.OrderByDescending(x => x.Weight).First()))
         {
+            var intrusions = evidence.Where(x => x.VictimPid == e.VictimPid && x.Id.StartsWith("REMOTE", StringComparison.Ordinal)).ToList();
+            var known = intrusions.Where(x => x.VictimThreadOutsideFile && x.VictimTid > 0).Select(x => x.VictimTid).ToHashSet();
+            DateTime since = intrusions.Min(x => x.Utc).AddSeconds(-10);
             var victim = _engine.Processes.Get(e.VictimPid);
             if (victim is null)
             {
@@ -761,15 +768,16 @@ public sealed class BehaviorJudge : IDisposable
                 }
             }
 
-            bool threadStopped = e.VictimThreadOutsideFile && e.VictimTid > 0 && MemoryInspector.TerminateInjectedThread(victim.Pid, e.VictimTid);
-            if (threadStopped)
+            var first = MemoryInspector.ExpelInjectedThreads(victim.Pid, since, known);
+            if (first.Stopped > 0)
             {
-                actions.Add("thread injecté arrêté");
+                actions.Add(first.Stopped == 1 ? "code injecté arrêté" : $"code injecté arrêté ({first.Stopped} tâches)");
             }
 
             bool sacrificial = (e.Utc - victim.StartUtc).TotalSeconds < 30 ||
                                _engine.Processes.Descendants(injector.Pid).Any(p => p.Pid == victim.Pid);
-            if (sacrificial && !_engine.Processes.IsCritical(victim) && ProcessNative.Terminate(victim.Pid))
+            bool closed = sacrificial && !_engine.Processes.IsCritical(victim) && ProcessNative.Terminate(victim.Pid);
+            if (closed)
             {
                 victim.Handled = true;
                 actions.Add($"{victim.Name} (ouvert juste avant pour servir d'hôte) arrêté");
@@ -781,6 +789,49 @@ public sealed class BehaviorJudge : IDisposable
                     $"{victim.Name} (PID {victim.Pid}) avait reçu du code injecté : {string.Join(", ", actions)}.", victim.ImagePath,
                     victim.Name, victim.Pid, _shield.Id, ActionTaken.Terminated, ThreatInjection, 0);
             }
+
+            if (!closed)
+            {
+                Recheck(victim, since, known, first, 0);
+            }
+        }
+    }
+
+    /// <summary>Délais des nouvelles vérifications : le code injecté ouvre parfois sa vraie tâche après quelques secondes.</summary>
+    private static readonly int[] RecheckDelays = { 3_000, 15_000 };
+
+    /// <summary>Revient voir le programme visé, arrête ce qui y serait apparu depuis, puis dit clairement s'il est propre.</summary>
+    private void Recheck(ProcessRecord victim, DateTime since, HashSet<int> known, MemoryInspector.Expulsion before, int round)
+    {
+        _log.LogInformation("Discernement : {Name} (PID {Pid}) après l'injection - {Stopped} tâche(s) arrêtée(s), {Left} restante(s), examiné = {Examined}",
+            victim.Name, victim.Pid, before.Stopped, before.Left, before.Examined);
+        if (round < RecheckDelays.Length)
+        {
+            _ = Task.Delay(RecheckDelays[round], _cts.Token).ContinueWith(_ => Enqueue(() =>
+            {
+                if (!ProcessNative.IsAlive(victim.Pid) || ProcessNative.GetStartTime(victim.Pid) is { } started && started > since.AddSeconds(12))
+                {
+                    return; // programme refermé (ou numéro repris par un autre) : le code injecté a disparu avec lui
+                }
+
+                var now = MemoryInspector.ExpelInjectedThreads(victim.Pid, since, known);
+                Recheck(victim, since, known, now with { Stopped = before.Stopped + now.Stopped }, round + 1);
+            }), TaskContinuationOptions.OnlyOnRanToCompletion);
+            return;
+        }
+
+        bool clean = before.Examined && before.Left == 0;
+        _engine.Response.Publish(ActivityKind.Detection, clean ? Severity.Low : Severity.High,
+            clean ? $"Programme visé vérifié : {victim.Name}" : $"Redémarrez le PC : {victim.Name} a reçu du code injecté",
+            clean
+                ? $"{victim.Name} (PID {victim.Pid}) avait reçu du code injecté. " + (before.Stopped > 0 ? "Rempart l'a arrêté, et plus rien n'y tourne." : "Ce code n'y tourne plus.")
+                : $"{victim.Name} (PID {victim.Pid}) a reçu du code injecté, et Rempart " +
+                  (before.Examined ? "n'a pas pu tout arrêter." : "n'a pas pu vérifier ce qu'il en reste.") +
+                  " Ce code ne vit que dans la mémoire : redémarrer le PC l'efface.",
+            victim.ImagePath, victim.Name, victim.Pid, _shield.Id, clean && before.Stopped > 0 ? ActionTaken.Terminated : ActionTaken.Logged, ThreatInjection, 0);
+        if (!clean)
+        {
+            _engine.BroadcastDetection(ThreatInjection, victim.Name, "Redémarrez le PC pour effacer le code injecté");
         }
     }
 

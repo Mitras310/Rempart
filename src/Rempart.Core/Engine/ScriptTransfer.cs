@@ -97,6 +97,14 @@ public static partial class ScriptTransfer
                         $"Télécharge un programme depuis une adresse IP brute puis l'exécute ({destination}).", destination);
                 }
 
+                // La même chose écrite dans un FICHIER de script : jugée sur les gestes exacts (ce programme-là, pris à cette
+                // adresse-là, puis lancé), car un fichier peut aussi définir des fonctions sans les lancer (labo du 19/12, n° 51).
+                if (Scripts.ScriptTells.RawDelivery(t) is { } delivery)
+                {
+                    return new ToolHit("Script.DownloadRun", delivery.Category, cmdlet ? Math.Min(60, delivery.Score) : delivery.Score,
+                        $"Un script {delivery.Text}.", destination);
+                }
+
                 // Programme ou script téléchargé puis lancé dans la foulée : la décision revient à l'utilisateur (pause), comme
                 // pour un programme lancé juste après avoir été téléchargé par un script. Sans fenêtre et effacé ensuite, il
                 // pèse plus lourd : c'est la façon de faire d'un chargeur qui ne veut ni être vu ni laisser de trace.

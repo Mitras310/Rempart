@@ -81,6 +81,10 @@ internal static class MemoryInspector
     private static extern bool TerminateThread(SafeAccessTokenHandle hThread, uint dwExitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetThreadTimes(SafeAccessTokenHandle hThread, out long creation, out long exit, out long kernel, out long user);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint GetProcessIdOfThread(SafeAccessTokenHandle hThread);
 
     [DllImport("ntdll.dll")]
@@ -295,9 +299,12 @@ internal static class MemoryInspector
     }
 
     /// <summary>Adresses de démarrage des threads d'un processus (pour l'audit).</summary>
-    public static List<(int Tid, ulong Start)> ThreadStarts(int pid)
+    public static List<(int Tid, ulong Start)> ThreadStarts(int pid) => Threads(pid).ConvertAll(t => (t.Tid, t.Start));
+
+    /// <summary>Threads d'un processus : numéro, adresse de démarrage et heure de création (heure minimale si elle est illisible).</summary>
+    public static List<(int Tid, ulong Start, DateTime CreatedUtc)> Threads(int pid)
     {
-        var list = new List<(int, ulong)>();
+        var list = new List<(int, ulong, DateTime)>();
         IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
         if (snap == IntPtr.Zero || snap == new IntPtr(-1))
         {
@@ -327,7 +334,8 @@ internal static class MemoryInspector
 
                 if (NtQueryInformationThread(th, ThreadQuerySetWin32StartAddress, out IntPtr start, IntPtr.Size, out _) == 0)
                 {
-                    list.Add(((int)te.th32ThreadID, (ulong)(long)start));
+                    var created = GetThreadTimes(th, out long c, out _, out _, out _) && c > 0 ? DateTime.FromFileTimeUtc(c) : DateTime.MinValue;
+                    list.Add(((int)te.th32ThreadID, (ulong)(long)start, created));
                 }
             }
             while (Thread32Next(snap, ref te));
@@ -463,5 +471,52 @@ internal static class MemoryInspector
         }
 
         return TerminateThread(th, 0xC0DE0002);
+    }
+
+    /// <summary>Résultat d'un passage : threads étrangers arrêtés, encore présents, et le programme a-t-il pu être examiné ?</summary>
+    public readonly record struct Expulsion(int Stopped, int Left, bool Examined);
+
+    /// <summary>
+    /// Après une injection AVÉRÉE dans un programme, arrête tout ce qui y tourne grâce à elle : les threads vus au moment de
+    /// l'injection, et ceux apparus depuis dont le code n'appartient à aucun fichier (le code injecté ouvre souvent son propre
+    /// thread puis referme le premier). Les threads d'origine du programme ne sont jamais touchés. Puis vérifie ce qui reste,
+    /// y compris un thread ordinaire qui passerait par du code sans fichier : celui-là est compté, pas arrêté.
+    /// </summary>
+    public static Expulsion ExpelInjectedThreads(int pid, DateTime sinceUtc, IReadOnlyCollection<int> known)
+    {
+        // Windows redonne vite le numéro d'un thread terminé : un numéro connu ne suffit donc pas. Un thread honnête démarre
+        // toujours dans un fichier chargé ; celui dont la zone de départ a été effacée n'est étranger que s'il a été vu à l'injection.
+        bool Foreign((int Tid, ulong Start, DateTime CreatedUtc) t) => t.CreatedUtc >= sinceUtc && InspectAddress(pid, t.Start) switch
+        {
+            { Verified: true } where => where.Backing is Backing.Private or Backing.Mapped,
+            _ => known.Contains(t.Tid)
+        };
+
+        var threads = Threads(pid);
+        if (threads.Count == 0)
+        {
+            return new Expulsion(0, 0, false);
+        }
+
+        int stopped = threads.Where(Foreign).Count(t => TerminateInjectedThread(pid, t.Tid));
+        if (stopped > 0)
+        {
+            Thread.Sleep(100); // le temps que Windows retire les threads arrêtés
+        }
+
+        if (Scan(pid) is not { } memory)
+        {
+            return new Expulsion(stopped, 0, false);
+        }
+
+        // Un moteur qui fabrique son code en mémoire (.NET, Java, navigateur) fait passer tous ses threads par du code sans fichier.
+        var recent = Threads(pid).Where(t => t.CreatedUtc >= sinceUtc).ToList();
+        int left = recent.Count(Foreign);
+        if (!memory.HasJitRuntime && memory.CodeOutsideFiles.Count > 0)
+        {
+            left += recent.Where(t => !Foreign(t)).Take(16).Count(t => FindHiddenReturnAddress(pid, t.Tid, memory.CodeOutsideFiles, 200) is not null);
+        }
+
+        return new Expulsion(stopped, left, true);
     }
 }

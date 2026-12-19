@@ -49,7 +49,7 @@ public sealed class ThreatHistory
                     }
 
                     if (e is null || e.TimestampUtc < since || e.ThreatName is null || !Strength.ContainsKey(e.Action) ||
-                        e.Title.StartsWith("Programme visé nettoyé", StringComparison.Ordinal))
+                        e.Title.StartsWith("Programme visé ", StringComparison.Ordinal))
                     {
                         continue;
                     }

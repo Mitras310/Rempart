@@ -264,7 +264,8 @@ public static class ScriptBrain
             Disguise = DisguisedProgram(raw + "\n" + revealedText), HiddenHosts = HiddenHosts(raw, unfold), Junk = UselessSteps(text) >= ManyUselessSteps,
             EncodedPieces = ScriptTells.EncodedPieces(text), Xor = raw.Contains("-bxor", StringComparison.Ordinal) || raw.Contains(" xor ", StringComparison.Ordinal),
             RawAddress = ScriptTells.HasRawAddress(raw), Cloud = ScriptTells.CloudSecrets(text), DisguisedNumbers = DisguisedNumbers(text) >= ManyDisguisedNumbers,
-            Precise = language == ScriptLanguage.Batch ? ScriptTells.GuardedBatch(text) : extension.Equals(".hta", StringComparison.OrdinalIgnoreCase) ? ScriptTells.InvisibleHta(text) : null
+            Precise = (language == ScriptLanguage.Batch ? ScriptTells.GuardedBatch(text) : extension.Equals(".hta", StringComparison.OrdinalIgnoreCase) ? ScriptTells.InvisibleHta(text) : null) ??
+                      (language is ScriptLanguage.PowerShell or ScriptLanguage.Batch ? ScriptTells.RawDelivery(text) ?? (unfold.Steps > 0 ? ScriptTells.RawDelivery(unfold.Normalized) : null) : null)
         };
         return new ScriptOpinion
         {

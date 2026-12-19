@@ -770,6 +770,9 @@ public static class CliTools
     private static extern uint GetCurrentThreadId();
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateThread(IntPtr attributes, UIntPtr stackSize, IntPtr startAddress, IntPtr parameter, uint flags, out uint threadId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr VirtualAlloc(IntPtr lpAddress, UIntPtr dwSize, uint flAllocationType, uint flProtect);
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -1615,6 +1618,32 @@ public static class CliTools
         finally
         {
             VirtualFree(fake, UIntPtr.Zero, 0x8000);
+        }
+
+        // Code injecté : un thread de test tourne dans une zone sans fichier (il dort, rien d'autre). Rempart doit l'arrêter, et lui seul.
+        IntPtr host = VirtualAlloc(IntPtr.Zero, (UIntPtr)4096, 0x3000, 0x40);
+        if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
+        {
+            // boucle : Sleep(20) — sub rsp,28h ; mov ecx,20 ; mov rax,Sleep ; call rax ; jmp boucle
+            var loop = new byte[] { 0x48, 0x83, 0xEC, 0x28, 0xB9, 20, 0, 0, 0, 0x48, 0xB8 }.Concat(BitConverter.GetBytes(sleepAddress)).Concat(new byte[] { 0xFF, 0xD0, 0xEB, 0xED }).ToArray();
+            Marshal.Copy(loop, 0, host, loop.Length);
+            using var pause = new ManualResetEvent(false);
+            var honest = new Thread(() => pause.WaitOne());
+            honest.Start();
+            DateTime since = DateTime.UtcNow.AddSeconds(-2);
+            CreateThread(IntPtr.Zero, UIntPtr.Zero, host, IntPtr.Zero, 0, out uint foreignTid);
+            Thread.Sleep(150);
+            int before = Native.MemoryInspector.Threads(me).Count(t => t.Tid == (int)foreignTid);
+            var later = Native.MemoryInspector.ExpelInjectedThreads(me, DateTime.UtcNow.AddMinutes(1), Array.Empty<int>());
+            var outcome = Native.MemoryInspector.ExpelInjectedThreads(me, since, Array.Empty<int>());
+            int after = Native.MemoryInspector.Threads(me).Count(t => t.Tid == (int)foreignTid);
+            Truth($"Code injecté : arrêté dans le programme visé ({before} → {after})", before == 1 && after == 0 && outcome is { Stopped: 1, Left: 0, Examined: true }, "1 → 0");
+            Truth("Code injecté : les autres tâches du programme continuent", honest.IsAlive && later.Stopped == 0, "jamais touchées");
+            int honestTid = Native.MemoryInspector.Threads(me).Where(t => t.CreatedUtc >= since && t.Tid != (int)foreignTid).Select(t => t.Tid).FirstOrDefault();
+            var reused = Native.MemoryInspector.ExpelInjectedThreads(me, since, new[] { honestTid });
+            Truth("Code injecté : numéro de tâche repris par une tâche honnête", honestTid > 0 && reused is { Stopped: 0, Left: 0 } && honest.IsAlive, "jamais touchée");
+            pause.Set();
+            honest.Join();
         }
 
         Console.WriteLine();

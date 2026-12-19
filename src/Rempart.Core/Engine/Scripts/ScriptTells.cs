@@ -8,7 +8,8 @@ public sealed record ScriptTell(int Score, string Name, string Text, Models.Thre
 /// <summary>
 /// Procédés précis, vus au labo, que les règles générales laissaient passer parce que rien n'y est camouflé au sens habituel :
 /// contenu encodé coupé en dizaines de morceaux mélangés, jeton d'un serveur en nuage recopié dans un dossier web, redirection
-/// glissée devant une bibliothèque connue, serveur web détourné pour exécuter ce qu'on lui envoie. Et l'inverse : la ligne
+/// glissée devant une bibliothèque connue, serveur web détourné pour exécuter ce qu'on lui envoie, programme pris à une
+/// adresse en chiffres puis lancé en cachette. Et l'inverse : la ligne
 /// d'installation officielle d'un outil connu, qui télécharge et exécute, mais à l'adresse de son éditeur.
 /// </summary>
 public static class ScriptTells
@@ -65,6 +66,120 @@ public static class ScriptTells
     private static readonly Regex RawAddress = new(@"https?://\d{1,3}(?:\.\d{1,3}){3}(?:[:/]|\b)", Opt, Budget);
 
     public static bool HasRawAddress(string text) => Guarded(() => RawAddress.IsMatch(Head(text, 2_000_000)), false);
+
+    // ------------------------------------------------------------------ Programme pris à une adresse en chiffres
+
+    private static readonly Regex Assignment = new(@"\$(?<v>[a-z_]\w{0,40})\s*=(?!=)\s*(?<t>[^\r\n;]{1,300})", Opt, Budget);
+
+    private static readonly Regex Fetch = new(
+        U(@"\b(?:Invoke-{~}WebRequest|Invoke-{~}RestMethod|i{~}wr|i{~}rm|wget|curl(?:\.exe)?|Start-{~}BitsTransfer)\b(?<i>[^\r\n;|]{0,900})|\.Down{~}loadFile(?:Async|TaskAsync)?\s*\((?<i>[^\r\n;]{0,900})"), Opt, Budget);
+
+    private static readonly Regex NumberAddress = new(@"(?:https?|ftp)://(?<ip>\d{1,3}(?:\.\d{1,3}){3})(?![\w.])", Opt, Budget);
+
+    private static readonly Regex SavedAs = new(@"(?:\s-(?:OutF(?:i(?:l(?:e)?)?)?|Out|o|-output|Dest(?:ination)?)\s|,)(?<d>.{1,400})$", Opt | RegexOptions.Singleline, Budget);
+
+    private static readonly Regex ProgramName = new(@"(?<n>[\w.\-]{1,80}\.(?:exe|scr|com|pif|dll|msi|bat|cmd|ps1|vbs|vbe|js|jse|hta|wsf))(?![\w.])", Opt, Budget);
+
+    private static readonly Regex DocumentName = new(@"(?<n>[\w.\-]{1,80}\.(?:pdf|docx?|xlsx?|pptx?|rtf|txt|jpe?g|png|csv))(?![\w.])", Opt, Budget);
+
+    private static readonly Regex Launch = new(
+        U(@"(?:\b(?:Start-{~}Process|saps|start|Invoke-{~}Item|ii|msiexec|rundll32|regsvr32|wscript|cscript|mshta|powershell|pwsh|cmd)(?:\.exe)?\b|(?<![&\w])&(?!&)|\]::Start\s*\()[^\r\n;|]{0,400}"), Opt, Budget);
+
+    private static readonly Regex NoWindow = new(
+        @"\s-w(?:i(?:n(?:d(?:o(?:w(?:s(?:t(?:y(?:le?)?)?)?)?)?)?)?)?)?\s+[""']?(?:hidden|1)\b|WindowStyle\]::Hidden|\.WindowStyle\s*=\s*[""']?Hidden|\.CreateNoWindow\s*=\s*\$true", Opt, Budget);
+
+    /// <summary>Adresse Internet (ni le PC lui-même, ni le réseau de la maison ou de l'entreprise).</summary>
+    internal static bool IsInternetAddress(string ip) =>
+        System.Net.IPAddress.TryParse(ip, out var address) && address.GetAddressBytes() is { Length: 4 } b &&
+        !(b[0] is 0 or 10 or 127 or >= 224 || b[0] == 172 && b[1] is >= 16 and <= 31 || b[0] == 192 && b[1] == 168 ||
+          b[0] == 169 && b[1] == 254 || b[0] == 100 && b[1] is >= 64 and <= 127);
+
+    /// <summary>Remplace les variables simples par ce qu'elles contiennent (« $w/a.exe » devient « 'http://…'/a.exe »).</summary>
+    private static string Resolve(string text)
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match m in Assignment.Matches(text).Take(80))
+        {
+            values.TryAdd(m.Groups["v"].Value, m.Groups["t"].Value.Trim());
+        }
+
+        for (int pass = 0; pass < 3 && values.Count > 0 && text.Length < 400_000; pass++)
+        {
+            string before = text;
+            text = Variable.Replace(text, m => values.TryGetValue(m.Groups["v"].Value, out string? v) ? v : m.Value);
+            if (text == before)
+            {
+                break;
+            }
+        }
+
+        return text;
+    }
+
+    private static readonly Regex Variable = new(@"\$(?:\((?=\$\w+\))\$)?\{?(?<v>[a-z_]\w{0,40})\}?\)?(?!\s*=(?!=)|[\w:])", Opt, Budget);
+
+    /// <summary>
+    /// Script qui prend un programme sur un serveur désigné par de simples chiffres (aucun nom de site), l'enregistre puis le
+    /// lance. Un éditeur a un nom ; un script d'entreprise vise une adresse du réseau local. Lancé sans fenêtre, ou accompagné
+    /// d'un document ouvert en même temps pour détourner l'attention, il n'a pas d'usage honnête.
+    /// </summary>
+    public static ScriptTell? RawDelivery(string text) => Guarded(() =>
+    {
+        if (text.Length is < 30 or > 200_000 || !NumberAddress.Matches(text).Any(m => IsInternetAddress(m.Groups["ip"].Value)))
+        {
+            return null;
+        }
+
+        string t = Resolve(text.Replace("`", "", StringComparison.Ordinal));
+        var launches = Launch.Matches(t).Take(200).Select(m => m.Value).ToList();
+        string? program = null;
+        bool hidden = false, decoy = false;
+        foreach (Match m in Fetch.Matches(t).Take(60))
+        {
+            string instruction = m.Groups["i"].Value;
+            var from = NumberAddress.Match(instruction);
+            if (!from.Success || !IsInternetAddress(from.Groups["ip"].Value))
+            {
+                continue;
+            }
+
+            var saved = SavedAs.Match(instruction);
+            if (!saved.Success)
+            {
+                continue;
+            }
+
+            string target = saved.Groups["d"].Value;
+            if (ProgramName.Match(target) is { Success: true } p)
+            {
+                var starts = launches.Where(l => l.Contains(p.Groups["n"].Value, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (starts.Count > 0)
+                {
+                    program ??= p.Groups["n"].Value;
+                    hidden |= starts.Any(l => NoWindow.IsMatch(l)) || t.Contains("]::Start", StringComparison.OrdinalIgnoreCase) && NoWindow.IsMatch(t);
+                }
+            }
+            else if (DocumentName.Match(target) is { Success: true } d)
+            {
+                decoy |= launches.Any(l => l.Contains(d.Groups["n"].Value, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        if (program is null)
+        {
+            return null;
+        }
+
+        string how = (hidden, decoy) switch
+        {
+            (true, true) => " sans fenêtre, pendant qu'un document s'ouvre pour détourner l'attention",
+            (true, false) => " sans fenêtre",
+            (false, true) => " pendant qu'un document s'ouvre pour détourner l'attention",
+            _ => ""
+        };
+        return new ScriptTell(hidden || decoy ? 85 : 70, "Rempart:Script/RawDelivery",
+            $"prend un programme ({program}) sur un serveur désigné par de simples chiffres, puis le lance{how}", Models.ThreatCategory.Downloader);
+    }, null);
 
     // ------------------------------------------------------------------ Jetons d'un serveur en nuage
 
