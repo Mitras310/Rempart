@@ -1,0 +1,106 @@
+<UserControl x:Class="Rempart.UI.Views.CitadelScene"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False" ClipToBounds="True">
+    <UserControl.Resources>
+        <!-- Étiquette d'un bastion : un nom, deux mots d'état, pas de cadre. Un clic ouvre son bouclier. -->
+        <Style x:Key="BastionLabel" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="4" Background="Transparent" Padding="8,3">
+                            <StackPanel>
+                                <TextBlock x:Name="Title" Text="{Binding Name}" FontSize="14" LineHeight="20" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                                <TextBlock x:Name="Line" Text="{Binding State}" FontSize="13" LineHeight="18" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Tone}" Value="ask">
+                                <Setter TargetName="Line" Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                <Setter TargetName="Line" Property="FontWeight" Value="SemiBold" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Tone}" Value="danger">
+                                <Setter TargetName="Line" Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                <Setter TargetName="Line" Property="FontWeight" Value="SemiBold" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Tone}" Value="off">
+                                <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                <Setter TargetName="Line" Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                            </DataTrigger>
+                            <Trigger Property="HorizontalContentAlignment" Value="Right">
+                                <Setter TargetName="Title" Property="TextAlignment" Value="Right" />
+                                <Setter TargetName="Line" Property="TextAlignment" Value="Right" />
+                            </Trigger>
+                            <Trigger Property="HorizontalContentAlignment" Value="Center">
+                                <Setter TargetName="Title" Property="TextAlignment" Value="Center" />
+                                <Setter TargetName="Line" Property="TextAlignment" Value="Center" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="BastionTemplate">
+            <Canvas>
+                <Path x:Name="Lead" Data="{Binding Lead}" Stroke="{DynamicResource TextBrush}" StrokeThickness="1" Opacity="0.45" IsHitTestVisible="False" />
+                <Grid Canvas.Left="{Binding Left}" Canvas.Top="{Binding Top}" Width="200">
+                    <Button x:Name="Label" Style="{StaticResource BastionLabel}" Click="OnBastion" HorizontalAlignment="{Binding Align}" HorizontalContentAlignment="{Binding Align}"
+                            AutomationProperties.Name="{Binding FullName}" />
+                </Grid>
+            </Canvas>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Tone}" Value="ask">
+                    <Setter TargetName="Lead" Property="Stroke" Value="{DynamicResource WarningBrush}" />
+                    <Setter TargetName="Lead" Property="Opacity" Value="0.9" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tone}" Value="danger">
+                    <Setter TargetName="Lead" Property="Stroke" Value="{DynamicResource DangerBrush}" />
+                    <Setter TargetName="Lead" Property="Opacity" Value="0.9" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid>
+        <Canvas x:Name="Stage" IsHitTestVisible="False">
+            <Image x:Name="Back" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+            <Image x:Name="Front" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+        </Canvas>
+        <ItemsControl x:Name="Labels" ItemsSource="{Binding Bastions}" ItemTemplate="{StaticResource BastionTemplate}" Focusable="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <Canvas />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+        </ItemsControl>
+
+        <!-- Le bouclier du bastion choisi : ce qu'il fait, son état, son interrupteur -->
+        <Popup x:Name="Sheet" Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" VerticalOffset="-8" HorizontalOffset="-8">
+            <Border Margin="16" CornerRadius="8" Background="{DynamicResource PopupBrush}" BorderBrush="{DynamicResource PopupBorderBrush}" BorderThickness="1"
+                    Width="336" Padding="20,16">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.4" Color="{DynamicResource ShadowColor}" />
+                </Border.Effect>
+                <StackPanel TextElement.FontFamily="{StaticResource TextFont}" TextElement.FontSize="14" TextElement.Foreground="{DynamicResource TextBrush}">
+                    <DockPanel>
+                        <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Shield.Enabled, Mode=TwoWay}"
+                                      VerticalAlignment="Center" ToolTip="Activer / désactiver ce bouclier" AutomationProperties.Name="{Binding Shield.Name}" />
+                        <TextBlock Text="{Binding Shield.Name}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,16,0" />
+                    </DockPanel>
+                    <TextBlock Text="{Binding Shield.Description}" Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                    <TextBlock Text="{Binding Shield.StatusText, Converter={StaticResource Tr}}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                    <DockPanel Margin="0,12,0,0">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Content="Voir le détail" Height="32" Padding="14,0" Click="OnDetail" />
+                        <TextBlock Text="{Binding State}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

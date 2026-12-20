@@ -238,8 +238,7 @@ public sealed class SpywareShield : ShieldBase
             Engine.ProcessShield.NoteNewFile(pid, path);
 
             // Nouveau fichier de vidage mémoire : signe concret d'un vol d'identifiants s'il suit un accès à LSASS.
-            if (path.EndsWith(".dmp", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".mdmp", StringComparison.OrdinalIgnoreCase) ||
-                path.Contains("lsass", StringComparison.OrdinalIgnoreCase))
+            if (HasDumpExtension(path) || path.Contains("lsass", StringComparison.OrdinalIgnoreCase))
             {
                 string dumpPath = path;
                 _work.TryAdd(() => EvaluateDumpCreation(pid, dumpPath));
@@ -636,8 +635,105 @@ public sealed class SpywareShield : ShieldBase
     public static bool IsLsassDumpCandidate(string path, bool windowsComponent, bool afterLsassAccess)
     {
         bool namedLsass = path.Contains("lsass", StringComparison.OrdinalIgnoreCase);
-        bool dumpExtension = path.EndsWith(".dmp", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".mdmp", StringComparison.OrdinalIgnoreCase);
-        return windowsComponent ? namedLsass && dumpExtension : namedLsass || afterLsassAccess;
+        return windowsComponent ? namedLsass && HasDumpExtension(path) : namedLsass || afterLsassAccess;
+    }
+
+    /// <summary>Un fichier de vidage par son extension : il est jugé tout de suite, sans attendre son contenu.</summary>
+    private static bool HasDumpExtension(string path) =>
+        path.EndsWith(".dmp", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".mdmp", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Un fichier au nom de LSASS est-il vraiment un vidage ? Le nom seul ne prouve rien : une page web enregistrée, une image,
+    /// les notes d'un informaticien ou une archive téléchargée peuvent le porter. Vrai : c'en est un (en-tête de vidage, ou
+    /// données inconnues) ; faux : c'est un fichier ordinaire ; null : il est encore trop tôt pour le dire.
+    /// « reader » : un programme sans éditeur reconnu, ou détournable, qui vient de lire LSASS. Même un texte ou une archive
+    /// peut alors être ce qu'il y a pris. Publique et sans état pour l'auto-test.
+    /// </summary>
+    public static bool? IsDumpContent(ReadOnlySpan<byte> head, long length, bool reader)
+    {
+        if (head.Length < 8)
+        {
+            return null;
+        }
+
+        if (head.StartsWith("MDMP"u8) || head.StartsWith("PAGEDU"u8))
+        {
+            return true;
+        }
+
+        // Un en-tête connu ne suffit pas pour un gros fichier : un vidage peut être caché derrière celui d'une image.
+        const long largestOrdinary = 8L * 1024 * 1024;
+        bool picture = head.StartsWith(stackalloc byte[] { 0x89, 0x50, 0x4E, 0x47 }) || head.StartsWith(stackalloc byte[] { 0xFF, 0xD8, 0xFF }) ||
+                       head.StartsWith("GIF8"u8) || head.StartsWith("RIFF"u8) || head.StartsWith("BM"u8) || head.StartsWith("%PDF"u8);
+        bool program = head.StartsWith("MZ"u8); // un programme nommé « lsass » est l'affaire de l'analyse des fichiers
+        if (program || (picture && length < largestOrdinary))
+        {
+            return false;
+        }
+
+        if (reader)
+        {
+            return true;
+        }
+
+        bool archive = head.StartsWith("PK"u8) || head.StartsWith("7z"u8) || head.StartsWith("Rar!"u8) || head.StartsWith(stackalloc byte[] { 0x1F, 0x8B });
+        return archive || picture || IsText(head) ? false : length >= 1024 * 1024 ? true : null;
+    }
+
+    /// <summary>Du texte, dans l'un des encodages courants : ni octet nul, ni suite de caractères de contrôle.</summary>
+    private static bool IsText(ReadOnlySpan<byte> head)
+    {
+        if (head.StartsWith(stackalloc byte[] { 0xFF, 0xFE }) || head.StartsWith(stackalloc byte[] { 0xFE, 0xFF }) || head.StartsWith(stackalloc byte[] { 0xEF, 0xBB, 0xBF }))
+        {
+            return true;
+        }
+
+        foreach (byte b in head)
+        {
+            if (b is < 0x20 and not (0x09 or 0x0A or 0x0D))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Lit le début du fichier dès qu'il a du contenu (8 secondes au plus). Illisible ou déjà disparu : on garde la réponse
+    /// prudente, c'est-à-dire un vidage si le programme vient de lire LSASS.
+    /// </summary>
+    private static async Task<bool> WaitForDumpContentAsync(string path, bool afterLsassAccess, bool reader)
+    {
+        var head = new byte[512];
+        bool unreadable = false;
+        for (int i = 0; i < 80; i++)
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                int read = fs.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+                if (IsDumpContent(head.AsSpan(0, read), fs.Length, reader) is { } answer)
+                {
+                    return answer;
+                }
+
+                unreadable = false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (reader || !File.Exists(path))
+                {
+                    return reader;
+                }
+
+                unreadable = true;
+            }
+
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+
+        return unreadable && afterLsassAccess;
     }
 
     /// <summary>Création d'un fichier .dmp : vol d'identifiants avéré s'il vise LSASS ou suit un accès à sa mémoire.</summary>
@@ -657,9 +753,31 @@ public sealed class SpywareShield : ShieldBase
             return;
         }
 
+        if (HasDumpExtension(path))
+        {
+            StopDump(rec, path, afterAccess);
+            return;
+        }
+
+        // Seulement le nom « lsass » : le contenu décide, en une fraction de seconde, sans retenir la file du bouclier.
+        bool reader = afterAccess && (ProcessTracker.IsAbusable(rec.ImagePath) || Engine.Processes.GetTrust(rec).Level is not (TrustLevel.Signed or TrustLevel.Microsoft));
+        _ = Task.Run(async () =>
+        {
+            if (await WaitForDumpContentAsync(path, afterAccess, reader).ConfigureAwait(false) && !rec.Handled)
+            {
+                StopDump(rec, path, afterAccess);
+            }
+        });
+    }
+
+    private void StopDump(ProcessRecord rec, string path, bool afterAccess)
+    {
         CountEvent();
+        string file = Path.GetFileName(path);
         var action = Engine.Response.HandleProcessThreat(rec, 95, "Rempart:HackTool/LsassDump", ThreatCategory.HackTool,
-            $"{rec.Name} a créé un vidage de mémoire ({Path.GetFileName(path)}) après avoir lu LSASS : vol des mots de passe Windows.",
+            afterAccess
+                ? $"{rec.Name} a créé un vidage de mémoire ({file}) après avoir lu LSASS : vol des mots de passe Windows."
+                : $"{rec.Name} a créé un vidage de la mémoire de LSASS ({file}) : il contient les mots de passe Windows.",
             this, quarantineImage: true, suspendOnSuspicious: true, blockNetwork: true);
         ThawLsassAfterResponse();
 

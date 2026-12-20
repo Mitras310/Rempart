@@ -1,59 +1,76 @@
-# Génère assets\rempart.ico (bouclier dégradé menthe -> cyan) sans aucune dépendance externe.
+﻿# Génère assets\rempart.ico (écu crénelé de pierre claire sur fond de nuit, porte éclairée) sans aucune dépendance externe.
 # Usage : powershell -ExecutionPolicy Bypass -File tools\make-icon.ps1
 param([string]$OutFile = (Join-Path $PSScriptRoot "..\assets\rempart.ico"))
 
 Add-Type -AssemblyName System.Drawing
 
+# Par taille : largeur d'un merlon, largeur d'un créneau, en pixels entiers (bords nets jusqu'en 16 pixels).
+$grid = @{ 16 = @(2, 2); 20 = @(3, 2); 24 = @(4, 2); 32 = @(5, 3); 40 = @(6, 4); 48 = @(8, 4); 64 = @(10, 6); 256 = @(42, 22) }
+
+function New-TilePath([single]$x, [single]$y, [single]$w, [single]$h, [single]$radius) {
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = 2 * $radius
+    $p.AddArc($x, $y, $d, $d, 180, 90)
+    $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $p.CloseFigure()
+    return , $p
+}
+
 function New-ShieldBitmap([int]$size) {
     $bmp = New-Object System.Drawing.Bitmap $size, $size, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $s = [single]$size
+    # Fond : le bleu nuit de Rempart, assez clair pour se détacher d'une barre des tâches noire
+    $tile = New-TilePath 0 0 $size $size ([single]([Math]::Max(3, $size * 0.2)))
+    $night = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 43, 52, 76))
+    $g.FillPath($night, $tile)
+
+    # Écu crénelé : trois merlons, deux créneaux, pointe en bas
+    $m = $grid[$size][0]; $c = $grid[$size][1]
+    $w = 3 * $m + 2 * $c
+    $h = [Math]::Round($w * 1.08)
+    $x = [Math]::Floor(($size - $w) / 2); $y = [Math]::Round(($size - $h) / 2)
+    $deep = [Math]::Max(1, [Math]::Round($w * 0.17))
+    $r = $x + $w; $mid = $x + $w / 2; $b = $y + $h; $side = $y + $h * 0.5
     $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    # Bouclier : haut plat légèrement arrondi, pointe en bas
-    $l = $s * 0.14; $r = $s * 0.86; $t = $s * 0.08; $mid = $s * 0.5; $b = $s * 0.94
-    $path.StartFigure()
-    $path.AddLine($mid, $t, $r, ($t + $s * 0.10))
-    $path.AddBezier($r, ($t + $s * 0.10), $r, ($s * 0.55), ($s * 0.72), ($s * 0.80), $mid, $b)
-    $path.AddBezier($mid, $b, ($s * 0.28), ($s * 0.80), $l, ($s * 0.55), $l, ($t + $s * 0.10))
-    $path.CloseFigure()
-
-    $rect = New-Object System.Drawing.RectangleF 0, 0, $s, $s
-    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, ([System.Drawing.Color]::FromArgb(255, 46, 230, 166)), ([System.Drawing.Color]::FromArgb(255, 24, 160, 255)), 60.0
-    $g.FillPath($brush, $path)
-
-    # Liseré intérieur sombre
-    $inner = $path.Clone()
-    $m = New-Object System.Drawing.Drawing2D.Matrix
-    $m.Translate($s * 0.5, $s * 0.5)
-    $m.Scale(0.72, 0.72)
-    $m.Translate(-$s * 0.5, -$s * 0.48)
-    $inner.Transform($m)
-    $dark = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 11, 15, 23))
-    $g.FillPath($dark, $inner)
-
-    # Coche (check) menthe
-    $penW = [Math]::Max(1.5, $s * 0.085)
-    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 46, 230, 166)), $penW
-    $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
-    $pts = @(
-        (New-Object System.Drawing.PointF ($s * 0.36), ($s * 0.49)),
-        (New-Object System.Drawing.PointF ($s * 0.46), ($s * 0.59)),
-        (New-Object System.Drawing.PointF ($s * 0.65), ($s * 0.38))
+    $corners = @(
+        (New-Object System.Drawing.PointF $x, $side), (New-Object System.Drawing.PointF $x, $y),
+        (New-Object System.Drawing.PointF ($x + $m), $y), (New-Object System.Drawing.PointF ($x + $m), ($y + $deep)),
+        (New-Object System.Drawing.PointF ($x + $m + $c), ($y + $deep)), (New-Object System.Drawing.PointF ($x + $m + $c), $y),
+        (New-Object System.Drawing.PointF ($x + 2 * $m + $c), $y), (New-Object System.Drawing.PointF ($x + 2 * $m + $c), ($y + $deep)),
+        (New-Object System.Drawing.PointF ($x + 2 * $m + 2 * $c), ($y + $deep)), (New-Object System.Drawing.PointF ($x + 2 * $m + 2 * $c), $y),
+        (New-Object System.Drawing.PointF $r, $y), (New-Object System.Drawing.PointF $r, $side)
     )
-    $g.DrawLines($pen, $pts)
+    $path.AddLines([System.Drawing.PointF[]]$corners)
+    $path.AddBezier($r, $side, $r, ($y + $h * 0.77), ($x + $w * 0.80), ($y + $h * 0.91), $mid, $b)
+    $path.AddBezier($mid, $b, ($x + $w * 0.20), ($y + $h * 0.91), $x, ($y + $h * 0.77), $x, $side)
+    $path.CloseFigure()
+    $stone = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 243, 240, 234))
+    $g.FillPath($stone, $path)
+
+    # Porte éclairée, à partir de 32 pixels (en dessous, ce ne serait qu'une tache)
+    if ($size -ge 32) {
+        $gw = [single]([Math]::Round($w * 0.24)); if (($gw % 2) -ne ($w % 2)) { $gw++ }
+        $gx = [single]($mid - $gw / 2); $gt = [single]($y + $h * 0.44); $gb = [single]($y + $h * 0.74)
+        $gate = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $gate.AddArc($gx, $gt, $gw, $gw, 180, 180)
+        $gate.AddLine(($gx + $gw), ($gt + $gw / 2), ($gx + $gw), $gb)
+        $gate.AddLine(($gx + $gw), $gb, $gx, $gb)
+        $gate.CloseFigure()
+        $light = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 232, 150, 62))
+        $g.FillPath($light, $gate)
+    }
 
     $g.Dispose()
     return $bmp
 }
 
-$sizes = @(256, 64, 48, 32, 24, 16)
+$sizes = @(256, 64, 48, 40, 32, 24, 20, 16)
 $pngs = @()
 foreach ($sz in $sizes) {
     $bmp = New-ShieldBitmap $sz

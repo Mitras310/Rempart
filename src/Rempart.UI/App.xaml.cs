@@ -20,6 +20,7 @@ public partial class App : Application
     private EventWaitHandle? _showEvent;
     private TrayIcon? _tray;
     private MainViewModel? _vm;
+    private string? _snapshots;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -32,6 +33,7 @@ public partial class App : Application
         {
             Loc.Initialize(Environment.GetEnvironmentVariable("REMPART_SNAPSHOT_LANG") ?? "fr");
             string dir = snapshotIndex + 1 < e.Args.Length ? e.Args[snapshotIndex + 1] : Path.Combine(Path.GetTempPath(), "rempart-snapshots");
+            _snapshots = dir;
             SnapshotRenderer.Run(dir);
             Shutdown();
             return;
@@ -98,18 +100,20 @@ public partial class App : Application
 
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        try
+        bool first = ErrorLog.Write(e.Exception, ErrorLog.DefaultDirectory);
+
+        if (_snapshots is not null)
         {
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Rempart");
-            Directory.CreateDirectory(dir);
-            File.AppendAllText(Path.Combine(dir, "ui-errors.log"), $"{DateTime.Now:O} {e.Exception}{Environment.NewLine}");
-        }
-        catch
-        {
-            // ignoré
+            // Captures : une page en erreur arrête tout, avec la raison à côté des images (rien ne reste ouvert en arrière-plan).
+            File.WriteAllText(Path.Combine(_snapshots, "erreur.txt"), e.Exception.ToString());
+            Environment.Exit(3);
         }
 
-        _vm?.ShowToast("Erreur inattendue", e.Exception.Message, Severity.High);
+        if (first)
+        {
+            _vm?.ShowToast("Erreur inattendue", e.Exception.Message, Severity.High);
+        }
+
         e.Handled = true;
     }
 

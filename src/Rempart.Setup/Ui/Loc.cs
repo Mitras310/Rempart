@@ -66,8 +66,7 @@ internal sealed class Loc : INotifyPropertyChanged
     {
         // ------------------------------------------------------------ Général
         S("app.title", "Installation de Rempart", "Rempart Setup");
-        S("brand.tagline", "Antivirus souverain", "Sovereign antivirus");
-        S("footer.local", "100 % local · Zéro télémétrie", "100% local · Zero telemetry");
+        S("footer.local", "100 % local, aucune télémétrie", "100% local, no telemetry");
         S("prerelease", "pré-version", "preview");
         S("btn.continue", "Continuer", "Continue");
         S("btn.back", "Retour", "Back");
@@ -84,7 +83,6 @@ internal sealed class Loc : INotifyPropertyChanged
         S("btn.openlog", "Ouvrir le journal", "Open log");
         S("btn.minimize", "Réduire", "Minimize");
         S("lang.label", "Langue", "Language");
-        S("lang.note", "L'interface de Rempart est en français pour le moment.", "Rempart's interface is in French for now.");
 
         S("nav.welcome", "Bienvenue", "Welcome");
         S("nav.license", "Licence", "License");
@@ -103,11 +101,11 @@ internal sealed class Loc : INotifyPropertyChanged
         S("entry.comments", "Antivirus local et souverain", "Local, sovereign antivirus");
 
         // ------------------------------------------------------------ Bienvenue
-        S("welcome.eyebrow", "INSTALLATION", "SETUP");
+        S("welcome.eyebrow", "Installation", "Setup");
         S("welcome.title.fresh", "Bienvenue dans Rempart", "Welcome to Rempart");
         S("welcome.sub.fresh", "Rempart protège votre PC en temps réel, entièrement sur votre machine. L'installation prend moins d'une minute.",
             "Rempart protects your PC in real time, entirely on your machine. Setup takes less than a minute.");
-        S("welcome.eyebrow.update", "MISE À JOUR", "UPDATE");
+        S("welcome.eyebrow.update", "Mise à jour", "Update");
         S("welcome.title.update", "Une mise à jour est prête", "An update is ready");
         S("welcome.sub.update", "Rempart va passer à la nouvelle version, sans que vous ayez rien à reconfigurer.",
             "Rempart will move to the new version, with nothing for you to set up again.");
@@ -115,7 +113,7 @@ internal sealed class Loc : INotifyPropertyChanged
             "Your settings, quarantine and immune memory are kept.");
         S("welcome.from", "Installée", "Installed");
         S("welcome.to", "Nouvelle", "New");
-        S("welcome.eyebrow.same", "DÉJÀ INSTALLÉ", "ALREADY INSTALLED");
+        S("welcome.eyebrow.same", "Déjà installé", "Already installed");
         S("welcome.title.same", "Rempart {0} est déjà installé", "Rempart {0} is already installed");
         S("welcome.sub.same", "Que voulez-vous faire ?", "What would you like to do?");
         S("choice.repair.title", "Réparer", "Repair");
@@ -124,12 +122,12 @@ internal sealed class Loc : INotifyPropertyChanged
         S("choice.uninstall.title", "Désinstaller", "Uninstall");
         S("choice.uninstall.text", "Retire Rempart de ce PC. Windows Defender continue de vous protéger.",
             "Removes Rempart from this PC. Windows Defender keeps protecting you.");
-        S("welcome.eyebrow.newer", "VERSION PLUS RÉCENTE", "NEWER VERSION");
+        S("welcome.eyebrow.newer", "Version plus récente", "Newer version");
         S("welcome.title.newer", "Une version plus récente est installée", "A newer version is installed");
         S("welcome.sub.newer", "Rempart {0} est déjà sur ce PC. Cet installateur contient Rempart {1}, plus ancien. Vos données seront conservées, mais revenir en arrière n'est conseillé que si la nouvelle version vous pose problème.",
             "Rempart {0} is already on this PC. This setup contains Rempart {1}, which is older. Your data will be kept, but going back is only advised if the newer version causes you trouble.");
         S("welcome.downgrade.confirm", "Je veux revenir à Rempart {0}", "I want to go back to Rempart {0}");
-        S("welcome.eyebrow.broken", "RÉPARATION", "REPAIR");
+        S("welcome.eyebrow.broken", "Réparation", "Repair");
         S("welcome.title.broken", "Une installation incomplète a été trouvée", "An incomplete installation was found");
         S("welcome.sub.broken", "Des restes de Rempart sont présents sur ce PC. L'installation va les remettre en état, sans toucher à vos données.",
             "Parts of Rempart are left on this PC. Setup will put them back in order, without touching your data.");
@@ -143,7 +141,7 @@ internal sealed class Loc : INotifyPropertyChanged
         S("feature3.text", "Rempart s'ajoute à la protection de Windows, il ne la remplace pas.",
             "Rempart adds to Windows protection; it doesn't replace it.");
 
-        S("checks.title", "VOTRE PC", "YOUR PC");
+        S("checks.title", "Votre PC", "Your PC");
         S("check.windows", "{0} · version {1}", "{0} · version {1}");
         S("check.windows.bad", "Rempart exige Windows 10 (version 1607 ou plus récente) ou Windows 11, en 64 bits.",
             "Rempart requires 64-bit Windows 10 (version 1607 or later) or Windows 11.");
@@ -154,7 +152,7 @@ internal sealed class Loc : INotifyPropertyChanged
         S("check.av.none", "Windows ne signale aucun antivirus actif.", "Windows reports no active antivirus.");
 
         // ------------------------------------------------------------ Licence
-        S("license.eyebrow", "LICENCE", "LICENSE");
+        S("license.eyebrow", "Licence", "License");
         S("license.title", "Un logiciel libre", "Free software");
         S("license.sub", "Rempart est publié sous licence GNU GPL version 3. En résumé :", "Rempart is released under the GNU GPL version 3. In short:");
         S("license.point1", "Vous pouvez l'utiliser librement, à la maison comme au travail.", "You may use it freely, at home or at work.");
@@ -163,17 +161,17 @@ internal sealed class Loc : INotifyPropertyChanged
         S("license.point3", "Vous pouvez le partager et le modifier, à condition de garder la même licence.",
             "You may share and modify it, as long as you keep the same license.");
         S("license.point4", "Il est fourni tel quel, sans garantie.", "It is provided as is, without warranty.");
-        S("license.full", "TEXTE COMPLET (EN ANGLAIS)", "FULL TEXT");
+        S("license.full", "Texte complet (en anglais)", "Full text");
 
         // ------------------------------------------------------------ Options
-        S("options.eyebrow", "OPTIONS", "OPTIONS");
+        S("options.eyebrow", "Options", "Options");
         S("options.title", "Préparez votre installation", "Set up your installation");
         S("options.sub", "Vous pourrez changer ces choix plus tard en relançant l'installateur.", "You can change these choices later by running setup again.");
         S("options.location", "EMPLACEMENT", "LOCATION");
         S("options.location.text", "Dossier protégé : seuls les administrateurs peuvent y écrire. Vos données restent dans {0}.",
             "Protected folder: only administrators can write to it. Your data stays in {0}.");
         S("options.space", "{0} sur le disque", "{0} on disk");
-        S("options.choices", "VOS CHOIX", "YOUR CHOICES");
+        S("options.choices", "Vos choix", "Your choices");
         S("opt.startmenu.title", "Raccourci dans le menu Démarrer", "Start menu shortcut");
         S("opt.startmenu.text", "Pour ouvrir Rempart comme n'importe quelle application.", "To open Rempart like any other app.");
         S("opt.desktop.title", "Raccourci sur le Bureau", "Desktop shortcut");
@@ -251,7 +249,7 @@ internal sealed class Loc : INotifyPropertyChanged
             "The previous version could not be fully restored. Run setup again, or check the log.");
         S("error.nochange", "Rien n'a été modifié sur votre PC.", "Nothing was changed on your PC.");
         S("error.step", "Étape : {0}", "Step: {0}");
-        S("error.what", "CE QUI S'EST PASSÉ", "WHAT HAPPENED");
+        S("error.what", "Ce qui s'est passé", "What happened");
         S("error.log", "Journal détaillé : {0}", "Detailed log: {0}");
         S("refused.title", "Mise à jour annulée", "Update cancelled");
         S("refused.title.uninstall", "Désinstallation annulée", "Uninstall cancelled");
@@ -279,11 +277,11 @@ internal sealed class Loc : INotifyPropertyChanged
         S("err.blocked", "Installation impossible sur ce PC", "Rempart can't be installed on this PC");
 
         // ------------------------------------------------------------ Désinstallation
-        S("uninstall.eyebrow", "DÉSINSTALLATION", "UNINSTALL");
+        S("uninstall.eyebrow", "Désinstallation", "Uninstall");
         S("uninstall.title", "Désinstaller Rempart ?", "Uninstall Rempart?");
         S("uninstall.sub", "Rempart ne protégera plus ce PC. Windows Defender, lui, continue de vous protéger.",
             "Rempart will no longer protect this PC. Windows Defender keeps protecting you.");
-        S("uninstall.removes", "CE QUI SERA RETIRÉ", "WHAT WILL BE REMOVED");
+        S("uninstall.removes", "Ce qui sera retiré", "What will be removed");
         S("uninstall.r1", "Le programme et son service de protection", "The program and its protection service");
         S("uninstall.r2", "Les raccourcis et le démarrage automatique", "Shortcuts and automatic startup");
         S("uninstall.r3", "Les sites bloqués par le pare-feu de Rempart (fichier hosts)", "Sites blocked by Rempart's firewall (hosts file)");

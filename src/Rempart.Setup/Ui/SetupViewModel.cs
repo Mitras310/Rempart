@@ -196,8 +196,6 @@ internal sealed class SetupViewModel : ObservableObject, ISetupReporter
     /// <summary>La langue se choisit avant de lancer le travail.</summary>
     public bool ShowLanguage => !IsProgress;
 
-    public bool ShowLanguageNote => !Loc.IsFrench && !IsUninstallMode && (IsWelcome || IsOptions);
-
     public IReadOnlyList<NavItem> NavItems
     {
         get

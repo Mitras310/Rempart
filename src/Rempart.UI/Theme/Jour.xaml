@@ -1,0 +1,78 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Jour : la même citadelle en pierre claire. Fond sable tamisé, jamais de blanc pur : la page ne doit pas éblouir.
+         Nuit.xaml et Jour.xaml portent exactement les mêmes clés : ThemeManager remplace l'un par l'autre. -->
+
+    <!-- Fonds -->
+    <SolidColorBrush x:Key="Bg0Brush" Color="#FFCFCAC1" />
+    <SolidColorBrush x:Key="Bg1Brush" Color="#FFCFCAC1" />
+    <SolidColorBrush x:Key="CardBrush" Color="#FFDDD9D1" />
+    <SolidColorBrush x:Key="CardHoverBrush" Color="#FFE5E1DA" />
+    <SolidColorBrush x:Key="Card2Brush" Color="#FFD5D0C8" />
+    <SolidColorBrush x:Key="PopupBrush" Color="#FFEAE7E0" />
+    <SolidColorBrush x:Key="PopupHoverBrush" Color="#171B222E" />
+    <SolidColorBrush x:Key="OverlayBrush" Color="#8C222831" />
+
+    <!-- Traits -->
+    <SolidColorBrush x:Key="BorderBrush" Color="#1C1B222E" />
+    <SolidColorBrush x:Key="BorderStrongBrush" Color="#421B222E" />
+    <SolidColorBrush x:Key="PopupBorderBrush" Color="#331B222E" />
+
+    <!-- Textes -->
+    <SolidColorBrush x:Key="TextBrush" Color="#FF1B222E" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#FF3D4654" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#FF434B58" />
+    <SolidColorBrush x:Key="NavTextBrush" Color="#FF3D4654" />
+    <SolidColorBrush x:Key="NavIconBrush" Color="#FF434B58" />
+
+    <!-- Sens : orange = à décider, rouge = menace, bleu = information -->
+    <SolidColorBrush x:Key="WarningBrush" Color="#FF7C3A00" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#FF8C1A10" />
+    <SolidColorBrush x:Key="InfoBrush" Color="#FF254A7C" />
+    <SolidColorBrush x:Key="WarningSoftBrush" Color="#33D98432" />
+    <SolidColorBrush x:Key="DangerSoftBrush" Color="#24C23A2C" />
+    <SolidColorBrush x:Key="InfoSoftBrush" Color="#24406EA8" />
+    <SolidColorBrush x:Key="NeutralSoftBrush" Color="#171B222E" />
+    <SolidColorBrush x:Key="WarningLineBrush" Color="#8CB35C10" />
+    <SolidColorBrush x:Key="DangerLineBrush" Color="#80B32A1D" />
+    <SolidColorBrush x:Key="InfoLineBrush" Color="#66254A7C" />
+    <SolidColorBrush x:Key="DangerFillBrush" Color="#FFB32A1D" />
+    <SolidColorBrush x:Key="DangerFillHoverBrush" Color="#FF992117" />
+    <SolidColorBrush x:Key="OnDangerBrush" Color="#FFFFFFFF" />
+
+    <!-- Familles d'agents -->
+    <SolidColorBrush x:Key="ImmuneBrush" Color="#FF563B8C" />
+    <SolidColorBrush x:Key="ImmuneSoftBrush" Color="#1F563B8C" />
+    <SolidColorBrush x:Key="CleanerBrush" Color="#FF623C14" />
+    <SolidColorBrush x:Key="CleanerSoftBrush" Color="#1F70461A" />
+    <SolidColorBrush x:Key="GuardBrush" Color="#FF104A53" />
+    <SolidColorBrush x:Key="GuardSoftBrush" Color="#1F15555F" />
+
+    <!-- Commandes -->
+    <SolidColorBrush x:Key="NavHoverBrush" Color="#0F1B222E" />
+    <SolidColorBrush x:Key="NavSelectedBrush" Color="#1A1B222E" />
+    <SolidColorBrush x:Key="ButtonBrush" Color="#1A1B222E" />
+    <SolidColorBrush x:Key="ButtonHoverBrush" Color="#2B1B222E" />
+    <SolidColorBrush x:Key="ButtonPressedBrush" Color="#141B222E" />
+    <SolidColorBrush x:Key="InputBrush" Color="#59FFFFFF" />
+    <SolidColorBrush x:Key="InputHoverBrush" Color="#80FFFFFF" />
+    <SolidColorBrush x:Key="TrackBrush" Color="#401B222E" />
+    <SolidColorBrush x:Key="KnobBrush" Color="#FFF6F4F0" />
+    <SolidColorBrush x:Key="ScrollBrush" Color="#401B222E" />
+    <SolidColorBrush x:Key="ScrollHoverBrush" Color="#661B222E" />
+    <SolidColorBrush x:Key="RowHoverBrush" Color="#0F1B222E" />
+    <SolidColorBrush x:Key="RowSelectedBrush" Color="#1A1B222E" />
+
+    <!-- Courbes : bleu = reçu, orange = envoyé -->
+    <SolidColorBrush x:Key="ChartABrush" Color="#FF2B5E9E" />
+    <SolidColorBrush x:Key="ChartBBrush" Color="#FFA3470F" />
+
+    <!-- Couleur d'accent : remplacée au démarrage par celle de l'utilisateur (voir ThemeManager) -->
+    <SolidColorBrush x:Key="AccentBrush" Color="#FF1F3555" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#FF2B4770" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#241F3555" />
+    <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFFFF" />
+
+    <Color x:Key="ShadowColor">#FF3A3428</Color>
+</ResourceDictionary>

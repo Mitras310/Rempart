@@ -91,7 +91,7 @@ public sealed class MainViewModel : ObservableObject
         QuarantineAlertCommand = new AsyncCommand(p => ResolveAlertAsync(p, "quarantine"));
         ExcludeAlertCommand = new AsyncCommand(p => ResolveAlertAsync(p, "exclude"));
         IgnoreAlertCommand = new AsyncCommand(p => ResolveAlertAsync(p, "ignore"));
-        ThemeManager.ThemeChanged += RaiseStatusProperties;
+        ThemeManager.ThemeChanged += OnThemeChanged;
         InstallServiceCommand = new RelayCommand(InstallService);
         StartServiceCommand = new RelayCommand(StartService);
         RefreshServiceStateCommand = new RelayCommand(RefreshServiceInstalled);
@@ -163,6 +163,9 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public string ConnectionText => Loc.T(DemoMode ? "Mode démonstration" : IsConnected ? "Service connecté" : "Service arrêté");
+
+    /// <summary>À la suite de l'état, au bas de la barre latérale : « Protégé, service connecté ».</summary>
+    public string ConnectionLower => ConnectionText is { Length: > 1 } t ? char.ToLower(t[0], Loc.Culture) + t[1..] : "";
 
     public StatusSnapshot Status
     {
@@ -257,6 +260,7 @@ public sealed class MainViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsOnline));
         OnPropertyChanged(nameof(ConnectionText));
+        OnPropertyChanged(nameof(ConnectionLower));
         OnPropertyChanged(nameof(State));
         OnPropertyChanged(nameof(StateText));
         OnPropertyChanged(nameof(StateDetail));
@@ -680,6 +684,13 @@ public sealed class MainViewModel : ObservableObject
 
     public void AddActivity(ActivityEvent e)
     {
+        if (e.ShieldId is { Length: > 0 } shield && e.ThreatName is not null &&
+            e.Action is ActionTaken.Blocked or ActionTaken.Quarantined or ActionTaken.Terminated or ActionTaken.NetworkBlocked)
+        {
+            _shieldBlocks.RemoveAll(b => DateTime.UtcNow - b.Utc >= SituationWindow);
+            _shieldBlocks.Add((e.TimestampUtc, shield));
+        }
+
         if (ActivityPage.Paused && !DemoMode)
         {
             return;
@@ -773,6 +784,7 @@ public sealed class MainViewModel : ObservableObject
     private static readonly TimeSpan SituationWindow = TimeSpan.FromMinutes(15);
 
     private readonly List<(DateTime Utc, string Target, string? Family)> _recentBlocks = new();
+    private readonly List<(DateTime Utc, string Shield)> _shieldBlocks = new();
     private DispatcherTimer? _situationTimer;
     private DispatcherTimer? _threatsReload;
     private DateTime _threatsSeenUtc = DateTime.UtcNow;
@@ -780,6 +792,9 @@ public sealed class MainViewModel : ObservableObject
 
     public int RecentBlockedCount => _recentBlocks.Count(b => DateTime.UtcNow - b.Utc < SituationWindow);
     public int PendingCount => Alerts.Count;
+
+    /// <summary>Menaces arrêtées depuis moins d'un quart d'heure par ce bouclier (lumière de son bastion sur l'accueil).</summary>
+    public int RecentBlocksOf(string shieldId) => _shieldBlocks.Count(b => b.Shield == shieldId && DateTime.UtcNow - b.Utc < SituationWindow);
 
     /// <summary>Quelque chose à signaler sur le tableau de bord (une seule carte, quel que soit le nombre d'éléments).</summary>
     public bool HasSituation => PendingCount > 0 || RecentBlockedCount > 0;
@@ -888,20 +903,38 @@ public sealed class MainViewModel : ObservableObject
         ObservableObject.RefreshAll();
         Threats.ItemsView.Refresh(); // en-têtes « Aujourd'hui » / « Today » recalculés
         Quarantine.RowsView.Refresh();
-        if (CurrentPageKey != "settings")
+        RebuildPage();
+    }
+
+    /// <summary>Palette ou accent changés : les couleurs choisies par le code (état, gravité, tableaux, courbes) sont relues.</summary>
+    private void OnThemeChanged()
+    {
+        RaiseStatusProperties();
+        OnPropertyChanged(nameof(ToastSeverity));
+        RebuildPage();
+    }
+
+    /// <summary>
+    /// Vue recréée pour de bon (listes, choix de tri…) : la page est retirée, puis remise une fois la mise en page passée.
+    /// Remise aussitôt, WPF garderait l'ancienne vue. Paramètres reste en place : ses textes et ses couleurs suivent seuls et le
+    /// défilement est conservé.
+    /// </summary>
+    private void RebuildPage()
+    {
+        if (CurrentPageKey == "settings" || _currentPage is null)
         {
-            // Vue recréée pour de bon (listes, choix de tri…) : la page est retirée, puis remise une fois la mise en page passée.
-            // Remise aussitôt, WPF garderait l'ancienne vue. Paramètres reste en place : la retraduction suffit et le défilement est conservé.
-            var page = _currentPage;
-            CurrentPage = null!;
-            System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
-            {
-                if (_currentPage is null) // aucune navigation entre-temps
-                {
-                    CurrentPage = page;
-                }
-            }, System.Windows.Threading.DispatcherPriority.Loaded);
+            return;
         }
+
+        var page = _currentPage;
+        CurrentPage = null!;
+        System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+        {
+            if (_currentPage is null) // aucune navigation entre-temps
+            {
+                CurrentPage = page;
+            }
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private static DateTime Remember(string key)
@@ -961,10 +994,11 @@ public sealed class MainViewModel : ObservableObject
     }
 
     /// <summary>Démonstration et captures : simule une rafale de blocages.</summary>
-    internal void SimulateBlocks(params (string Target, string Family)[] blocks)
+    internal void SimulateBlocks(params (string Target, string Family, string Shield)[] blocks)
     {
-        foreach (var (target, family) in blocks)
+        foreach (var (target, family, shield) in blocks)
         {
+            _shieldBlocks.Add((DateTime.UtcNow, shield));
             RegisterBlock(target, family);
         }
     }

@@ -15,17 +15,7 @@ public sealed class NoticeView
     {
         Notice = n;
         string brush = n.Kind switch { NoticeKind.Blocked => "DangerBrush", NoticeKind.Info => "AccentBrush", _ => "WarningBrush" };
-        string soft = n.Kind switch { NoticeKind.Blocked => "DangerSoftBrush", NoticeKind.Info => "AccentSoftBrush", _ => "WarningSoftBrush" };
         SeverityBrush = (Brush)Application.Current.FindResource(brush);
-        SeveritySoftBrush = (Brush)Application.Current.FindResource(soft);
-
-        // Teinte douce venue du coin supérieur gauche, de la couleur de gravité : posée sur un calque de même rayon que la carte.
-        var c = SeverityBrush is SolidColorBrush solid ? solid.Color : Colors.Gray;
-        var tint = new RadialGradientBrush { Center = new Point(0, 0), GradientOrigin = new Point(0, 0), RadiusX = 0.95, RadiusY = 1.25 };
-        tint.GradientStops.Add(new GradientStop(Color.FromArgb(0x2E, c.R, c.G, c.B), 0));
-        tint.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, c.R, c.G, c.B), 1));
-        tint.Freeze();
-        TintBrush = tint;
     }
 
     public DesktopNotice Notice { get; }
@@ -41,8 +31,6 @@ public sealed class NoticeView
     public bool HasMeta => !string.IsNullOrEmpty(Family) || Notice.Score > 0;
     public string TimeText { get; } = DateTime.Now.ToString("HH:mm");
     public Brush SeverityBrush { get; }
-    public Brush SeveritySoftBrush { get; }
-    public Brush TintBrush { get; }
 
     /// <summary>Détail affiché seul (pas de ligne « ce que Rempart a fait » pour l'accueillir).</summary>
     public bool DetailAlone => string.IsNullOrEmpty(ActionText) && !string.IsNullOrEmpty(Detail);

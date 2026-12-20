@@ -21,19 +21,19 @@
                     <ColumnDefinition Width="44" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Border CornerRadius="7" Background="{StaticResource WarningSoftBrush}" Padding="0,2" VerticalAlignment="Top" HorizontalAlignment="Left" MinWidth="36">
-                    <TextBlock Text="{Binding Score, StringFormat='+{0}'}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}" HorizontalAlignment="Center" />
+                <Border CornerRadius="6" Background="{DynamicResource WarningSoftBrush}" Padding="0,2" VerticalAlignment="Top" HorizontalAlignment="Left" MinWidth="36">
+                    <TextBlock Text="{Binding Score, StringFormat='+{0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}" HorizontalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="{Binding Description}" FontSize="12.5" TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding Name}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,1,0,0" />
+                    <TextBlock Text="{Binding Description}" FontSize="13" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding Name}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,1,0,0" />
                 </StackPanel>
             </Grid>
         </DataTemplate>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="32,18,32,32">
+        <StackPanel Margin="32,40,32,32">
             <!-- ============================================== En-tête -->
             <Grid>
                 <StackPanel>
@@ -43,7 +43,7 @@
                 </StackPanel>
                 <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding ScanFileCommand}">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0" />
+                        <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="14" Margin="0,0,8,0" />
                         <TextBlock Text="Analyser un fichier…" />
                     </StackPanel>
                 </Button>
@@ -53,10 +53,10 @@
             <Border Margin="0,16,0,0" Padding="22,16">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource Card}">
-                        <Setter Property="Background" Value="{StaticResource HeroProtectedBrush}" />
+                        <Setter Property="Background" Value="{DynamicResource CardBrush}" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding FullOverdue}" Value="True">
-                                <Setter Property="Background" Value="{StaticResource HeroWarningBrush}" />
+                                <Setter Property="Background" Value="{DynamicResource CardBrush}" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -67,31 +67,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Border x:Name="HeroIcon" Width="56" Height="56" CornerRadius="17">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding FullOverdue}" Value="True">
-                                        <Setter Property="Background" Value="{StaticResource WarningSoftBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <TextBlock Text="&#xE721;" FontSize="24">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
-                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding FullOverdue}" Value="True">
-                                            <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Border>
-                    <StackPanel Grid.Column="1" Margin="18,0" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" Margin="0,0,18,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding HeroTitle}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding HeroText}" Style="{StaticResource Body}" Margin="0,4,0,0" TextWrapping="Wrap" />
                     </StackPanel>
@@ -117,47 +93,35 @@
                 <Button Style="{StaticResource TileButton}" Margin="7" Command="{Binding QuickScanCommand}">
                     <StackPanel>
                         <Grid>
-                            <Border Width="48" Height="48" CornerRadius="14" HorizontalAlignment="Left" Background="{DynamicResource AccentSoftBrush}">
-                                <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" FontSize="22" Foreground="{DynamicResource AccentBrush}" />
-                            </Border>
-                            <Border Style="{StaticResource Pill}" Background="{DynamicResource AccentSoftBrush}" HorizontalAlignment="Right" VerticalAlignment="Top">
-                                <TextBlock Text="≈ 1 min" Style="{StaticResource PillText}" Foreground="{DynamicResource AccentBrush}" />
-                            </Border>
+                            <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" FontSize="22" HorizontalAlignment="Left" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock Text="≈ 1 min" Style="{StaticResource Caption}" HorizontalAlignment="Right" VerticalAlignment="Top" />
                         </Grid>
                         <TextBlock Text="Analyse rapide" Style="{StaticResource CardTitle}" FontSize="16" Margin="0,16,0,6" />
                         <TextBlock Style="{StaticResource Body}" TextWrapping="Wrap"
                                    Text="Processus actifs, programmes au démarrage, tâches planifiées, services et dossiers à risque." />
-                        <TextBlock Text="Recommandée chaque jour" Foreground="{DynamicResource AccentBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,0" />
+                        <TextBlock Text="Recommandée chaque jour" Foreground="{DynamicResource TextBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,0" />
                     </StackPanel>
                 </Button>
                 <Button Style="{StaticResource TileButton}" Margin="7" Command="{Binding FullScanCommand}">
                     <StackPanel>
                         <Grid>
-                            <Border Width="48" Height="48" CornerRadius="14" HorizontalAlignment="Left" Background="{StaticResource InfoSoftBrush}">
-                                <TextBlock Text="&#xEA18;" Style="{StaticResource Icon}" FontSize="22" Foreground="{StaticResource InfoBrush}" />
-                            </Border>
-                            <Border Style="{StaticResource Pill}" Background="{StaticResource InfoSoftBrush}" HorizontalAlignment="Right" VerticalAlignment="Top">
-                                <TextBlock Text="approfondie" Style="{StaticResource PillText}" Foreground="{StaticResource InfoBrush}" />
-                            </Border>
+                            <TextBlock Text="&#xEA18;" Style="{StaticResource Icon}" FontSize="22" HorizontalAlignment="Left" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock Text="approfondie" Style="{StaticResource Caption}" HorizontalAlignment="Right" VerticalAlignment="Top" />
                         </Grid>
                         <TextBlock Text="Analyse complète" Style="{StaticResource CardTitle}" FontSize="16" Margin="0,16,0,6" />
                         <TextBlock Style="{StaticResource Body}" TextWrapping="Wrap" Text="Tous les fichiers à risque de tous les disques, archives comprises." />
-                        <TextBlock Text="Idéale une fois par semaine" Foreground="{StaticResource InfoBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,0" />
+                        <TextBlock Text="Idéale une fois par semaine" Foreground="{DynamicResource TextBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,0" />
                     </StackPanel>
                 </Button>
                 <Button Style="{StaticResource TileButton}" Margin="7" Command="{Binding CustomScanCommand}">
                     <StackPanel>
                         <Grid>
-                            <Border Width="48" Height="48" CornerRadius="14" HorizontalAlignment="Left" Background="{StaticResource WarningSoftBrush}">
-                                <TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" FontSize="22" Foreground="{StaticResource WarningBrush}" />
-                            </Border>
-                            <Border Style="{StaticResource Pill}" Background="{StaticResource WarningSoftBrush}" HorizontalAlignment="Right" VerticalAlignment="Top">
-                                <TextBlock Text="à la carte" Style="{StaticResource PillText}" Foreground="{StaticResource WarningBrush}" />
-                            </Border>
+                            <TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" FontSize="22" HorizontalAlignment="Left" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock Text="à la carte" Style="{StaticResource Caption}" HorizontalAlignment="Right" VerticalAlignment="Top" />
                         </Grid>
                         <TextBlock Text="Analyse personnalisée" Style="{StaticResource CardTitle}" FontSize="16" Margin="0,16,0,6" />
                         <TextBlock Style="{StaticResource Body}" TextWrapping="Wrap" Text="Un ou plusieurs dossiers : tous leurs fichiers sont examinés, quel que soit leur type." />
-                        <TextBlock Text="Choisir les dossiers…" Foreground="{StaticResource WarningBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,0" />
+                        <TextBlock Text="Choisir les dossiers…" Foreground="{DynamicResource TextBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,0" />
                     </StackPanel>
                 </Button>
             </UniformGrid>
@@ -184,7 +148,7 @@
                                     <Button Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Padding="12,8" ToolTip="{Binding Hint}"
                                             Command="{Binding DataContext.ZoneScanCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0" />
+                                            <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="14" Margin="0,0,8,0" />
                                             <TextBlock Text="{Binding Name}" />
                                         </StackPanel>
                                     </Button>
@@ -193,19 +157,19 @@
                         </ItemsControl>
                     </StackPanel>
                 </Border>
-                <Border Grid.Column="2" CornerRadius="16" Padding="18,14" BorderThickness="1.5" Background="{StaticResource Card2Brush}">
+                <Border Grid.Column="2" CornerRadius="8" Padding="18,14" BorderThickness="1.5" Background="Transparent">
                     <Border.BorderBrush>
                         <VisualBrush Stretch="None">
                             <VisualBrush.Visual>
-                                <Rectangle StrokeDashArray="5 4" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.5" RadiusX="16" RadiusY="16" Opacity="0.7"
+                                <Rectangle StrokeDashArray="5 4" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.5" RadiusX="8" RadiusY="8" Opacity="0.6"
                                            Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Border}}"
                                            Height="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=Border}}" />
                             </VisualBrush.Visual>
                         </VisualBrush>
                     </Border.BorderBrush>
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                        <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" FontSize="22" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" />
-                        <TextBlock Text="Glissez un fichier ou un dossier" FontWeight="SemiBold" FontSize="13" HorizontalAlignment="Center" Margin="0,8,0,2" />
+                        <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" FontSize="20" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Text="Glissez un fichier ou un dossier" FontWeight="SemiBold" FontSize="14" HorizontalAlignment="Center" Margin="0,8,0,2" />
                         <TextBlock Text="n'importe où sur cette page" Style="{StaticResource Caption}" HorizontalAlignment="Center" />
                     </StackPanel>
                 </Border>
@@ -220,40 +184,36 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Border Width="52" Height="52" CornerRadius="16" VerticalAlignment="Top"
-                            Background="{Binding SingleResult.Verdict, Converter={StaticResource VerdictBrush}, ConverterParameter=soft}">
-                        <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="22" Foreground="{Binding SingleResult.Verdict, Converter={StaticResource VerdictBrush}}" />
-                    </Border>
-                    <StackPanel Grid.Column="1" Margin="16,0,12,0">
+                    <StackPanel Grid.Column="1" Margin="0,0,12,0">
                         <TextBlock Text="{Binding SingleTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding SingleResult.Verdict, Converter={StaticResource VerdictBrush}}" />
-                        <TextBlock Text="{Binding SingleResult.Path, Converter={StaticResource FileName}}" Style="{StaticResource CardTitle}" FontSize="16.5" Margin="0,2,0,0" />
-                        <TextBlock Text="{Binding SingleResult.Path}" Style="{StaticResource Caption}" FontFamily="{StaticResource MonoFont}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding SingleResult.Path, Converter={StaticResource FileName}}" Style="{StaticResource CardTitle}" FontSize="16" Margin="0,2,0,0" />
+                        <TextBlock Text="{Binding SingleResult.Path}" Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap" />
                         <WrapPanel Margin="0,10,0,0">
-                            <Border Style="{StaticResource Pill}" Margin="0,0,8,6" Background="{StaticResource NeutralSoftBrush}">
-                                <TextBlock Style="{StaticResource PillText}" Foreground="{StaticResource TextSecondaryBrush}"><Run Text="Risque " /><Run Text="{Binding SingleResult.Score, Mode=OneWay}" /><Run Text="/100" /></TextBlock>
+                            <Border Style="{StaticResource Pill}" Margin="0,0,8,6" Background="{DynamicResource NeutralSoftBrush}">
+                                <TextBlock Style="{StaticResource PillText}" Foreground="{DynamicResource TextSecondaryBrush}"><Run Text="Risque " /><Run Text="{Binding SingleResult.Score, Mode=OneWay}" /><Run Text="/100" /></TextBlock>
                             </Border>
-                            <Border Style="{StaticResource Pill}" Margin="0,0,8,6" Background="{StaticResource NeutralSoftBrush}">
+                            <Border Style="{StaticResource Pill}" Margin="0,0,8,6" Background="{DynamicResource NeutralSoftBrush}">
                                 <TextBlock Style="{StaticResource PillText}" Foreground="{Binding SingleResult.Trust, Converter={StaticResource TrustBrush}}">
                                     <Run Text="{Binding SingleResult.Trust, Converter={StaticResource TrustText}, Mode=OneWay}" /> <Run Text="{Binding SingleResult.Signer, Mode=OneWay}" />
                                 </TextBlock>
                             </Border>
-                            <Border Style="{StaticResource Pill}" Margin="0,0,8,6" Background="{StaticResource NeutralSoftBrush}">
-                                <TextBlock Text="{Binding SingleResult.Size, Converter={StaticResource Bytes}}" Style="{StaticResource PillText}" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <Border Style="{StaticResource Pill}" Margin="0,0,8,6" Background="{DynamicResource NeutralSoftBrush}">
+                                <TextBlock Text="{Binding SingleResult.Size, Converter={StaticResource Bytes}}" Style="{StaticResource PillText}" Foreground="{DynamicResource TextSecondaryBrush}" />
                             </Border>
                         </WrapPanel>
                         <StackPanel Visibility="{Binding SingleIsThreat, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Margin="0,6,0,0" FontSize="13" TextWrapping="Wrap">
-                                <Run Text="{Binding SingleFamily, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource DangerBrush}" />
-                                <Run Text="·" Foreground="{StaticResource TextMutedBrush}" />
-                                <Run Text="{Binding SingleResult.ThreatName, Mode=OneWay}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Margin="0,6,0,0" FontSize="14" TextWrapping="Wrap">
+                                <Run Text="{Binding SingleFamily, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" />
+                                <Run Text="·" Foreground="{DynamicResource TextMutedBrush}" />
+                                <Run Text="{Binding SingleResult.ThreatName, Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                             </TextBlock>
                             <TextBlock Text="{Binding SingleExplanation}" Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,4,0,0" />
-                            <TextBlock Text="CE QUI A ÉTÉ RELEVÉ" Style="{StaticResource Label}" Visibility="{Binding SingleResult.Findings.Count, Converter={StaticResource CountToVis}}" />
+                            <TextBlock Text="Ce qui a été relevé" Style="{StaticResource Label}" Visibility="{Binding SingleResult.Findings.Count, Converter={StaticResource CountToVis}}" />
                             <ItemsControl ItemsSource="{Binding SingleResult.Findings}" ItemTemplate="{StaticResource FindingTemplate}" />
                             <WrapPanel Margin="0,10,0,0">
                                 <Button Style="{StaticResource DangerButton}" Margin="0,0,8,0" Command="{Binding QuarantineSingleCommand}">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0" />
+                                        <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="14" Margin="0,0,8,0" />
                                         <TextBlock Text="Isoler" />
                                     </StackPanel>
                                 </Button>
@@ -262,7 +222,7 @@
                         </StackPanel>
                     </StackPanel>
                     <Button Grid.Column="2" Style="{StaticResource GhostButton}" VerticalAlignment="Top" Command="{Binding CloseSingleResultCommand}">
-                        <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="11" />
+                        <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="12" />
                     </Button>
                 </Grid>
             </Border>
@@ -276,7 +236,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="{Binding PercentText}" FontSize="34" FontWeight="SemiBold" FontFamily="{StaticResource DisplayFont}" Foreground="{DynamicResource AccentBrush}"
+                        <TextBlock Text="{Binding PercentText}" FontSize="28" FontWeight="SemiBold" FontFamily="{StaticResource DisplayFont}" Foreground="{DynamicResource AccentBrush}"
                                    VerticalAlignment="Center" MinWidth="96" />
                         <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
                             <TextBlock Text="{Binding Title}" Style="{StaticResource SectionTitle}" />
@@ -304,7 +264,7 @@
                             <TextBlock Text="{Binding SpeedText}" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,0" />
                         </StackPanel>
                     </UniformGrid>
-                    <TextBlock Text="{Binding Progress.CurrentPath}" Style="{StaticResource Caption}" FontFamily="{StaticResource MonoFont}" Margin="0,14,0,0" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Progress.CurrentPath}" Style="{StaticResource Caption}" Margin="0,14,0,0" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
             </Border>
 
@@ -317,35 +277,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Grid Width="48" Height="48" VerticalAlignment="Top">
-                            <Ellipse>
-                                <Ellipse.Style>
-                                    <Style TargetType="Ellipse">
-                                        <Setter Property="Fill" Value="{StaticResource DangerSoftBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ResultCount}" Value="0">
-                                                <Setter Property="Fill" Value="{DynamicResource AccentSoftBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Ellipse.Style>
-                            </Ellipse>
-                            <TextBlock FontSize="20">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
-                                        <Setter Property="Text" Value="&#xEA18;" />
-                                        <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ResultCount}" Value="0">
-                                                <Setter Property="Text" Value="&#xE73E;" />
-                                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </Grid>
-                        <StackPanel Grid.Column="1" Margin="14,0,12,0" VerticalAlignment="Center">
+                        <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center">
                             <TextBlock Text="{Binding ResultTitle}" Style="{StaticResource SectionTitle}" />
                             <TextBlock Text="{Binding ResultText}" Style="{StaticResource Body}" Margin="0,3,0,0" TextWrapping="Wrap" />
                             <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0"><Run Text="{Binding Title, Mode=OneWay}" /> <Run Text="·" /> <Run Text="{Binding Progress.StartedUtc, Mode=OneWay, Converter={StaticResource TimeAgo}}" /></TextBlock>
@@ -353,7 +285,7 @@
                         <Button Grid.Column="2" Style="{StaticResource DangerButton}" VerticalAlignment="Center" Command="{Binding QuarantineAllMaliciousCommand}"
                                 Visibility="{Binding HasPendingMalicious, Converter={StaticResource BoolToVis}}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0" />
+                                <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="14" Margin="0,0,8,0" />
                                 <TextBlock Text="Isoler toutes les menaces" />
                             </StackPanel>
                         </Button>
@@ -398,14 +330,14 @@
                         </Grid>
 
                         <!-- Barre d'actions groupées -->
-                        <Border CornerRadius="12" Background="{StaticResource Card2Brush}" Padding="14,9" Margin="0,0,0,10"
+                        <Border CornerRadius="8" Background="{DynamicResource Card2Brush}" Padding="14,9" Margin="0,0,0,10"
                                 Visibility="{Binding SelectedCount, Converter={StaticResource CountToVis}}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock VerticalAlignment="Center" FontSize="13"><Run Text="{Binding SelectedCount, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" élément(s) coché(s)" Foreground="{StaticResource TextSecondaryBrush}" /></TextBlock>
+                                <TextBlock VerticalAlignment="Center" FontSize="14"><Run Text="{Binding SelectedCount, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" élément(s) coché(s)" Foreground="{DynamicResource TextSecondaryBrush}" /></TextBlock>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                                     <Button Style="{StaticResource SecondaryButton}" Content="Faire confiance" Margin="0,0,8,0" Command="{Binding TrustSelectedCommand}" />
                                     <Button Style="{StaticResource DangerButton}" Content="Isoler la sélection" Command="{Binding QuarantineSelectedCommand}" />
@@ -429,23 +361,22 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox Style="{StaticResource SelectBox}" IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding Pending}" VerticalAlignment="Center" />
-                                                <Grid Grid.Column="1" Width="38" Height="38" Margin="12,0,0,0">
-                                                    <Ellipse Fill="{Binding Verdict, Converter={StaticResource VerdictBrush}, ConverterParameter=soft}" />
-                                                    <TextBlock x:Name="Glyph" Text="&#xEA18;" Style="{StaticResource Icon}" FontSize="15" Foreground="{Binding Verdict, Converter={StaticResource VerdictBrush}}" />
+                                                <Grid Grid.Column="1" Width="20" Margin="12,0,0,0">
+                                                    <TextBlock x:Name="Glyph" Text="&#xEA18;" Style="{StaticResource Icon}" FontSize="16" Foreground="{Binding Verdict, Converter={StaticResource VerdictBrush}}" />
                                                 </Grid>
                                                 <StackPanel Grid.Column="2" Margin="12,0">
                                                     <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
                                                         <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="7,1" Background="{Binding Verdict, Converter={StaticResource VerdictBrush}, ConverterParameter=soft}">
-                                                            <TextBlock Text="{Binding Verdict, Converter={StaticResource VerdictText}}" Style="{StaticResource PillText}" FontSize="10.5"
+                                                            <TextBlock Text="{Binding Verdict, Converter={StaticResource VerdictText}}" Style="{StaticResource PillText}" FontSize="12"
                                                                        Foreground="{Binding Verdict, Converter={StaticResource VerdictBrush}}" />
                                                         </Border>
                                                     </StackPanel>
                                                     <TextBlock FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis">
-                                                        <Run Text="{Binding Family, Mode=OneWay}" FontWeight="SemiBold" Foreground="{Binding Verdict, Converter={StaticResource VerdictBrush}}" />
-                                                        <Run Text="{Binding ThreatName, Mode=OneWay}" Foreground="{StaticResource TextMutedBrush}" FontFamily="{StaticResource MonoFont}" FontSize="11" />
+                                                        <Run Text="{Binding Family, Mode=OneWay}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                        <Run Text="{Binding ThreatName, Mode=OneWay}" Foreground="{DynamicResource TextMutedBrush}" />
                                                     </TextBlock>
-                                                    <TextBlock Text="{Binding DisplayPath}" Style="{StaticResource Caption}" FontFamily="{StaticResource MonoFont}" Margin="0,2,0,0"
+                                                    <TextBlock Text="{Binding DisplayPath}" Style="{StaticResource Caption}" Margin="0,2,0,0"
                                                                TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayPath}" />
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
@@ -463,13 +394,13 @@
                                                     <StackPanel x:Name="Actions" Orientation="Horizontal">
                                                         <Button Style="{StaticResource SecondaryButton}" Content="Faire confiance" Padding="12,7" Margin="0,0,8,0"
                                                                 Command="{Binding DataContext.ExcludeResultCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" />
-                                                        <Button Style="{StaticResource SecondaryButton}" Content="Isoler" Padding="12,7" Foreground="{StaticResource DangerBrush}"
+                                                        <Button Style="{StaticResource SecondaryButton}" Content="Isoler" Padding="12,7" Foreground="{DynamicResource DangerBrush}"
                                                                 ToolTip="Chiffre le fichier et le retire de son emplacement (restaurable)."
                                                                 Command="{Binding DataContext.QuarantineResultCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" />
                                                     </StackPanel>
                                                 </StackPanel>
                                             </Grid>
-                                            <Border x:Name="Details" Margin="50,12,0,0" Padding="12,10" CornerRadius="10" Background="{StaticResource Card2Brush}" Visibility="Collapsed">
+                                            <Border x:Name="Details" Margin="50,12,0,0" Padding="12,10" CornerRadius="6" Background="{DynamicResource Card2Brush}" Visibility="Collapsed">
                                                 <StackPanel>
                                                     <TextBlock Text="{Binding Explanation}" Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,0,0,10" />
                                                     <ItemsControl ItemsSource="{Binding Findings}" ItemTemplate="{StaticResource FindingTemplate}" />

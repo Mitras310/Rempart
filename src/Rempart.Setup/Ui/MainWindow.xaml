@@ -29,7 +29,7 @@
                         <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="11" Foreground="{StaticResource AccentBrush}" />
                     </Grid>
                     <Grid Visibility="{Binding IsCurrent, Converter={StaticResource Vis}}">
-                        <Ellipse Fill="#1A2EE6A6" Stroke="{StaticResource AccentBrush}" StrokeThickness="1.5" />
+                        <Ellipse Fill="{StaticResource AccentSoftBrush}" Stroke="{StaticResource AccentBrush}" StrokeThickness="1.5" />
                         <TextBlock Text="{Binding Number}" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Grid>
@@ -71,7 +71,7 @@
                     <Border Width="10" Height="2" CornerRadius="1" Background="{StaticResource TextMutedBrush}"
                             Visibility="{Binding IsSkipped, Converter={StaticResource Vis}}" />
                     <Grid Width="18" Height="18" Visibility="{Binding IsRunning, Converter={StaticResource Vis}}">
-                        <Ellipse Stroke="#FF1F2A3A" StrokeThickness="2" />
+                        <Ellipse Stroke="{StaticResource TrackBrush}" StrokeThickness="2" />
                         <Path Data="M9,1 A8,8 0 0 1 17,9" Stroke="{StaticResource AccentBrush}" StrokeThickness="2"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" RenderTransformOrigin="0.5,0.5">
                             <Path.RenderTransform>
@@ -90,8 +90,8 @@
                         </Path>
                     </Grid>
                     <Grid Visibility="{Binding IsDone, Converter={StaticResource Vis}}">
-                        <Ellipse Fill="{StaticResource AccentGradient}" />
-                        <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="10" FontWeight="Bold" Foreground="#FF061018" />
+                        <Ellipse Fill="{StaticResource AccentBrush}" />
+                        <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource OnAccentBrush}" />
                     </Grid>
                     <Grid Visibility="{Binding IsFailed, Converter={StaticResource Vis}}">
                         <Ellipse Fill="{StaticResource DangerBrush}" />
@@ -134,7 +134,7 @@
                             <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsInfo}" Value="True">
-                                    <Setter Property="Background" Value="{StaticResource InfoSoftBrush}" />
+                                    <Setter Property="Background" Value="{StaticResource NeutralSoftBrush}" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding IsBad}" Value="True">
                                     <Setter Property="Background" Value="{StaticResource DangerSoftBrush}" />
@@ -150,7 +150,7 @@
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsInfo}" Value="True">
                                         <Setter Property="Text" Value="&#xE946;" />
-                                        <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
+                                        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding IsBad}" Value="True">
                                         <Setter Property="Text" Value="&#xE711;" />
@@ -184,46 +184,38 @@
             </Grid.ColumnDefinitions>
 
             <!-- ==================================================== Colonne de gauche : marque et guide -->
-            <Grid Background="{StaticResource SidebarBrush}">
-                <Rectangle Fill="{StaticResource SidebarGlow}" />
+            <Grid Background="{StaticResource Bg0Brush}" ClipToBounds="True">
+                <!-- La citadelle la nuit : son fond a exactement la couleur de la fenêtre, sans bord visible. -->
+                <Image Source="/Rempart.Setup;component/Assets/citadelle.jpg" Width="256" VerticalAlignment="Bottom" Margin="0,0,0,40"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
                 <Border HorizontalAlignment="Right" Width="1" Background="{StaticResource BorderBrush}" />
-                <Grid Margin="28,30,24,24">
+                <Grid Margin="28,30,24,20">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <StackPanel Orientation="Horizontal">
-                        <Grid x:Name="Logo" Width="40" Height="40" RenderTransformOrigin="0.5,0.5">
+                        <Grid x:Name="Logo" Width="30" Height="30" RenderTransformOrigin="0.5,0.5">
                             <Grid.RenderTransform>
                                 <ScaleTransform />
                             </Grid.RenderTransform>
                             <Viewbox>
                                 <Canvas Width="24" Height="24">
-                                    <Path Data="{StaticResource ShieldGeometry}" Fill="{StaticResource AccentGradient}" />
-                                    <Path Data="M8.2,12.1 L10.9,14.8 L15.9,9.4" Stroke="#FF061018" StrokeThickness="2.2"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    <Path Data="{StaticResource EmblemGeometry}" Fill="{StaticResource AccentBrush}" />
                                 </Canvas>
                             </Viewbox>
                         </Grid>
                         <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="Rempart" FontFamily="{StaticResource DisplayFont}" FontSize="21" FontWeight="SemiBold" />
-                            <TextBlock Text="{ui:Tr brand.tagline}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="Rempart" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding VersionLabel}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
                         </StackPanel>
                     </StackPanel>
 
-                    <Border Grid.Row="1" Style="{StaticResource Pill}" Margin="0,18,0,0" Background="#14FFFFFF">
-                        <TextBlock Style="{StaticResource PillText}" Text="{Binding VersionLabel}" />
-                    </Border>
+                    <ItemsControl Grid.Row="1" Margin="0,30,0,0" ItemsSource="{Binding NavItems}" ItemTemplate="{StaticResource NavTemplate}" />
 
-                    <ItemsControl Grid.Row="2" Margin="0,34,0,0" ItemsSource="{Binding NavItems}" ItemTemplate="{StaticResource NavTemplate}" />
-
-                    <StackPanel Grid.Row="3" Orientation="Horizontal">
-                        <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,8,0" />
-                        <TextBlock Style="{StaticResource Caption}" Text="{ui:Tr footer.local}" />
-                    </StackPanel>
+                    <TextBlock Grid.Row="2" Style="{StaticResource Caption}" Text="{ui:Tr footer.local}" />
                 </Grid>
             </Grid>
 
@@ -237,7 +229,7 @@
 
                 <!-- Barre de titre : langue, réduire, fermer -->
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,9,9,0">
-                    <Border CornerRadius="9" Background="#FF121823" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="3"
+                    <Border CornerRadius="6" Background="{StaticResource Card2Brush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="3"
                             Margin="0,0,10,0" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True"
                             Visibility="{Binding ShowLanguage, Converter={StaticResource Vis}}" ToolTip="{ui:Tr lang.label}">
                         <StackPanel Orientation="Horizontal">
@@ -263,11 +255,11 @@
                             <StackPanel x:Name="Features" Margin="0,24,0,0" Visibility="{Binding ShowFeatures, Converter={StaticResource Vis}}">
                                 <Grid Margin="0,0,0,16">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="50" />
+                                        <ColumnDefinition Width="40" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
-                                        <TextBlock Text="&#xEA18;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" />
+                                        <TextBlock Text="&#xEA18;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                     </Border>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr feature1.title}" />
@@ -276,11 +268,11 @@
                                 </Grid>
                                 <Grid Margin="0,0,0,16">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="50" />
+                                        <ColumnDefinition Width="40" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left" Background="{StaticResource InfoSoftBrush}">
-                                        <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" Foreground="{StaticResource InfoBrush}" />
+                                    <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
+                                        <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                     </Border>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr feature2.title}" />
@@ -289,11 +281,11 @@
                                 </Grid>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="50" />
+                                        <ColumnDefinition Width="40" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left" Background="#1FB38CFF">
-                                        <TextBlock Text="&#xE8FB;" Style="{StaticResource Icon}" Foreground="#FFB38CFF" />
+                                    <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
+                                        <TextBlock Text="&#xE8FB;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                     </Border>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr feature3.title}" />
@@ -315,9 +307,7 @@
                                             <TextBlock Text="{Binding InstalledVersionLabel}" FontFamily="{StaticResource DisplayFont}" FontSize="19"
                                                        FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
                                         </StackPanel>
-                                        <Border Grid.Column="1" Width="34" Height="34" CornerRadius="17" Background="{StaticResource AccentSoftBrush}" Margin="16,0">
-                                            <TextBlock Text="&#xE72A;" Style="{StaticResource Icon}" FontSize="14" Foreground="{StaticResource AccentBrush}" />
-                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="&#xE72A;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource TextMutedBrush}" Margin="20,0" />
                                         <StackPanel Grid.Column="2">
                                             <TextBlock Style="{StaticResource Caption}" Text="{ui:Tr welcome.to}" />
                                             <TextBlock Text="{Binding VersionLabel}" FontFamily="{StaticResource DisplayFont}" FontSize="19"
@@ -346,7 +336,7 @@
                                 <RadioButton Style="{StaticResource ChoiceTile}" GroupName="choice" IsChecked="{Binding ChooseRepair, Mode=TwoWay}">
                                     <StackPanel>
                                         <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
-                                            <TextBlock Text="&#xE90F;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" />
+                                            <TextBlock Text="&#xE90F;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                         </Border>
                                         <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr choice.repair.title}" Margin="0,12,0,0" />
                                         <TextBlock Style="{StaticResource Body}" Text="{ui:Tr choice.repair.text}" Margin="0,3,0,0" />
@@ -354,8 +344,8 @@
                                 </RadioButton>
                                 <RadioButton Grid.Column="2" Style="{StaticResource ChoiceTile}" GroupName="choice" IsChecked="{Binding ChooseUninstall, Mode=TwoWay}">
                                     <StackPanel>
-                                        <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left" Background="{StaticResource DangerSoftBrush}">
-                                            <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" Foreground="{StaticResource DangerBrush}" />
+                                        <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
+                                            <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                         </Border>
                                         <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr choice.uninstall.title}" Margin="0,12,0,0" />
                                         <TextBlock Style="{StaticResource Body}" Text="{ui:Tr choice.uninstall.text}" Margin="0,3,0,0" />
@@ -363,15 +353,13 @@
                                 </RadioButton>
                             </Grid>
 
-                            <Border Margin="0,22,0,0" CornerRadius="12" Background="{StaticResource WarningSoftBrush}" BorderBrush="#40FFB547" BorderThickness="1"
+                            <Border Margin="0,22,0,0" CornerRadius="8" Background="{StaticResource WarningSoftBrush}" BorderBrush="{StaticResource WarningLineBrush}" BorderThickness="1"
                                     Padding="18,14" Visibility="{Binding ShowNewer, Converter={StaticResource Vis}}">
                                 <CheckBox Style="{StaticResource CheckBox}" IsChecked="{Binding DowngradeConfirmed, Mode=TwoWay}" Content="{Binding DowngradeText}" />
                             </Border>
 
                             <TextBlock Style="{StaticResource SectionLabel}" Text="{ui:Tr checks.title}" Margin="0,24,0,10" />
                             <ItemsControl ItemsSource="{Binding Checks}" ItemTemplate="{StaticResource CheckTemplate}" />
-                            <TextBlock Style="{StaticResource Caption}" Text="{ui:Tr lang.note}" Margin="0,6,0,0"
-                                       Visibility="{Binding ShowLanguageNote, Converter={StaticResource Vis}}" />
                         </StackPanel>
                     </ScrollViewer>
 
@@ -425,7 +413,7 @@
                             </StackPanel>
                         </Border>
                         <TextBlock Grid.Row="2" Style="{StaticResource SectionLabel}" Text="{ui:Tr license.full}" />
-                        <Border Grid.Row="3" CornerRadius="12" Background="{StaticResource Card2Brush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <Border Grid.Row="3" CornerRadius="8" Background="{StaticResource Card2Brush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,12,10,12">
                                 <TextBlock Text="{Binding LicenseText}" FontFamily="{StaticResource MonoFont}" FontSize="11"
                                            Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" />
@@ -443,12 +431,12 @@
                             <Border Style="{StaticResource Card}" Margin="0,20,0,0">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="50" />
+                                        <ColumnDefinition Width="40" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left" Background="{StaticResource InfoSoftBrush}">
-                                        <TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" Foreground="{StaticResource InfoBrush}" />
+                                    <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
+                                        <TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                     </Border>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Text="{Binding InstallDir}" FontFamily="{StaticResource MonoFont}" FontSize="13" Foreground="{StaticResource TextBrush}" />
@@ -468,12 +456,12 @@
                                 <StackPanel>
                                     <Grid Margin="0,10">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="50" />
+                                            <ColumnDefinition Width="40" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
-                                            <TextBlock Text="&#xE71D;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" />
+                                            <TextBlock Text="&#xE71D;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr opt.startmenu.title}" FontSize="13.5" />
@@ -484,12 +472,12 @@
                                     <Border Style="{StaticResource Divider}" Margin="0" />
                                     <Grid Margin="0,10">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="50" />
+                                            <ColumnDefinition Width="40" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
-                                            <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" />
+                                            <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr opt.desktop.title}" FontSize="13.5" />
@@ -500,12 +488,12 @@
                                     <Border Style="{StaticResource Divider}" Margin="0" />
                                     <Grid Margin="0,10">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="50" />
+                                            <ColumnDefinition Width="40" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
-                                            <TextBlock Text="&#xE7E7;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" />
+                                            <TextBlock Text="&#xE7E7;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr opt.tray.title}" FontSize="13.5" />
@@ -517,12 +505,12 @@
                                         <Border Style="{StaticResource Divider}" Margin="0" />
                                         <Grid Margin="0,10">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="50" />
+                                                <ColumnDefinition Width="40" />
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left" Background="{StaticResource WarningSoftBrush}">
-                                                <TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" Foreground="{StaticResource WarningBrush}" />
+                                            <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
+                                                <TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                             </Border>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr opt.cfa.title}" FontSize="13.5" />
@@ -535,8 +523,6 @@
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
-                            <TextBlock Style="{StaticResource Caption}" Text="{ui:Tr lang.note}" Margin="0,12,0,0"
-                                       Visibility="{Binding ShowLanguageNote, Converter={StaticResource Vis}}" />
                         </StackPanel>
                     </ScrollViewer>
 
@@ -557,15 +543,15 @@
                         <ProgressBar x:Name="Bar" Style="{StaticResource Progress}" Margin="0,22,0,0" />
                         <TextBlock Style="{StaticResource Caption}" Text="{Binding Detail}" Margin="0,10,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
 
-                        <Border x:Name="MaintenanceCallout" Margin="0,16,0,0" CornerRadius="12" Background="{StaticResource WarningSoftBrush}"
-                                BorderBrush="#66FFB547" BorderThickness="1" Padding="16,14" Visibility="{Binding WaitingForUser, Converter={StaticResource Vis}}">
+                        <Border x:Name="MaintenanceCallout" Margin="0,16,0,0" CornerRadius="8" Background="{StaticResource WarningSoftBrush}"
+                                BorderBrush="{StaticResource WarningLineBrush}" BorderThickness="1" Padding="16,14" Visibility="{Binding WaitingForUser, Converter={StaticResource Vis}}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="50" />
+                                    <ColumnDefinition Width="40" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Grid Width="36" Height="36" HorizontalAlignment="Left" VerticalAlignment="Top">
-                                    <Border x:Name="Pulse" CornerRadius="10" Background="#40FFB547" RenderTransformOrigin="0.5,0.5">
+                                <Grid Width="28" Height="28" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                    <Border x:Name="Pulse" CornerRadius="6" Background="{StaticResource WarningLineBrush}" RenderTransformOrigin="0.5,0.5">
                                         <Border.RenderTransform>
                                             <ScaleTransform />
                                         </Border.RenderTransform>
@@ -600,27 +586,19 @@
 
                     <!-- ================================================ Terminé -->
                     <StackPanel x:Name="PageDone" VerticalAlignment="Center" Margin="0,0,0,10" Visibility="{Binding IsDone, Converter={StaticResource Vis}}">
-                        <Grid x:Name="DoneBadge" Width="96" Height="96" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                        <Grid x:Name="DoneBadge" Width="96" Height="72" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
                             <Grid.RenderTransform>
                                 <ScaleTransform />
                             </Grid.RenderTransform>
-                            <Ellipse>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush>
-                                        <GradientStop Color="#402EE6A6" Offset="0.55" />
-                                        <GradientStop Color="#002EE6A6" Offset="1" />
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-                            <Ellipse Width="66" Height="66" Fill="{StaticResource AccentGradient}"
+                            <Ellipse Width="66" Height="66" Fill="{StaticResource AccentBrush}"
                                      Visibility="{Binding IsUninstallMode, Converter={StaticResource Vis}, ConverterParameter=Invert}" />
-                            <Ellipse Width="66" Height="66" Fill="#FF1E2A3A" Stroke="{StaticResource AccentBrush}" StrokeThickness="1.5"
+                            <Ellipse Width="66" Height="66" Fill="{StaticResource CardBrush}" Stroke="{StaticResource AccentBrush}" StrokeThickness="1.5"
                                      Visibility="{Binding IsUninstallMode, Converter={StaticResource Vis}}" />
-                            <Path x:Name="DoneCheck" Data="M35,49 L44,58 L62,39" StrokeThickness="4.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                            <Path x:Name="DoneCheck" Data="M35,37 L44,46 L62,27" StrokeThickness="4.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                   StrokeLineJoin="Round" StrokeDashArray="9 9" StrokeDashOffset="0">
                                 <Path.Style>
                                     <Style TargetType="Path">
-                                        <Setter Property="Stroke" Value="#FF061018" />
+                                        <Setter Property="Stroke" Value="{StaticResource OnAccentBrush}" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsUninstallMode}" Value="True">
                                                 <Setter Property="Stroke" Value="{StaticResource AccentBrush}" />
@@ -673,7 +651,7 @@
                             <TextBlock Style="{StaticResource Body}" Text="{Binding UninstallDataText}" TextAlignment="Center" />
                         </Border>
 
-                        <Border Margin="0,14,0,0" CornerRadius="10" Background="{StaticResource WarningSoftBrush}" Padding="14,10"
+                        <Border Margin="0,14,0,0" CornerRadius="8" Background="{StaticResource WarningSoftBrush}" Padding="14,10"
                                 Visibility="{Binding ShowWarnings, Converter={StaticResource Vis}}">
                             <TextBlock Style="{StaticResource Body}" Text="{Binding Warnings}" Foreground="{StaticResource WarningBrush}" />
                         </Border>
@@ -684,14 +662,12 @@
                     <!-- ================================================ Erreur -->
                     <ScrollViewer x:Name="PageError" VerticalScrollBarVisibility="Auto" Visibility="{Binding IsError, Converter={StaticResource Vis}}">
                         <StackPanel Margin="0,0,10,12">
-                            <Grid Width="56" Height="56" HorizontalAlignment="Left">
+                            <Grid Width="36" Height="36" HorizontalAlignment="Left">
                                 <Grid Visibility="{Binding IsRefused, Converter={StaticResource Vis}, ConverterParameter=Invert}">
-                                    <Border CornerRadius="16" Background="{StaticResource DangerSoftBrush}" />
-                                    <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="24" Foreground="{StaticResource DangerBrush}" />
+                                    <TextBlock Text="&#xE783;" Style="{StaticResource Icon}" FontSize="32" Foreground="{StaticResource DangerBrush}" />
                                 </Grid>
                                 <Grid Visibility="{Binding IsRefused, Converter={StaticResource Vis}}">
-                                    <Border CornerRadius="16" Background="{StaticResource WarningSoftBrush}" />
-                                    <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="24" Foreground="{StaticResource WarningBrush}" />
+                                    <TextBlock Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="32" Foreground="{StaticResource WarningBrush}" />
                                 </Grid>
                             </Grid>
                             <TextBlock Style="{StaticResource Title}" Text="{Binding ErrorTitle}" Margin="0,18,0,0" />
@@ -734,7 +710,7 @@
                     <!-- ================================================ Désinstallation -->
                     <ScrollViewer x:Name="PageUninstall" VerticalScrollBarVisibility="Auto" Visibility="{Binding IsUninstallConfirm, Converter={StaticResource Vis}}">
                         <StackPanel Margin="0,0,10,12">
-                            <TextBlock Style="{StaticResource Eyebrow}" Text="{ui:Tr uninstall.eyebrow}" Foreground="{StaticResource DangerBrush}" />
+                            <TextBlock Style="{StaticResource Eyebrow}" Text="{ui:Tr uninstall.eyebrow}" />
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Title}" Text="{ui:Tr uninstall.title}" />
                                 <Border Style="{StaticResource Pill}" Margin="14,4,0,0">
@@ -784,12 +760,12 @@
                             <Border Style="{StaticResource Card}" Margin="0,12,0,0">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="50" />
+                                        <ColumnDefinition Width="40" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left" Background="#1FB38CFF">
-                                        <TextBlock Text="&#xE8F1;" Style="{StaticResource Icon}" Foreground="#FFB38CFF" />
+                                    <Border Style="{StaticResource IconBadge}" HorizontalAlignment="Left">
+                                        <TextBlock Text="&#xE8F1;" Style="{StaticResource Icon}" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" />
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock Style="{StaticResource Strong}" Text="{ui:Tr uninstall.keep.title}" FontSize="13.5" />
@@ -799,7 +775,7 @@
                                 </Grid>
                             </Border>
 
-                            <Border Margin="0,12,0,0" CornerRadius="10" Background="{StaticResource DangerSoftBrush}" BorderBrush="#40FF4D6A" BorderThickness="1"
+                            <Border Margin="0,12,0,0" CornerRadius="8" Background="{StaticResource DangerSoftBrush}" BorderBrush="{StaticResource DangerLineBrush}" BorderThickness="1"
                                     Padding="14,10" Visibility="{Binding ShowPurgeWarning, Converter={StaticResource Vis}}">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="14" Foreground="{StaticResource DangerBrush}" Margin="0,0,10,0" />
@@ -811,9 +787,8 @@
 
                     <!-- ================================================ Rien à désinstaller -->
                     <StackPanel x:Name="PageNotInstalled" VerticalAlignment="Center" Margin="0,0,0,30" Visibility="{Binding IsNotInstalled, Converter={StaticResource Vis}}">
-                        <Grid Width="56" Height="56" HorizontalAlignment="Left">
-                            <Border CornerRadius="16" Background="{StaticResource InfoSoftBrush}" />
-                            <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="24" Foreground="{StaticResource InfoBrush}" />
+                        <Grid Width="36" Height="36" HorizontalAlignment="Left">
+                            <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" FontSize="32" Foreground="{StaticResource TextSecondaryBrush}" />
                         </Grid>
                         <TextBlock Style="{StaticResource Title}" Text="{ui:Tr notinstalled.title}" Margin="0,18,0,0" />
                         <TextBlock Style="{StaticResource Subtitle}" Text="{Binding NotInstalledText}" />

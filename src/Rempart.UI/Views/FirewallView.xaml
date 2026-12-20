@@ -6,11 +6,9 @@
              xmlns:inf="clr-namespace:Rempart.UI.Infrastructure"
              x:Name="Root">
     <UserControl.Resources>
-        <Style x:Key="TabButton" TargetType="RadioButton" BasedOn="{StaticResource Segment}">
+        <Style x:Key="TabButton" TargetType="RadioButton" BasedOn="{StaticResource PageTab}">
             <Setter Property="GroupName" Value="FwTab" />
-            <Setter Property="Padding" Value="12,6" />
-            <Setter Property="FontSize" Value="12.5" />
-            <Setter Property="Margin" Value="0,0,5,5" />
+            <Setter Property="Margin" Value="0,0,20,4" />
         </Style>
         <Style x:Key="Label" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
             <Setter Property="Margin" Value="0,10,0,4" />
@@ -18,7 +16,7 @@
         <Style x:Key="Big" TargetType="TextBlock">
             <Setter Property="FontSize" Value="18" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         </Style>
         <DataTemplate x:Key="ChoiceText">
             <TextBlock Text="{Binding Text}" />
@@ -55,7 +53,7 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid Margin="32,18,32,20">
+    <Grid Margin="32,40,32,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -88,10 +86,10 @@
                 <RadioButton Style="{StaticResource TabButton}" Content="Consommation" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=usage, Mode=TwoWay}" />
                 <RadioButton Style="{StaticResource TabButton}" Content="Essai et sauvegarde" IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=test, Mode=TwoWay}" />
             </WrapPanel>
-            <Border Style="{StaticResource SubCard}" Padding="12,8" Margin="0,4,0,0" Background="{StaticResource WarningSoftBrush}" Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}">
-                <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}" />
+            <Border Style="{StaticResource SubCard}" Padding="12,8" Margin="0,4,0,0" Background="{DynamicResource WarningSoftBrush}" Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}" />
             </Border>
-            <TextBlock Text="{Binding Error}" Style="{StaticResource Caption}" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Visibility="{Binding Error, Converter={StaticResource NullToVis}}" />
+            <TextBlock Text="{Binding Error}" Style="{StaticResource Caption}" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" Visibility="{Binding Error, Converter={StaticResource NullToVis}}" />
         </StackPanel>
 
         <Grid Grid.Row="2">
@@ -102,24 +100,28 @@
                     <ItemsControl ItemsSource="{Binding Prompts}" Visibility="{Binding HasPrompts, Converter={StaticResource BoolToVis}}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Style="{StaticResource Card}" BorderBrush="{StaticResource WarningBrush}" Padding="16,12" Margin="0,0,0,10">
+                                <Border Style="{StaticResource Card}" BorderBrush="{DynamicResource WarningBrush}" Padding="16,12" Margin="0,0,0,10">
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <StackPanel Orientation="Horizontal">
-                                            <Image Source="{Binding Icon}" Width="30" Height="30" Margin="0,0,12,0" />
+                                            <Grid Width="30" Height="30" Margin="0,0,12,0">
+                                                <TextBlock x:Name="DefaultIcon" Text="&#xECAA;" FontFamily="{StaticResource IconFont}" FontSize="22" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextMutedBrush}" Visibility="Collapsed" />
+                                                <Image Source="{Binding Icon}" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            </Grid>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock FontSize="14">
                                                     <Run Text="{Binding Prompt.Name, Mode=OneWay}" FontWeight="SemiBold" />
-                                                    <Run Text="{Binding Question, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" />
+                                                    <Run Text="{Binding Question, Mode=OneWay}" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                 </TextBlock>
                                                 <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" MaxWidth="620" HorizontalAlignment="Left" ToolTip="{Binding Detail}" />
                                             </StackPanel>
                                         </StackPanel>
                                         <WrapPanel Grid.Row="1" Margin="0,10,0,0">
-                                            <Button Style="{StaticResource PrimaryButton}" Content="Autoriser" Padding="14,6" Margin="0,0,6,0" Command="{Binding AnswerCommand}" CommandParameter="allow" />
+                                            <Button Style="{StaticResource SecondaryButton}" Content="Autoriser" Padding="14,6" Margin="0,0,6,0" Command="{Binding AnswerCommand}" CommandParameter="allow" />
                                             <Button Style="{StaticResource SecondaryButton}" Content="Pendant 1 heure" Padding="14,6" Margin="0,0,6,0" Command="{Binding AnswerCommand}" CommandParameter="hour" />
                                             <Button Style="{StaticResource SecondaryButton}" Content="Réseau local seulement" Padding="14,6" Margin="0,0,6,0" Command="{Binding AnswerCommand}" CommandParameter="lan" />
                                             <Button Style="{StaticResource SecondaryButton}" Content="Cette adresse seulement" Padding="14,6" Margin="0,0,6,0" Command="{Binding AnswerCommand}" CommandParameter="address" />
@@ -128,6 +130,11 @@
                                         </WrapPanel>
                                     </Grid>
                                 </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+                                        <Setter TargetName="DefaultIcon" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -143,9 +150,9 @@
                                 <Grid Margin="0,0,0,8">
                                     <TextBlock Text="Trafic en direct" Style="{StaticResource CardTitle}" />
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="#338CED" VerticalAlignment="Center" />
+                                        <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{DynamicResource ChartABrush}" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding DownText, StringFormat='Reçu : {0}'}" Style="{StaticResource Caption}" Margin="6,0,14,0" />
-                                        <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="#E76624" VerticalAlignment="Center" />
+                                        <Rectangle Width="14" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{DynamicResource ChartBBrush}" VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding UpText, StringFormat='Envoyé : {0}'}" Style="{StaticResource Caption}" Margin="6,0,0,0" />
                                     </StackPanel>
                                 </Grid>
@@ -153,7 +160,7 @@
                             </StackPanel>
                             <StackPanel Grid.Column="1" Margin="24,0,0,0" VerticalAlignment="Center">
                                 <TextBlock Text="Aujourd'hui" Style="{StaticResource Caption}" />
-                                <TextBlock Text="{Binding TodayText}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,2,0,12" />
+                                <TextBlock Text="{Binding TodayText}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,2,0,12" />
                                 <TextBlock Text="Connexions ouvertes" Style="{StaticResource Caption}" />
                                 <TextBlock Text="{Binding ConnectionsText}" Style="{StaticResource Big}" Margin="0,0,0,10" />
                                 <TextBlock Text="Connexions refusées aujourd'hui" Style="{StaticResource Caption}" />
@@ -166,22 +173,20 @@
                     <!-- Défense active -->
                     <TextBlock Text="Défense active" Style="{StaticResource SectionTitle}" Margin="0,18,0,8" />
                     <UniformGrid Columns="3" Margin="0,0,-8,0">
-                        <Border Style="{StaticResource SubCard}" Padding="14,12" Margin="0,0,8,0">
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,8,0">
                             <StackPanel>
                                 <DockPanel>
                                     <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding GuardSecurity, Mode=TwoWay}" VerticalAlignment="Center" />
-                                    <Border Width="30" Height="30" CornerRadius="15" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,10,0">
-                                        <TextBlock Text="&#xE83D;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
+                                    <TextBlock Text="&#xE83D;" Style="{StaticResource Icon}" FontSize="18" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,10,0" />
                                     <TextBlock Text="Anti-sabotage" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 </DockPanel>
-                                <TextBlock Text="{Binding GuardText}" FontSize="13" TextWrapping="Wrap" Margin="0,10,0,4" />
+                                <TextBlock Text="{Binding GuardText}" FontSize="14" TextWrapping="Wrap" Margin="0,10,0,4" />
                                 <TextBlock Text="{Binding SabotagesText}" TextWrapping="Wrap">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding GuardAlert}" Value="True">
-                                                    <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -189,13 +194,11 @@
                                 </TextBlock>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource SubCard}" Padding="14,12" Margin="0,0,8,0">
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,8,0">
                             <StackPanel>
                                 <DockPanel>
                                     <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AutoBlockScanners, Mode=TwoWay}" VerticalAlignment="Center" />
-                                    <Border Width="30" Height="30" CornerRadius="15" Background="{DynamicResource DangerSoftBrush}" Margin="0,0,10,0">
-                                        <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{StaticResource DangerBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
+                                    <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="18" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,10,0" />
                                     <TextBlock Text="Balayages de ports" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 </DockPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -205,13 +208,11 @@
                                 <TextBlock Text="{Binding ScannersCaption}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource SubCard}" Padding="14,12" Margin="0,0,8,0">
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,8,0">
                             <StackPanel>
                                 <DockPanel>
                                     <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding DetailedJournal, Mode=TwoWay}" VerticalAlignment="Center" />
-                                    <Border Width="30" Height="30" CornerRadius="15" Background="{DynamicResource InfoSoftBrush}" Margin="0,0,10,0">
-                                        <TextBlock Text="&#xE9D9;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{StaticResource InfoBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
+                                    <TextBlock Text="&#xE9D9;" Style="{StaticResource Icon}" FontSize="18" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,10,0" />
                                     <TextBlock Text="Journal détaillé" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 </DockPanel>
                                 <TextBlock Text="{Binding JournalStateText}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,10,0,6" />
@@ -240,16 +241,16 @@
                                 <Button Command="{Binding DataContext.ModeCommand, ElementName=Root}" CommandParameter="{Binding}" Cursor="Hand" Margin="0,0,8,0">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">
-                                            <Border x:Name="Bd" CornerRadius="12" Background="{StaticResource CardBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="14,12" MinHeight="138">
+                                            <Border x:Name="Bd" CornerRadius="8" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="14,12" MinHeight="138">
                                                 <StackPanel>
-                                                    <TextBlock x:Name="G" Text="{Binding Glyph}" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextBrush}" Margin="0,8,0,4" TextWrapping="Wrap" />
-                                                    <TextBlock Text="{Binding Text}" Style="{StaticResource Caption}" FontSize="11.5" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="G" Text="{Binding Glyph}" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextBrush}" Margin="0,8,0,4" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding Text}" Style="{StaticResource Caption}" FontSize="12" TextWrapping="Wrap" />
                                                 </StackPanel>
                                             </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHoverBrush}" />
+                                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardHoverBrush}" />
                                                 </Trigger>
                                                 <DataTrigger Binding="{Binding Active}" Value="True">
                                                     <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
@@ -274,13 +275,13 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Style="{StaticResource SubCard}" Padding="13,11" Margin="0,0,8,0">
+                                <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,8,0">
                                     <DockPanel>
                                         <Button DockPanel.Dock="Bottom" Style="{StaticResource SecondaryButton}" Content="Appliquer" Padding="12,5" HorizontalAlignment="Left" Margin="0,10,0,0"
                                                 Command="{Binding DataContext.PresetCommand, ElementName=Root}" CommandParameter="{Binding}" />
                                         <StackPanel>
                                             <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
-                                            <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                            <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -396,11 +397,11 @@
                                 </Button>
                                 <Image Source="{Binding App.Icon}" Width="30" Height="30" Margin="0,0,10,0" />
                                 <StackPanel>
-                                    <TextBlock Text="{Binding App.Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding App.Name}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{Binding App.Detail}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding App.Detail}" />
                                 </StackPanel>
                             </DockPanel>
-                            <TextBlock Text="{Binding App.Path}" Style="{StaticResource Caption}" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
+                            <TextBlock Text="{Binding App.Path}" Style="{StaticResource Caption}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
                             <TextBlock Text="{Binding App.Traffic}" FontSize="12" Margin="0,8,0,0" />
 
                             <TextBlock Text="Ce programme a le droit de…" Style="{StaticResource Label}" />
@@ -471,7 +472,7 @@
                         </WrapPanel>
                     </StackPanel>
                     <Grid>
-                        <TextBlock Text="Aucune règle pour l'instant." Style="{StaticResource Body}" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,60,0,0"
+                        <TextBlock Text="Aucune règle pour l'instant." Style="{StaticResource Body}" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,60,0,0"
                                    Visibility="{Binding Rules.Count, Converter={StaticResource EqVis}, ConverterParameter=0}" />
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <ItemsControl ItemsSource="{Binding Rules}" Margin="0,0,10,0">
@@ -487,8 +488,8 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Text="{Binding Position}" Style="{StaticResource Caption}" VerticalAlignment="Center" />
-                                                <Border x:Name="Pill" Grid.Column="1" Style="{StaticResource Pill}" Background="{StaticResource DangerSoftBrush}" VerticalAlignment="Center" MinWidth="76">
-                                                    <TextBlock x:Name="PillText" Text="{Binding ActionText}" Style="{StaticResource PillText}" Foreground="{StaticResource DangerBrush}" HorizontalAlignment="Center" />
+                                                <Border x:Name="Pill" Grid.Column="1" Style="{StaticResource Pill}" Background="{DynamicResource DangerSoftBrush}" VerticalAlignment="Center" MinWidth="76">
+                                                    <TextBlock x:Name="PillText" Text="{Binding ActionText}" Style="{StaticResource PillText}" Foreground="{DynamicResource DangerBrush}" HorizontalAlignment="Center" />
                                                 </Border>
                                                 <StackPanel Grid.Column="2" Margin="14,0" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding Rule.Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -497,19 +498,19 @@
                                                 <TextBlock Grid.Column="3" Text="{Binding HitsText}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,12,0" />
                                                 <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <Button Style="{StaticResource GhostButton}" Padding="6" ToolTip="Monter" Command="{Binding DataContext.UpRuleCommand, ElementName=Root}" CommandParameter="{Binding}">
-                                                        <TextBlock Text="&#xE70E;" Style="{StaticResource Icon}" FontSize="11" />
+                                                        <TextBlock Text="&#xE70E;" Style="{StaticResource Icon}" FontSize="12" />
                                                     </Button>
                                                     <Button Style="{StaticResource GhostButton}" Padding="6" ToolTip="Descendre" Command="{Binding DataContext.DownRuleCommand, ElementName=Root}" CommandParameter="{Binding}">
-                                                        <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="11" />
+                                                        <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="12" />
                                                     </Button>
                                                     <Button Style="{StaticResource GhostButton}" Padding="6" ToolTip="Modifier" Command="{Binding DataContext.EditRuleCommand, ElementName=Root}" CommandParameter="{Binding}">
-                                                        <TextBlock Text="&#xE70F;" Style="{StaticResource Icon}" FontSize="13" />
+                                                        <TextBlock Text="&#xE70F;" Style="{StaticResource Icon}" FontSize="14" />
                                                     </Button>
                                                     <Button Style="{StaticResource GhostButton}" Padding="6" ToolTip="Dupliquer" Command="{Binding DataContext.CopyRuleCommand, ElementName=Root}" CommandParameter="{Binding}">
-                                                        <TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" FontSize="13" />
+                                                        <TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" FontSize="14" />
                                                     </Button>
                                                     <Button Style="{StaticResource GhostButton}" Padding="6" ToolTip="Supprimer" Command="{Binding DataContext.DeleteRuleCommand, ElementName=Root}" CommandParameter="{Binding}">
-                                                        <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="13" />
+                                                        <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="14" />
                                                     </Button>
                                                     <ToggleButton Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled, Mode=TwoWay}" Margin="10,0,0,0" />
                                                 </StackPanel>
@@ -617,13 +618,13 @@
                                         <DockPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Button Style="{StaticResource GhostButton}" Padding="6" ToolTip="Modifier" Command="{Binding DataContext.EditListCommand, ElementName=Root}" CommandParameter="{Binding}">
-                                                    <TextBlock Text="&#xE70F;" Style="{StaticResource Icon}" FontSize="13" />
+                                                    <TextBlock Text="&#xE70F;" Style="{StaticResource Icon}" FontSize="14" />
                                                 </Button>
                                                 <Button Style="{StaticResource GhostButton}" Padding="6" ToolTip="Exporter" Command="{Binding DataContext.ExportListCommand, ElementName=Root}" CommandParameter="{Binding}">
-                                                    <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="13" />
+                                                    <TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="14" />
                                                 </Button>
                                                 <Button Style="{StaticResource GhostButton}" Padding="6" ToolTip="Supprimer" Command="{Binding DataContext.DeleteListCommand, ElementName=Root}" CommandParameter="{Binding}">
-                                                    <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="13" />
+                                                    <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="14" />
                                                 </Button>
                                                 <ToggleButton Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled, Mode=TwoWay}" Margin="10,0,0,0" />
                                             </StackPanel>
@@ -646,7 +647,7 @@
                             <TextBox Style="{StaticResource Input}" Text="{Binding ListName, UpdateSourceTrigger=PropertyChanged}" />
                             <TextBlock Text="Sens" Style="{StaticResource Label}" />
                             <ComboBox Style="{StaticResource Combo}" ItemsSource="{Binding ListDirections}" ItemTemplate="{StaticResource ChoiceText}" SelectedValuePath="Value" SelectedValue="{Binding ListDirection, Mode=TwoWay}" />
-                            <TextBlock Text="Une adresse, une plage ou un réseau par ligne (# = commentaire)" Style="{StaticResource Label}" />
+                            <TextBlock Text="Une adresse, une plage ou un réseau par ligne (# = commentaire)" Style="{StaticResource Label}" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,14,0,0">
                             <Button Style="{StaticResource PrimaryButton}" Content="Enregistrer" Command="{Binding SaveListCommand}" Padding="16,8" />
@@ -683,7 +684,7 @@
                                 <DataTemplate>
                                     <DockPanel Margin="0,0,8,4">
                                         <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Débloquer" Command="{Binding DataContext.RemoveSiteCommand, ElementName=Root}" CommandParameter="{Binding}" />
-                                        <TextBlock Text="{Binding}" FontFamily="{StaticResource MonoFont}" FontSize="12.5" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding}" FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalAlignment="Center" />
                                     </DockPanel>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
@@ -700,7 +701,7 @@
                         <RadioButton Style="{StaticResource Segment}" GroupName="UsageDays" Content="7 jours" IsChecked="{Binding UsageDays, Converter={StaticResource EqBool}, ConverterParameter=7, Mode=TwoWay}" />
                         <RadioButton Style="{StaticResource Segment}" GroupName="UsageDays" Content="30 jours" IsChecked="{Binding UsageDays, Converter={StaticResource EqBool}, ConverterParameter=30, Mode=TwoWay}" Margin="0" />
                     </StackPanel>
-                    <TextBlock Text="{Binding UsageTotal}" Style="{StaticResource Big}" FontSize="15" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding UsageTotal}" Style="{StaticResource Big}" FontSize="16" VerticalAlignment="Center" />
                 </DockPanel>
                 <views:TableGrid DataContext="{Binding Usage}" EmptyText="Rien de mesuré sur cette période." />
             </DockPanel>

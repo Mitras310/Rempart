@@ -16,8 +16,6 @@ public sealed class LiveChart : FrameworkElement
     public static readonly DependencyProperty ValuesProperty = Register(nameof(Values), typeof(IReadOnlyList<double>), null);
     public static readonly DependencyProperty Values2Property = Register(nameof(Values2), typeof(IReadOnlyList<double>), null);
     public static readonly DependencyProperty MaximumProperty = Register(nameof(Maximum), typeof(double), 0d);
-    public static readonly DependencyProperty StrokeProperty = Register(nameof(Stroke), typeof(Color), Color.FromRgb(0x33, 0x8C, 0xED));
-    public static readonly DependencyProperty Stroke2Property = Register(nameof(Stroke2), typeof(Color), Color.FromRgb(0xE7, 0x66, 0x24));
     public static readonly DependencyProperty UnitProperty = Register(nameof(Unit), typeof(string), "%");
     public static readonly DependencyProperty PointsProperty = Register(nameof(Points), typeof(int), 60);
     public static readonly DependencyProperty CompactProperty = Register(nameof(Compact), typeof(bool), false);
@@ -35,8 +33,10 @@ public sealed class LiveChart : FrameworkElement
 
     /// <summary>Haut de l'échelle (0 = automatique).</summary>
     public double Maximum { get => (double)GetValue(MaximumProperty); set => SetValue(MaximumProperty, value); }
-    public Color Stroke { get => (Color)GetValue(StrokeProperty); set => SetValue(StrokeProperty, value); }
-    public Color Stroke2 { get => (Color)GetValue(Stroke2Property); set => SetValue(Stroke2Property, value); }
+
+    /// <summary>Couleurs des deux courbes, lues dans la palette affichée (Jour ou Nuit).</summary>
+    private static Color Stroke => Res.Color("ChartABrush");
+    private static Color Stroke2 => Res.Color("ChartBBrush");
 
     /// <summary>« % », « o/s » (débit) ou « o » (taille).</summary>
     public string Unit { get => (string)GetValue(UnitProperty); set => SetValue(UnitProperty, value); }
@@ -87,8 +87,8 @@ public sealed class LiveChart : FrameworkElement
         double max = Maximum > 0 ? Maximum : Nice(peak);
         // Les deux repères de temps ont leur propre bande, sous les courbes : une courbe proche de zéro ne les barre plus.
         double plot = Compact ? h : Math.Max(4, h - 24);
-        dc.DrawRoundedRectangle(Res.Brush("Card2Brush"), null, new Rect(0, 0, w, h), Compact ? 6 : 10, Compact ? 6 : 10);
-        dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h), Compact ? 6 : 10, Compact ? 6 : 10));
+        dc.DrawRoundedRectangle(Res.Brush("Card2Brush"), null, new Rect(0, 0, w, h), 6, 6);
+        dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h), 6, 6));
 
         var grid = new Pen(Res.Brush("BorderBrush"), 1);
         grid.Freeze();
@@ -106,10 +106,10 @@ public sealed class LiveChart : FrameworkElement
 
         if (!Compact)
         {
-            dc.DrawText(Text(Format(max, Unit), 11, "TextMutedBrush"), new Point(10, 6));
-            var left = Text(Duration(Points * Seconds), 11, "TextMutedBrush");
+            dc.DrawText(Text(Format(max, Unit), 12, "TextMutedBrush"), new Point(10, 6));
+            var left = Text(Duration(Points * Seconds), 12, "TextMutedBrush");
             dc.DrawText(left, new Point(10, h - left.Height - 5));
-            var right = Text(Loc.T("maintenant"), 11, "TextMutedBrush");
+            var right = Text(Loc.T("maintenant"), 12, "TextMutedBrush");
             dc.DrawText(right, new Point(w - right.Width - 10, h - right.Height - 5));
             if (_hover >= 0 && a.Count > 0)
             {
@@ -142,19 +142,19 @@ public sealed class LiveChart : FrameworkElement
 
         var lines = new List<(Color? Key, FormattedText Value, FormattedText Label)>
         {
-            (Stroke, Text(Format(a[index], Unit), 12.5, "TextBrush", true), Text(Loc.T(NameA), 11.5, "TextSecondaryBrush"))
+            (Stroke, Text(Format(a[index], Unit), 13, "TextBrush", true), Text(Loc.T(NameA), 12, "TextSecondaryBrush"))
         };
         if (hasB)
         {
-            lines.Add((Stroke2, Text(Format(b[indexB], Unit), 12.5, "TextBrush", true), Text(Loc.T(NameB), 11.5, "TextSecondaryBrush")));
+            lines.Add((Stroke2, Text(Format(b[indexB], Unit), 13, "TextBrush", true), Text(Loc.T(NameB), 12, "TextSecondaryBrush")));
         }
 
-        var when = Text(fromEnd == 0 ? Loc.T("maintenant") : Loc.F("il y a {0}", Duration(fromEnd * Seconds)), 11, "TextMutedBrush");
+        var when = Text(fromEnd == 0 ? Loc.T("maintenant") : Loc.F("il y a {0}", Duration(fromEnd * Seconds)), 12, "TextMutedBrush");
         double width = Math.Max(when.Width, lines.Max(l => 18 + l.Value.Width + 8 + l.Label.Width)) + 20;
         double height = 14 + when.Height + lines.Count * 19;
         double left = x + 12 + width > w ? x - 12 - width : x + 12;
         var box = new Rect(Math.Max(2, left), 8, width, height);
-        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(0x1A, 0x22, 0x30)), new Pen(Res.Brush("BorderStrongBrush"), 1), box, 8, 8);
+        dc.DrawRoundedRectangle(Res.Brush("PopupBrush"), new Pen(Res.Brush("PopupBorderBrush"), 1), box, 6, 6);
         dc.DrawText(when, new Point(box.X + 10, box.Y + 6));
         double y = box.Y + 8 + when.Height;
         foreach (var (key, value, label) in lines)

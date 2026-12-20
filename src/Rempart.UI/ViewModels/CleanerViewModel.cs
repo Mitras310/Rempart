@@ -27,12 +27,6 @@ namespace Rempart.UI.ViewModels;
 /// <summary>Une application installée : sa vraie icône (ou un repère sobre s'il n'en existe aucune), sa famille, sa signature, sa désinstallation.</summary>
 public sealed class AppRow : ObservableObject
 {
-    private static readonly Color[] Palette =
-    {
-        Color.FromRgb(0x2E, 0xE6, 0xA6), Color.FromRgb(0x4D, 0xA3, 0xFF), Color.FromRgb(0xB3, 0x8C, 0xFF), Color.FromRgb(0xFF, 0xA9, 0x4D),
-        Color.FromRgb(0xFF, 0x6B, 0x9A), Color.FromRgb(0x5F, 0xD4, 0xE8), Color.FromRgb(0xE8, 0xD4, 0x5F), Color.FromRgb(0x9A, 0xE8, 0x5F)
-    };
-
     private static readonly HashSet<string> Small = new(StringComparer.OrdinalIgnoreCase) { "de", "du", "des", "la", "le", "les", "et", "of", "the", "and", "for", "d", "l", "a" };
 
     private readonly Action<AppRow, string>? _notify;
@@ -55,10 +49,6 @@ public sealed class AppRow : ObservableObject
             1 => words[0][..Math.Min(2, words[0].Length)].ToUpperInvariant(),
             _ => $"{char.ToUpperInvariant(words[0][0])}{char.ToUpperInvariant(words[1][0])}"
         };
-        int hash = app.Name.Aggregate(17, (h, c) => unchecked(h * 31 + char.ToLowerInvariant(c)));
-        var color = Palette[Math.Abs(hash % Palette.Length)];
-        MonoFg = Freeze(new SolidColorBrush(color));
-        MonoBg = Freeze(new SolidColorBrush(Color.FromArgb(0x26, color.R, color.G, color.B)));
 
         if (loadIconNow)
         {
@@ -76,19 +66,11 @@ public sealed class AppRow : ObservableObject
         }
     }
 
-    private static Brush Freeze(Brush b)
-    {
-        b.Freeze();
-        return b;
-    }
-
     public InstalledApp App { get; }
     public string Id => App.Id;
     public string Name => App.Name;
     public string Publisher => App.Publisher;
     public string Monogram { get; }
-    public Brush MonoFg { get; }
-    public Brush MonoBg { get; }
 
     public ImageSource? Icon
     {

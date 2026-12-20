@@ -208,7 +208,7 @@ internal static class Snapshot
         using (var dc = visual.RenderOpen())
         {
             var bounds = new Rect(0, 0, root.ActualWidth, root.ActualHeight);
-            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x09, 0x0C, 0x12)), null, bounds);
+            dc.DrawRectangle(window.Background, null, bounds);
             dc.DrawRectangle(new VisualBrush(root) { Viewbox = bounds, ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.None }, null, bounds);
         }
 

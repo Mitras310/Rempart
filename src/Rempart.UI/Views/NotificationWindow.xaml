@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         ShowInTaskbar="False" Topmost="True" ShowActivated="False" SizeToContent="Height" Width="412"
-        FontFamily="{StaticResource TextFont}" FontSize="13" Foreground="{StaticResource TextBrush}"
+        FontFamily="{StaticResource TextFont}" FontSize="14" Foreground="{DynamicResource TextBrush}"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
         <!-- Boutons de même largeur, alignés en bas de la carte -->
@@ -21,19 +21,10 @@
             <TranslateTransform x:Name="Slide" X="36" />
         </Grid.RenderTransform>
 
-        <Border CornerRadius="14" Background="#FF141A24">
+        <Border CornerRadius="8" Background="{DynamicResource PopupBrush}" BorderBrush="{DynamicResource PopupBorderBrush}" BorderThickness="1">
             <Border.Effect>
-                <DropShadowEffect BlurRadius="28" ShadowDepth="6" Direction="270" Opacity="0.55" Color="Black" />
+                <DropShadowEffect BlurRadius="28" ShadowDepth="6" Direction="270" Opacity="0.45" Color="{DynamicResource ShadowColor}" />
             </Border.Effect>
-        </Border>
-        <Border CornerRadius="14" Background="{Binding TintBrush}" />
-        <Border CornerRadius="14" BorderThickness="1">
-            <Border.BorderBrush>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#FF364154" Offset="0" />
-                    <GradientStop Color="#FF222B39" Offset="1" />
-                </LinearGradientBrush>
-            </Border.BorderBrush>
         </Border>
 
         <StackPanel Margin="16,10,10,16">
@@ -45,20 +36,15 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Viewbox Width="14" Height="14" VerticalAlignment="Center">
-                    <Canvas Width="24" Height="24">
-                        <Path Data="M12,1.6 L20.4,4.8 L20.4,11.2 C20.4,16.6 16.8,20.6 12,22.4 C7.2,20.6 3.6,16.6 3.6,11.2 L3.6,4.8 Z"
-                              Fill="{DynamicResource AccentGradient}" />
-                        <Path Data="M8.2,12.1 L10.9,14.8 L15.9,9.4" Stroke="#FF061018" StrokeThickness="2.6"
-                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
-                    </Canvas>
+                    <Path Data="{StaticResource EmblemGeometry}" Fill="{DynamicResource TextBrush}" />
                 </Viewbox>
-                <TextBlock Grid.Column="1" Margin="7,0,0,0" VerticalAlignment="Center" FontSize="11.5">
-                    <Run Text="Rempart" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
-                    <Run Text=" · " Foreground="{StaticResource TextMutedBrush}" />
-                    <Run Text="{Binding TimeText, Mode=OneWay}" Foreground="{StaticResource TextMutedBrush}" />
+                <TextBlock Grid.Column="1" Margin="7,0,0,0" VerticalAlignment="Center" FontSize="12">
+                    <Run Text="Rempart" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <Run Text=" · " Foreground="{DynamicResource TextMutedBrush}" />
+                    <Run Text="{Binding TimeText, Mode=OneWay}" Foreground="{DynamicResource TextMutedBrush}" />
                 </TextBlock>
                 <Button Grid.Column="2" Style="{StaticResource GhostButton}" Width="28" Height="28" Padding="0" Click="Close_Click" ToolTip="Fermer"
-                        Foreground="{StaticResource TextMutedBrush}">
+                        Foreground="{DynamicResource TextMutedBrush}">
                     <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="10" />
                 </Button>
             </Grid>
@@ -69,42 +55,40 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Border Width="40" Height="40" CornerRadius="12" Background="{Binding SeveritySoftBrush}" VerticalAlignment="Top">
-                    <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="18" Foreground="{Binding SeverityBrush}" />
-                </Border>
+                <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="20" Foreground="{Binding SeverityBrush}" Width="24" VerticalAlignment="Top" Margin="0,2,0,0" />
                 <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Headline}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Target}" FontSize="13" Foreground="{StaticResource TextBrush}" Opacity="0.86" Margin="0,1,0,0"
+                    <TextBlock Text="{Binding Headline}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Target}" FontSize="14" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,1,0,0"
                                TextTrimming="CharacterEllipsis" ToolTip="{Binding Target}" />
                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding HasMeta, Converter={StaticResource BoolToVis}}">
-                        <Border CornerRadius="6" Padding="7,2" Background="{Binding SeveritySoftBrush}" Margin="0,0,8,0"
+                        <Border Margin="0,0,8,0"
                                 Visibility="{Binding Family, Converter={StaticResource NullToVis}}">
-                            <TextBlock Text="{Binding Family}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding SeverityBrush}" />
+                            <TextBlock Text="{Binding Family}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding SeverityBrush}" />
                         </Border>
-                        <TextBlock Text="{Binding ScoreText}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding ScoreText}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                     </StackPanel>
                 </StackPanel>
             </Grid>
 
             <!-- Ce que Rempart a fait, et le détail technique -->
-            <Border Margin="0,12,6,0" CornerRadius="10" Background="#0AFFFFFF" BorderThickness="1" BorderBrush="#12FFFFFF" Padding="11,9"
+            <Border Margin="0,12,6,0" CornerRadius="6" Background="{DynamicResource NeutralSoftBrush}" Padding="12,10"
                     Visibility="{Binding ActionText, Converter={StaticResource NullToVis}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding ActionGlyph}" Style="{StaticResource Icon}" FontSize="13" Foreground="{Binding SeverityBrush}"
+                    <TextBlock Text="{Binding ActionGlyph}" Style="{StaticResource Icon}" FontSize="14" Foreground="{Binding SeverityBrush}"
                                VerticalAlignment="Top" Margin="0,2,0,0" />
                     <StackPanel Grid.Column="1" Margin="9,0,0,0">
-                        <TextBlock Text="{Binding ActionText}" FontWeight="SemiBold" FontSize="12.5" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"
+                        <TextBlock Text="{Binding ActionText}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"
                                    FontFamily="{Binding DetailFont}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="48"
                                    Visibility="{Binding Detail, Converter={StaticResource NullToVis}}" />
                     </StackPanel>
                 </Grid>
             </Border>
-            <TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="52,8,6,0"
+            <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="36,8,6,0"
                        FontFamily="{Binding DetailFont}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="48"
                        Visibility="{Binding DetailAlone, Converter={StaticResource BoolToVis}}" />
 

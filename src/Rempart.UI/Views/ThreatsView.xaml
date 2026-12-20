@@ -1,622 +1,453 @@
 <UserControl x:Class="Rempart.UI.Views.ThreatsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:infra="clr-namespace:Rempart.UI.Infrastructure">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <UserControl.Resources>
-        <Style x:Key="FactLabel" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
-            <Setter Property="Margin" Value="0,0,12,7" />
-            <Setter Property="VerticalAlignment" Value="Top" />
+        <!-- Une ligne de la liste : un nom, une heure, ce qui s'est passé. La case à cocher n'apparaît qu'au besoin. -->
+        <Style x:Key="ThreatRow" TargetType="ListBoxItem">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd" CornerRadius="6" Background="Transparent" Padding="16,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="18" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="Title" Text="{Binding DisplayName}" FontSize="14" LineHeight="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="Second" Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Line}" FontSize="13" LineHeight="18" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="Time" Grid.Column="1" Text="{Binding TimeText}" FontSize="12" LineHeight="20" Margin="12,0,0,0" VerticalAlignment="Top"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                                <CheckBox x:Name="Pick" Grid.Column="1" Grid.RowSpan="2" Style="{StaticResource SelectBox}" IsChecked="{Binding IsSelected}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,0,0"
+                                          Visibility="Collapsed" ToolTip="Sélectionner, pour en autoriser plusieurs d'un coup" AutomationProperties.Name="{Binding DisplayName}" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding Record.Trusted}" Value="True">
+                                <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                            </DataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding Selectable}" Value="True" />
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="Pick" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="Time" Property="Visibility" Value="Hidden" />
+                            </MultiDataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding Selectable}" Value="True" />
+                                    <Condition Binding="{Binding DataContext.SelectMode, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="Pick" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="Time" Property="Visibility" Value="Hidden" />
+                            </MultiDataTrigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="Pick" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="Time" Property="Visibility" Value="Hidden" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
-        <Style x:Key="FactValue" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-            <Setter Property="FontSize" Value="12.5" />
+
+        <Style x:Key="StepTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="LineHeight" Value="20" />
+            <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Margin" Value="0,0,0,7" />
         </Style>
-    </UserControl.Resources>
 
-    <Grid Margin="32,18,32,0">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+        <Style x:Key="StepText" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="LineHeight" Value="18" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+        </Style>
 
-        <!-- ============================================== En-tête -->
-        <Grid>
-            <StackPanel Margin="0,0,160,0">
-                <TextBlock Text="Menaces bloquées" Style="{StaticResource PageTitle}" />
-                <TextBlock Text="Le journal de tout ce que Rempart a arrêté ces 30 derniers jours : ce qui s'est passé, quel programme, et ce qui a été fait. Une erreur ? Vous pouvez l'autoriser."
-                           Style="{StaticResource PageSubtitle}" />
-            </StackPanel>
-            <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,0,0" Command="{Binding RefreshCommand}">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0" />
-                    <TextBlock Text="Actualiser" />
-                </StackPanel>
-            </Button>
-        </Grid>
+        <Style x:Key="FilterLabel" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
 
-        <!-- ============================================== En attente de décision + état -->
-        <StackPanel Grid.Row="1">
-        <!-- Ce que Rempart a mis de côté sans être certain : programmes en pause, fichiers suspects. Rien ne s'exécute sans accord. -->
-        <Border x:Name="PendingCard" Margin="0,16,0,0" CornerRadius="16" BorderThickness="1" BorderBrush="#59FFB547" Background="{StaticResource CardBrush}" Padding="20,16,12,10"
-                Visibility="{Binding Shell.PendingCount, Converter={StaticResource CountToVis}}">
-            <StackPanel>
-                <Grid Margin="0,0,8,6">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Border Width="36" Height="36" CornerRadius="11" Background="{StaticResource WarningSoftBrush}" VerticalAlignment="Top">
-                        <TextBlock Text="&#xE769;" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource WarningBrush}" />
-                    </Border>
-                    <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
-                        <TextBlock FontSize="15" FontWeight="SemiBold">
-                            <Run Text="En attente de votre décision" /><Run Text="  ·  " Foreground="{StaticResource TextMutedBrush}" /><Run Text="{Binding Shell.PendingCount, Mode=OneWay}" Foreground="{StaticResource WarningBrush}" />
-                        </TextBlock>
-                        <TextBlock x:Name="PendingIntro" Text="Rempart n'est pas certain qu'il s'agisse de menaces. Les programmes en pause ne s'exécutent pas tant que vous n'avez pas décidé."
-                                   Style="{StaticResource Body}" Margin="0,2,0,0" />
-                    </StackPanel>
-                    <!-- Journal parcouru : cette carte est repliée sur une ligne ; « Afficher » la rouvre -->
-                    <Button x:Name="PendingShow" Grid.Column="2" Style="{StaticResource SecondaryButton}" Content="Afficher" VerticalAlignment="Center"
-                            Visibility="Collapsed" Click="OnShowTop" />
-                </Grid>
-                <ScrollViewer x:Name="PendingItems" MaxHeight="170" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ItemsControl ItemsSource="{Binding Shell.Alerts}" Margin="0,0,8,0">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource BorderBrush}" Padding="0,10">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Ellipse Width="8" Height="8" Margin="14,7,14,0" VerticalAlignment="Top" Fill="{Binding Severity, Converter={StaticResource SevBrush}}" />
-                                        <StackPanel Grid.Column="1" Margin="0,0,16,0">
-                                            <TextBlock Text="{Binding Title, Converter={StaticResource Tr}}" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Body}" FontSize="12.5" Margin="0,2,0,0" MaxHeight="36" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding Path}" Style="{StaticResource Caption}" Margin="0,3,0,0" FontFamily="{StaticResource MonoFont}" TextTrimming="CharacterEllipsis"
-                                                       ToolTip="{Binding Path}" Visibility="{Binding Path, Converter={StaticResource NullToVis}}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <!-- Processus en pause -->
-                                            <Button Style="{StaticResource DangerButton}" Content="Arrêter" Margin="0,0,8,0"
-                                                    Command="{Binding DataContext.Shell.TerminateAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}"
-                                                    Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspendedProcess}" />
-                                            <Button Style="{StaticResource SecondaryButton}" Content="Autoriser" Margin="0,0,8,0"
-                                                    Command="{Binding DataContext.Shell.AllowAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}"
-                                                    Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspendedProcess}" />
-                                            <!-- Fichier suspect : « suspect » n'est pas « dangereux », aucune action destructrice mise en avant -->
-                                            <Button Style="{StaticResource SecondaryButton}" Content="Faire confiance" Margin="0,0,8,0"
-                                                    ToolTip="Le fichier ne sera plus jamais signalé (tant qu'il n'est pas modifié)."
-                                                    Command="{Binding DataContext.Shell.ExcludeAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}"
-                                                    Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspiciousFile}" />
-                                            <Button Style="{StaticResource SecondaryButton}" Content="Isoler" Margin="0,0,8,0" Foreground="{StaticResource DangerBrush}"
-                                                    ToolTip="Chiffre le fichier et le retire de son emplacement (restaurable). Peut empêcher un logiciel installé de fonctionner."
-                                                    Command="{Binding DataContext.Shell.QuarantineAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}"
-                                                    Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspiciousFile}" />
-                                            <!-- Activité suspecte -->
-                                            <Button Style="{StaticResource DangerButton}" Content="Arrêter" Margin="0,0,8,0"
-                                                    Command="{Binding DataContext.Shell.TerminateAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}"
-                                                    Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=SuspiciousActivity}" />
-                                            <Button Style="{StaticResource GhostButton}" Content="Ignorer"
-                                                    Command="{Binding DataContext.Shell.IgnoreAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}"
-                                                    Visibility="{Binding Kind, Converter={StaticResource EqVis}, ConverterParameter=!SuspendedProcess}" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </StackPanel>
-        </Border>
-
-        <Border x:Name="StatsCard" Style="{StaticResource Card}" Margin="0,16,0,0" Padding="22,18">
-            <Grid>
+        <!-- Une étape : le même numéro que sur la citadelle -->
+        <DataTemplate x:Key="StepTemplate">
+            <Grid Margin="0,0,24,0">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="32" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Border Width="56" Height="56" CornerRadius="17">
-                    <Border.Style>
-                        <Style TargetType="Border">
-                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding DayCount, Converter={StaticResource CountToVis}}" Value="Visible">
-                                    <Setter Property="Background" Value="{StaticResource DangerSoftBrush}" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Border.Style>
-                    <TextBlock Text="&#xEA18;" FontSize="25">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
-                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding DayCount, Converter={StaticResource CountToVis}}" Value="Visible">
-                                        <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
+                <Border x:Name="Badge" Style="{StaticResource StepBadge}" Width="20" Height="20" CornerRadius="10" HorizontalAlignment="Left" Background="{DynamicResource TextBrush}">
+                    <TextBlock x:Name="Number" Text="{Binding Number}" Style="{StaticResource StepNumber}" Foreground="{DynamicResource Bg0Brush}" />
                 </Border>
-                <StackPanel Grid.Column="1" Margin="18,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding HeroTitle}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding HeroText}" Style="{StaticResource Body}" Margin="0,3,0,0" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <StackPanel Margin="0,0,26,0">
-                        <TextBlock Text="{Binding DayCount}" Style="{StaticResource StatValue}" />
-                        <TextBlock Text="en 24 h" Style="{StaticResource StatLabel}" />
-                    </StackPanel>
-                    <StackPanel Margin="0,0,26,0">
-                        <TextBlock Text="{Binding WeekCount}" Style="{StaticResource StatValue}" />
-                        <TextBlock Text="en 7 jours" Style="{StaticResource StatLabel}" />
-                    </StackPanel>
-                    <StackPanel Margin="0,0,26,0" ToolTip="Certitude de 90 % ou plus">
-                        <TextBlock Text="{Binding CriticalCount}" Style="{StaticResource StatValue}" Foreground="{StaticResource DangerBrush}" />
-                        <TextBlock Text="critiques" Style="{StaticResource StatLabel}" />
-                    </StackPanel>
-                    <StackPanel Margin="0,0,26,0">
-                        <TextBlock Text="{Binding QuarantinedCount}" Style="{StaticResource StatValue}" />
-                        <TextBlock Text="en quarantaine" Style="{StaticResource StatLabel}" />
-                    </StackPanel>
-                    <StackPanel ToolTip="Éléments que vous avez autorisés après coup">
-                        <TextBlock Text="{Binding UnblockedCount}" Style="{StaticResource StatValue}" Foreground="{DynamicResource AccentBrush}" />
-                        <TextBlock Text="autorisées" Style="{StaticResource StatLabel}" />
-                    </StackPanel>
+                <StackPanel Grid.Column="1">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource StepTitle}" />
+                    <TextBlock Text="{Binding Text, Converter={StaticResource Tr}}" Style="{StaticResource StepText}" />
                 </StackPanel>
             </Grid>
-        </Border>
-        </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Ask}" Value="True">
+                    <Setter TargetName="Badge" Property="Background" Value="{DynamicResource WarningBrush}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
 
-        <!-- ============================================== Onglets + recherche -->
-        <Grid Grid.Row="2" Margin="0,16,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal">
-                <RadioButton Style="{StaticResource Segment}" GroupName="ThreatTab"
-                             IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=journal, Mode=TwoWay}">
-                    <TextBlock><Run Text="Journal (" /><Run Text="{Binding Count, Mode=OneWay}" /><Run Text=")" /></TextBlock>
-                </RadioButton>
-                <RadioButton Style="{StaticResource Segment}" Content="Comment lire cette page" GroupName="ThreatTab"
-                             IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=guide, Mode=TwoWay}" />
-            </StackPanel>
-            <TextBox Grid.Column="1" Style="{StaticResource SearchInput}" Tag="Rechercher un programme, une menace, un dossier…" Width="340" HorizontalAlignment="Right"
-                     Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
-                     Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=journal}" />
-        </Grid>
+        <ItemsPanelTemplate x:Key="ThreeColumns">
+            <UniformGrid Rows="1" Columns="3" />
+        </ItemsPanelTemplate>
 
-        <!-- ============================================== Journal -->
-        <Grid Grid.Row="3" Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=journal}">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
+        <!-- ============================================== Le dossier d'une menace ou d'une décision -->
+        <DataTemplate x:Key="FileTemplate">
+            <StackPanel>
+                <TextBlock Text="{Binding Headline}" Style="{StaticResource PageTitle}" TextWrapping="Wrap" ToolTip="{Binding Record.Path}" />
+                <TextBlock Text="{Binding Record.Explanation, Converter={StaticResource Tr}}" FontSize="16" LineHeight="24" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
 
-            <!-- Filtres -->
-            <StackPanel Visibility="{Binding Count, Converter={StaticResource CountToVis}}">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <WrapPanel>
-                        <RadioButton Style="{StaticResource Chip}" GroupName="ThreatFilter" Margin="0,0,6,6"
-                                     IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=all, Mode=TwoWay}">
-                            <TextBlock><Run Text="Toutes · " /><Run Text="{Binding Count, Mode=OneWay}" /></TextBlock>
-                        </RadioButton>
-                        <RadioButton Style="{StaticResource Chip}" GroupName="ThreatFilter" Margin="0,0,6,6"
-                                     IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=quarantine, Mode=TwoWay}">
-                            <TextBlock><Run Text="En quarantaine · " /><Run Text="{Binding QuarantinedCount, Mode=OneWay}" /></TextBlock>
-                        </RadioButton>
-                        <RadioButton Style="{StaticResource Chip}" Content="Arrêtées ou bloquées" GroupName="ThreatFilter" Margin="0,0,6,6"
-                                     IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=stopped, Mode=TwoWay}" />
-                        <RadioButton Style="{StaticResource Chip}" GroupName="ThreatFilter" Margin="0,0,18,6"
-                                     IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=unblocked, Mode=TwoWay}">
-                            <TextBlock><Run Text="Autorisées · " /><Run Text="{Binding UnblockedCount, Mode=OneWay}" /></TextBlock>
-                        </RadioButton>
-                        <RadioButton Style="{StaticResource Chip}" Content="30 jours" GroupName="TPeriod" Margin="0,0,6,6"
-                                     IsChecked="{Binding Period, Converter={StaticResource EqBool}, ConverterParameter=all, Mode=TwoWay}" />
-                        <RadioButton Style="{StaticResource Chip}" Content="7 jours" GroupName="TPeriod" Margin="0,0,6,6"
-                                     IsChecked="{Binding Period, Converter={StaticResource EqBool}, ConverterParameter=week, Mode=TwoWay}" />
-                        <RadioButton Style="{StaticResource Chip}" Content="24 h" GroupName="TPeriod" Margin="0,0,6,6"
-                                     IsChecked="{Binding Period, Converter={StaticResource EqBool}, ConverterParameter=day, Mode=TwoWay}" />
-                    </WrapPanel>
-                    <Button Grid.Column="1" Style="{StaticResource GhostButton}" Content="Tout replier" Command="{Binding CollapseAllCommand}" VerticalAlignment="Top" Margin="0,0,8,0" />
-                    <ComboBox Grid.Column="2" Style="{StaticResource Combo}" Width="220" VerticalAlignment="Top" ItemsSource="{Binding SortChoices}" DisplayMemberPath="Label"
-                              SelectedValuePath="Value" SelectedValue="{Binding Sort, Mode=TwoWay}" ToolTip="Ordre de la liste" />
-                </Grid>
-                <DockPanel Margin="0,2,0,0">
-                    <TextBlock DockPanel.Dock="Left" Text="Famille" Style="{StaticResource Caption}" VerticalAlignment="Top" Margin="2,5,10,0" />
-                    <RadioButton DockPanel.Dock="Left" VerticalAlignment="Top" Style="{StaticResource Chip}" Content="Toutes" GroupName="TFamily" Margin="0,0,6,4"
-                                 IsChecked="{Binding FamilyFilter, Converter={StaticResource EqBool}, ConverterParameter='', Mode=TwoWay}" />
-                    <ListBox Style="{StaticResource ChipList}" ItemsSource="{Binding Families}" DisplayMemberPath="Label" SelectedValuePath="Name"
-                             SelectedValue="{Binding FamilyFilter, Mode=TwoWay}" />
-                </DockPanel>
-            </StackPanel>
+                <ItemsControl ItemsSource="{Binding Route}" ItemTemplate="{StaticResource StepTemplate}" ItemsPanel="{StaticResource ThreeColumns}" Margin="0,24,-24,0" Focusable="False" />
 
-            <!-- Sélection multiple -->
-            <Border Grid.Row="1" CornerRadius="12" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
-                    Padding="14,8" Margin="0,8,8,0" Visibility="{Binding SelectedCount, Converter={StaticResource CountToVis}}">
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button Style="{StaticResource GhostButton}" Content="Tout sélectionner" Command="{Binding SelectAllCommand}" />
-                        <Button Style="{StaticResource GhostButton}" Content="Désélectionner" Command="{Binding ClearSelectionCommand}" Margin="4,0,8,0" />
-                        <Button Style="{StaticResource PrimaryButton}" Command="{Binding UnblockSelectedCommand}">
-                            <TextBlock><Run Text="Autoriser la sélection (" /><Run Text="{Binding SelectedCount, Mode=OneWay}" /><Run Text=")" /></TextBlock>
-                        </Button>
-                    </StackPanel>
-                    <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}">
-                        <Run Text="{Binding SelectedCount, Mode=OneWay}" /><Run Text=" élément(s) sélectionné(s)" />
-                    </TextBlock>
-                </DockPanel>
-            </Border>
+                <!-- À décider : arrêter ou isoler est la seule action en rouge -->
+                <StackPanel Orientation="Horizontal" Margin="0,24,0,0" Visibility="{Binding IsDecision, Converter={StaticResource BoolToVis}}">
+                    <Button Style="{StaticResource DangerButton}" Content="{Binding Decision.PrimaryText}" ToolTip="{Binding Decision.PrimaryTip}" Height="40" Margin="0,0,8,0"
+                            Command="{Binding Decision.Primary}" CommandParameter="{Binding Decision.Alert}" />
+                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding Decision.SecondaryText}" ToolTip="{Binding Decision.SecondaryTip}" Height="40" Margin="0,0,8,0"
+                            Command="{Binding Decision.Secondary}" CommandParameter="{Binding Decision.Alert}" />
+                    <Button Style="{StaticResource GhostButton}" Content="Ignorer" ToolTip="Range cette alerte sans rien changer." Height="40" Padding="14,0"
+                            Command="{Binding Decision.Ignore}" CommandParameter="{Binding Decision.Alert}" Visibility="{Binding Decision.IsFile, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+                </StackPanel>
 
-            <!-- Liste -->
-            <Grid Grid.Row="2" Margin="0,10,0,0" Visibility="{Binding Count, Converter={StaticResource CountToVis}}">
-                <ListBox x:Name="JournalList" Style="{StaticResource PlainList}" ItemsSource="{Binding ItemsView}" SelectedItem="{Binding Selected, Mode=TwoWay}"
-                         VirtualizingPanel.IsVirtualizingWhenGrouping="True" Padding="0,0,8,16" ScrollViewer.ScrollChanged="OnJournalScroll">
-                    <ListBox.GroupStyle>
-                        <GroupStyle>
-                            <GroupStyle.HeaderTemplate>
-                                <DataTemplate>
-                                    <TextBlock Margin="4,8,0,8" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}">
-                                        <Run Text="{Binding Name, Mode=OneWay}" /><Run Text="  ·  " Foreground="{StaticResource TextMutedBrush}" /><Run Text="{Binding ItemCount, Mode=OneWay}" Foreground="{StaticResource TextMutedBrush}" />
-                                    </TextBlock>
-                                </DataTemplate>
-                            </GroupStyle.HeaderTemplate>
-                        </GroupStyle>
-                    </ListBox.GroupStyle>
-                    <ListBox.ItemTemplate>
+                <!-- Déjà arrêtée : en général, il n'y a rien à faire -->
+                <StackPanel Orientation="Horizontal" Margin="0,24,0,0" Visibility="{Binding IsDecision, Converter={StaticResource BoolToVis}, ConverterParameter=invert}">
+                    <Button Style="{StaticResource SecondaryButton}" Content="Supprimer pour toujours" ToolTip="Détruire le fichier isolé : il ne pourra plus être restauré" Height="40" Margin="0,0,8,0"
+                            CommandParameter="{Binding}" Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}" />
+                    <Button Style="{StaticResource GhostButton}" Content="C'est une erreur, restaurer" ToolTip="{Binding Record.UnblockHint, Converter={StaticResource Tr}}" Height="40" Padding="14,0"
+                            CommandParameter="{Binding}" Command="{Binding DataContext.UnblockCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            Visibility="{Binding CanRestore, Converter={StaticResource BoolToVis}}" />
+                    <Button Style="{StaticResource SecondaryButton}" Content="C'est une erreur, autoriser" ToolTip="{Binding Record.UnblockHint, Converter={StaticResource Tr}}" Height="40"
+                            CommandParameter="{Binding}" Command="{Binding DataContext.UnblockCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            Visibility="{Binding CanAllow, Converter={StaticResource BoolToVis}}" />
+                    <Button Style="{StaticResource SecondaryButton}" Content="Exclusions et règles" ToolTip="Pour annuler, retirez-le de la liste des programmes autorisés" Height="40"
+                            Command="{Binding DataContext.OpenRulesCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            Visibility="{Binding Trusted, Converter={StaticResource BoolToVis}}" />
+                </StackPanel>
+
+                <Border Style="{StaticResource Separator}" Margin="0,24,0,20" />
+
+                <StackPanel Visibility="{Binding HasDetail, Converter={StaticResource BoolToVis}}" Margin="0,0,0,20">
+                    <TextBlock Text="Ce que Rempart a observé" Style="{StaticResource StepTitle}" />
+                    <TextBlock Text="{Binding ObservedText, Converter={StaticResource Tr}}" Style="{StaticResource Body}" Margin="0,2,0,0" />
+                </StackPanel>
+
+                <ItemsControl ItemsSource="{Binding Facts}" Focusable="False">
+                    <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Style="{StaticResource ExpandCard}" infra:Motion.Enter="True">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="4" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border x:Name="Stripe" CornerRadius="14,0,0,14" Background="{StaticResource DangerBrush}" Opacity="0.85" />
-                                    <StackPanel Grid.Column="1">
-                                        <!-- Ligne pliée -->
-                                        <Grid Margin="14,12,16,12">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <CheckBox Style="{StaticResource SelectBox}" IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding Selectable}"
-                                                      ToolTip="Sélectionner pour autoriser plusieurs éléments d'un coup" Margin="0,0,12,0" />
-                                            <ToggleButton Grid.Column="1" Style="{StaticResource RowToggle}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
-                                                          ToolTip="Afficher ou masquer les détails">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Grid Width="40" Height="40">
-                                                        <Ellipse x:Name="Disc" Fill="{StaticResource DangerSoftBrush}" />
-                                                        <TextBlock x:Name="Glyph" Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="16" Foreground="{StaticResource DangerBrush}" />
-                                                    </Grid>
-                                                    <StackPanel Grid.Column="1" Margin="14,0,12,0" VerticalAlignment="Center">
-                                                        <TextBlock TextTrimming="CharacterEllipsis">
-                                                            <Run Text="{Binding DisplayName, Mode=OneWay}" FontWeight="SemiBold" FontSize="14" />
-                                                            <Run Text="  " /><Run x:Name="FamilyRun" Text="{Binding FamilyText, Mode=OneWay}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource DangerBrush}" />
-                                                        </TextBlock>
-                                                        <TextBlock Text="{Binding Record.Explanation, Converter={StaticResource Tr}}" Style="{StaticResource Caption}" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}"
-                                                                   Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,14,0">
-                                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                                            <Border x:Name="SevPill" Style="{StaticResource Pill}" Background="{StaticResource DangerSoftBrush}" Margin="0,0,6,0">
-                                                                <TextBlock x:Name="SevText" Text="{Binding Severity}" Style="{StaticResource PillText}" Foreground="{StaticResource DangerBrush}" />
-                                                            </Border>
-                                                            <Border Style="{StaticResource Pill}">
-                                                                <TextBlock Text="{Binding ActionSentence}" Style="{StaticResource PillText}" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                            </Border>
-                                                        </StackPanel>
-                                                        <TextBlock HorizontalAlignment="Right" Style="{StaticResource Caption}" Margin="0,5,0,0">
-                                                            <Run Text="{Binding AgoText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding TimestampUtc, Mode=OneWay, Converter={StaticResource LocalTime}, ConverterParameter='HH:mm'}" />
-                                                        </TextBlock>
-                                                    </StackPanel>
-                                                    <TextBlock Grid.Column="3" Style="{StaticResource Chevron}" />
-                                                </Grid>
-                                            </ToggleButton>
-                                        </Grid>
-
-                                        <!-- Détails -->
-                                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="20,16,20,8"
-                                                Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}" infra:Motion.Enter="True" infra:Motion.Offset="6">
-                                            <StackPanel>
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="1.25*" />
-                                                        <ColumnDefinition Width="24" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="24" />
-                                                        <ColumnDefinition Width="1.1*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <!-- Ce qui s'est passé -->
-                                                    <StackPanel>
-                                                        <TextBlock Text="CE QUI S'EST PASSÉ" Style="{StaticResource Eyebrow}" />
-                                                        <TextBlock Text="{Binding Record.Explanation, Converter={StaticResource Tr}}" Style="{StaticResource Body}" Foreground="{StaticResource TextBrush}" />
-                                                        <Border Style="{StaticResource Callout}" Padding="12,10" Margin="0,10,0,0" Visibility="{Binding HasDetail, Converter={StaticResource BoolToVis}}">
-                                                            <StackPanel>
-                                                                <TextBlock Text="Ce que Rempart a observé" Style="{StaticResource Caption}" Margin="0,0,0,4" />
-                                                                <TextBlock Text="{Binding Record.Detail, Converter={StaticResource Tr}}" Style="{StaticResource Body}" FontSize="12.5" />
-                                                            </StackPanel>
-                                                        </Border>
-                                                    </StackPanel>
-                                                    <!-- Ce que Rempart a fait -->
-                                                    <StackPanel Grid.Column="2">
-                                                        <TextBlock Text="CE QUE REMPART A FAIT" Style="{StaticResource Eyebrow}" />
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="13" Foreground="{DynamicResource AccentBrush}" Margin="0,0,8,0" />
-                                                            <TextBlock Text="{Binding ActionSentence}" FontWeight="SemiBold" FontSize="13" />
-                                                        </StackPanel>
-                                                        <TextBlock Text="{Binding State}" Style="{StaticResource Body}" FontSize="12.5" Margin="0,4,0,10" />
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <Grid.RowDefinitions>
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                            </Grid.RowDefinitions>
-                                                            <TextBlock Text="Quand" Style="{StaticResource FactLabel}" />
-                                                            <TextBlock Grid.Column="1" Style="{StaticResource FactValue}"
-                                                                       Text="{Binding TimestampUtc, Converter={StaticResource LocalTime}, ConverterParameter='dd/MM/yyyy à HH:mm'}" />
-                                                            <TextBlock Grid.Row="1" Text="Par" Style="{StaticResource FactLabel}" />
-                                                            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource FactValue}" Text="{Binding ShieldText}" />
-                                                            <TextBlock Grid.Row="2" Text="Certitude" Style="{StaticResource FactLabel}" />
-                                                            <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,7">
-                                                                <TextBlock FontSize="12.5"><Run Text="{Binding Record.Score, Mode=OneWay}" /><Run Text=" %" /></TextBlock>
-                                                                <ProgressBar Style="{StaticResource Progress}" Height="4" Maximum="100" Value="{Binding Record.Score, Mode=OneWay}" Margin="0,4,0,0" />
-                                                            </StackPanel>
-                                                            <TextBlock Grid.Row="3" Text="Réactions" Style="{StaticResource FactLabel}" ToolTip="Nombre de fois où Rempart a dû réagir" />
-                                                            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource FactValue}" Text="{Binding SeenText}" />
-                                                        </Grid>
-                                                    </StackPanel>
-                                                    <!-- Le programme -->
-                                                    <StackPanel Grid.Column="4">
-                                                        <TextBlock Text="LE PROGRAMME" Style="{StaticResource Eyebrow}" />
-                                                        <TextBlock Text="{Binding Record.Path}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" TextWrapping="Wrap"
-                                                                   Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,8" />
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <Grid.RowDefinitions>
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                            </Grid.RowDefinitions>
-                                                            <TextBlock Text="Signature" Style="{StaticResource FactLabel}" />
-                                                            <TextBlock Grid.Column="1" Style="{StaticResource FactValue}">
-                                                                <Run Text="{Binding Record.Trust, Mode=OneWay, Converter={StaticResource TrustText}}"
-                                                                     Foreground="{Binding Record.Trust, Converter={StaticResource TrustBrush}}" />
-                                                                <Run Text="{Binding Record.Publisher, Mode=OneWay}" Foreground="{StaticResource TextMutedBrush}" />
-                                                            </TextBlock>
-                                                            <TextBlock Grid.Row="1" Text="Taille" Style="{StaticResource FactLabel}" />
-                                                            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource FactValue}" Text="{Binding Record.Size, Converter={StaticResource Bytes}}" />
-                                                            <TextBlock Grid.Row="2" Text="Menace" Style="{StaticResource FactLabel}" />
-                                                            <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource FactValue}" Text="{Binding ThreatId}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" />
-                                                            <TextBlock Grid.Row="3" Text="Empreinte" Style="{StaticResource FactLabel}" Visibility="{Binding HasHash, Converter={StaticResource BoolToVis}}" />
-                                                            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource FactValue}" Text="{Binding Record.Sha256}" FontFamily="{StaticResource MonoFont}"
-                                                                       FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                                                       ToolTip="{Binding Record.Sha256}" Visibility="{Binding HasHash, Converter={StaticResource BoolToVis}}" />
-                                                        </Grid>
-                                                    </StackPanel>
-                                                </Grid>
-
-                                                <!-- À vous de décider -->
-                                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0">
-                                                    <StackPanel>
-                                                        <TextBlock Style="{StaticResource Body}" FontSize="12.5" Margin="0,0,0,10">
-                                                            <Run Text="À vous de décider : " FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" /><Run Text="{Binding Record.UnblockHint, Mode=OneWay, Converter={StaticResource Tr}}" />
-                                                        </TextBlock>
-                                                        <WrapPanel>
-                                                            <Button Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Padding="14,7" FontSize="12.5" CommandParameter="{Binding}"
-                                                                    Command="{Binding DataContext.UnblockCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                    Visibility="{Binding Selectable, Converter={StaticResource BoolToVis}}"
-                                                                    ToolTip="C'était une erreur : remettre en place et ne plus bloquer">
-                                                                <StackPanel Orientation="Horizontal">
-                                                                    <TextBlock Text="&#xE785;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" />
-                                                                    <TextBlock Text="Autoriser" />
-                                                                </StackPanel>
-                                                            </Button>
-                                                            <Button Style="{StaticResource DangerSoftButton}" CommandParameter="{Binding}"
-                                                                    Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                    Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}"
-                                                                    ToolTip="Détruire le fichier isolé : il ne pourra plus être restauré">
-                                                                <StackPanel Orientation="Horizontal">
-                                                                    <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" />
-                                                                    <TextBlock Text="Supprimer définitivement" />
-                                                                </StackPanel>
-                                                            </Button>
-                                                            <Button Style="{StaticResource ActionButton}" Content="Voir en quarantaine"
-                                                                    Command="{Binding DataContext.OpenQuarantineCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                    Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}" />
-                                                            <Button Style="{StaticResource ActionButton}" Content="Exclusions et règles"
-                                                                    Command="{Binding DataContext.OpenRulesCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                    Visibility="{Binding Trusted, Converter={StaticResource BoolToVis}}" />
-                                                            <Button Style="{StaticResource ActionButton}" CommandParameter="{Binding}"
-                                                                    Command="{Binding DataContext.OpenLocationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
-                                                                <StackPanel Orientation="Horizontal">
-                                                                    <TextBlock Text="&#xE838;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" />
-                                                                    <TextBlock Text="Ouvrir le dossier" />
-                                                                </StackPanel>
-                                                            </Button>
-                                                            <Button Style="{StaticResource ActionButton}" Content="Copier l'empreinte" CommandParameter="{Binding}"
-                                                                    Command="{Binding DataContext.CopyHashCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                    Visibility="{Binding HasHash, Converter={StaticResource BoolToVis}}" />
-                                                            <Button Style="{StaticResource ActionButton}" CommandParameter="{Binding}"
-                                                                    ToolTip="Ouvre la page VirusTotal de ce fichier dans votre navigateur (seule l'empreinte est transmise)"
-                                                                    Command="{Binding DataContext.VirusTotalCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                    Visibility="{Binding HasHash, Converter={StaticResource BoolToVis}}">
-                                                                <StackPanel Orientation="Horizontal">
-                                                                    <TextBlock Text="&#xE774;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" />
-                                                                    <TextBlock Text="VirusTotal" />
-                                                                </StackPanel>
-                                                            </Button>
-                                                            <Button Style="{StaticResource ActionButton}" CommandParameter="{Binding}" ToolTip="Ce que la mémoire immunitaire a retenu de cette menace"
-                                                                    Command="{Binding DataContext.OpenImmuneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
-                                                                <StackPanel Orientation="Horizontal">
-                                                                    <TextBlock Text="&#xE95E;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" Foreground="{StaticResource ImmuneBrush}" />
-                                                                    <TextBlock Text="Mémoire immunitaire" />
-                                                                </StackPanel>
-                                                            </Button>
-                                                        </WrapPanel>
-                                                    </StackPanel>
-                                                </Border>
-                                            </StackPanel>
-                                        </Border>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Label}" FontSize="14" LineHeight="20" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="Value" Grid.Column="1" Text="{Binding Value, Converter={StaticResource Tr}}" FontSize="14" LineHeight="20" TextWrapping="Wrap" />
+                            </Grid>
                             <DataTemplate.Triggers>
-                                <DataTrigger Binding="{Binding Tone}" Value="warning">
-                                    <Setter TargetName="Stripe" Property="Background" Value="{StaticResource WarningBrush}" />
-                                    <Setter TargetName="Disc" Property="Fill" Value="{StaticResource WarningSoftBrush}" />
-                                    <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource WarningBrush}" />
-                                    <Setter TargetName="FamilyRun" Property="Foreground" Value="{StaticResource WarningBrush}" />
-                                    <Setter TargetName="SevPill" Property="Background" Value="{StaticResource WarningSoftBrush}" />
-                                    <Setter TargetName="SevText" Property="Foreground" Value="{StaticResource WarningBrush}" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding Tone}" Value="info">
-                                    <Setter TargetName="Stripe" Property="Background" Value="{StaticResource InfoBrush}" />
-                                    <Setter TargetName="Disc" Property="Fill" Value="{StaticResource InfoSoftBrush}" />
-                                    <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource InfoBrush}" />
-                                    <Setter TargetName="FamilyRun" Property="Foreground" Value="{StaticResource InfoBrush}" />
-                                    <Setter TargetName="SevPill" Property="Background" Value="{StaticResource InfoSoftBrush}" />
-                                    <Setter TargetName="SevText" Property="Foreground" Value="{StaticResource InfoBrush}" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding Tone}" Value="accent">
-                                    <Setter TargetName="Stripe" Property="Background" Value="{DynamicResource AccentBrush}" />
-                                    <Setter TargetName="Disc" Property="Fill" Value="{DynamicResource AccentSoftBrush}" />
-                                    <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                    <Setter TargetName="Glyph" Property="Text" Value="&#xE73E;" />
-                                    <Setter TargetName="FamilyRun" Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                    <Setter TargetName="SevPill" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                                    <Setter TargetName="SevText" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                <DataTrigger Binding="{Binding Warn}" Value="True">
+                                    <Setter TargetName="Value" Property="Foreground" Value="{DynamicResource WarningBrush}" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,60,0,0" Visibility="{Binding NothingMatches, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="28" Foreground="{StaticResource TextMutedBrush}" />
-                    <TextBlock Text="Aucune menace ne correspond à ces filtres" Style="{StaticResource CardTitle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
-                    <TextBlock Text="Essayez une autre recherche ou une période plus longue." Style="{StaticResource Body}" HorizontalAlignment="Center" />
-                    <Button Style="{StaticResource SecondaryButton}" Content="Effacer les filtres" Command="{Binding ClearFiltersCommand}" HorizontalAlignment="Center" Margin="0,14,0,0" />
-                </StackPanel>
-            </Grid>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
-            <!-- État vide -->
-            <Border Grid.Row="2" Style="{StaticResource Card}" Padding="40,36" VerticalAlignment="Top" Margin="0,4,0,0" infra:Motion.Enter="True"
-                    Visibility="{Binding Count, Converter={StaticResource CountToVis}, ConverterParameter=invert}">
-                <StackPanel HorizontalAlignment="Center" MaxWidth="620">
-                    <Grid Width="76" Height="76">
-                        <Ellipse Fill="{DynamicResource AccentSoftBrush}" />
-                        <TextBlock Text="&#xEA18;" Style="{StaticResource Icon}" FontSize="32" Foreground="{DynamicResource AccentBrush}" />
-                    </Grid>
-                    <TextBlock Text="Aucune menace ces 30 derniers jours" Style="{StaticResource SectionTitle}" HorizontalAlignment="Center" Margin="0,18,0,6" />
-                    <TextBlock Text="Rempart n'a rien eu à bloquer. Dès qu'il arrête un programme, isole un fichier ou coupe une connexion, vous le verrez ici, avec une explication claire et la possibilité de corriger une erreur."
-                               Style="{StaticResource Body}" TextAlignment="Center" />
-                </StackPanel>
-            </Border>
-        </Grid>
+                <WrapPanel Margin="0,12,0,0">
+                    <WrapPanel.Resources>
+                        <Style TargetType="Button" BasedOn="{StaticResource LinkButton}">
+                            <Setter Property="Margin" Value="0,0,24,8" />
+                        </Style>
+                    </WrapPanel.Resources>
+                    <Button Content="Ouvrir le dossier" CommandParameter="{Binding}" Command="{Binding DataContext.OpenLocationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            Visibility="{Binding HasPath, Converter={StaticResource BoolToVis}}" />
+                    <Button Content="Copier l'empreinte" CommandParameter="{Binding}" Command="{Binding DataContext.CopyHashCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            Visibility="{Binding HasHash, Converter={StaticResource BoolToVis}}" />
+                    <Button Content="VirusTotal" CommandParameter="{Binding}" ToolTip="Ouvre la page VirusTotal de ce fichier dans votre navigateur (seule l'empreinte est transmise)"
+                            Command="{Binding DataContext.VirusTotalCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            Visibility="{Binding HasHash, Converter={StaticResource BoolToVis}}" />
+                    <Button Content="Mémoire immunitaire" CommandParameter="{Binding}" ToolTip="Ce que la mémoire immunitaire a retenu de cette menace"
+                            Command="{Binding DataContext.OpenImmuneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                    <Button Content="Voir en quarantaine" Command="{Binding DataContext.OpenQuarantineCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}" />
+                </WrapPanel>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
 
-        <!-- ============================================== Comment lire cette page -->
-        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0"
-                      Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=guide}">
-            <StackPanel Margin="0,0,0,24" infra:Motion.Enter="True">
-                <Grid Margin="0,0,0,12">
+    <Grid>
+        <!-- ============================================== À droite : la citadelle, le chemin de la menace, son dossier -->
+        <ScrollViewer x:Name="Reader" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <Grid>
+                <Canvas x:Name="Wall" IsHitTestVisible="False">
+                    <Image x:Name="WallPicture" Canvas.Left="208" Canvas.Top="-10" Width="1400" Height="480" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <Canvas Canvas.Left="-232" Visibility="{Binding Pane, Converter={StaticResource EqVis}, ConverterParameter=file}">
+                        <Path Stroke="{DynamicResource TextBrush}" StrokeThickness="2" StrokeDashArray="0.5 3.5" StrokeDashCap="Round" StrokeStartLineCap="Round"
+                              Data="M803,348 C798,331 794,314 795,302 C796,272 806,246 847,213 C862,202 875,192 887,183" />
+                        <Border Canvas.Left="791" Canvas.Top="336" Style="{StaticResource StepBadge}" Background="{DynamicResource TextBrush}">
+                            <TextBlock Text="1" Style="{StaticResource StepNumber}" Foreground="{DynamicResource Bg0Brush}" />
+                        </Border>
+                        <Border Canvas.Left="835" Canvas.Top="201" Style="{StaticResource StepBadge}" Background="{DynamicResource TextBrush}">
+                            <TextBlock Text="2" Style="{StaticResource StepNumber}" Foreground="{DynamicResource Bg0Brush}" />
+                        </Border>
+                        <Border Canvas.Left="875" Canvas.Top="171">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource StepBadge}">
+                                    <Setter Property="Background" Value="{DynamicResource TextBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Selected.IsDecision}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource WarningBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="3" Style="{StaticResource StepNumber}" Foreground="{DynamicResource Bg0Brush}" />
+                        </Border>
+                    </Canvas>
+                </Canvas>
+
+                <Grid x:Name="Page" Margin="392,392,36,32" VerticalAlignment="Top">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="12" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="12" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" MaxWidth="720" />
+                        <ColumnDefinition Width="0" />
                     </Grid.ColumnDefinitions>
-                    <Border Style="{StaticResource Card}" Padding="18,16">
-                        <StackPanel>
-                            <Border Style="{StaticResource StepBadge}" HorizontalAlignment="Left"><TextBlock Text="1" Style="{StaticResource StepNumber}" /></Border>
-                            <TextBlock Text="Ce qui s'est passé" Style="{StaticResource CardTitle}" Margin="0,10,0,4" />
-                            <TextBlock Style="{StaticResource Body}" Text="Chaque carte est une menace : le programme en cause, sa famille (rançongiciel, vol de mots de passe…) et une phrase qui explique son but." />
-                        </StackPanel>
-                    </Border>
-                    <Border Grid.Column="2" Style="{StaticResource Card}" Padding="18,16">
-                        <StackPanel>
-                            <Border Style="{StaticResource StepBadge}" HorizontalAlignment="Left"><TextBlock Text="2" Style="{StaticResource StepNumber}" /></Border>
-                            <TextBlock Text="Ce que Rempart a fait" Style="{StaticResource CardTitle}" Margin="0,10,0,4" />
-                            <TextBlock Style="{StaticResource Body}" Text="À droite de la carte : la gravité et la réaction. Isolé en quarantaine, processus arrêté, bloqué avant de démarrer, accès à Internet coupé…" />
-                        </StackPanel>
-                    </Border>
-                    <Border Grid.Column="4" Style="{StaticResource Card}" Padding="18,16">
-                        <StackPanel>
-                            <Border Style="{StaticResource StepBadge}" HorizontalAlignment="Left"><TextBlock Text="3" Style="{StaticResource StepNumber}" /></Border>
-                            <TextBlock Text="À vous de décider" Style="{StaticResource CardTitle}" Margin="0,10,0,4" />
-                            <TextBlock Style="{StaticResource Body}" Text="Cliquez une carte pour tout voir. En général, il n'y a rien à faire. Si c'est une erreur, « Autoriser » ; pour vous en débarrasser, « Supprimer définitivement »." />
-                        </StackPanel>
-                    </Border>
-                </Grid>
 
-                <Border Style="{StaticResource Card}" Padding="28,24">
-                    <StackPanel MaxWidth="880" HorizontalAlignment="Left">
-                        <TextBlock Text="À quoi sert cette page ?" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Style="{StaticResource Body}" Margin="0,6,0,0"
-                                   Text="C'est le journal de bord de Rempart. Chaque fois qu'il empêche quelque chose de nuisible, il l'inscrit ici pendant 30 jours. Aucune des menaces listées n'a pu agir : elles ont été arrêtées, bloquées ou isolées à temps." />
+                    <ContentControl Content="{Binding Selected}" ContentTemplate="{StaticResource FileTemplate}" Focusable="False"
+                                    Visibility="{Binding Pane, Converter={StaticResource EqVis}, ConverterParameter=file}" />
+
+                    <!-- Rien depuis 30 jours -->
+                    <StackPanel Visibility="{Binding Pane, Converter={StaticResource EqVis}, ConverterParameter=empty}">
+                        <TextBlock Text="Aucune menace ces 30 derniers jours" Style="{StaticResource PageTitle}" TextWrapping="Wrap" />
+                        <TextBlock Text="Rempart n'a rien eu à bloquer. Dès qu'il arrête un programme, isole un fichier ou coupe une connexion, vous le verrez ici, avec une explication claire et la possibilité de corriger une erreur."
+                                   FontSize="16" LineHeight="24" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </StackPanel>
+
+                    <!-- Comment lire cette page -->
+                    <StackPanel Visibility="{Binding Pane, Converter={StaticResource EqVis}, ConverterParameter=guide}">
+                        <TextBlock Text="Comment lire cette page" Style="{StaticResource PageTitle}" TextWrapping="Wrap" />
+                        <TextBlock Text="C'est le journal de bord de Rempart. Chaque fois qu'il empêche quelque chose de nuisible, il l'inscrit ici pendant 30 jours. Cliquez sur une ligne pour ouvrir son dossier."
+                                   FontSize="16" LineHeight="24" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <UniformGrid Rows="1" Columns="3" Margin="0,24,-24,0">
+                            <Grid Margin="0,0,24,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="32" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource StepBadge}" Width="20" Height="20" CornerRadius="10" HorizontalAlignment="Left" Background="{DynamicResource TextBrush}"><TextBlock Text="1" Style="{StaticResource StepNumber}" Foreground="{DynamicResource Bg0Brush}" /></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="D'où elle vient" Style="{StaticResource StepTitle}" />
+                                    <TextBlock Text="Le dossier du programme en cause et sa signature." Style="{StaticResource StepText}" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,0,24,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="32" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource StepBadge}" Width="20" Height="20" CornerRadius="10" HorizontalAlignment="Left" Background="{DynamicResource TextBrush}"><TextBlock Text="2" Style="{StaticResource StepNumber}" Foreground="{DynamicResource Bg0Brush}" /></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Ce qu'elle tentait" Style="{StaticResource StepTitle}" />
+                                    <TextBlock Text="Sa famille (rançongiciel, vol de mots de passe…), sa gravité et la certitude de Rempart." Style="{StaticResource StepText}" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,0,24,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="32" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource StepBadge}" Width="20" Height="20" CornerRadius="10" HorizontalAlignment="Left" Background="{DynamicResource TextBrush}"><TextBlock Text="3" Style="{StaticResource StepNumber}" Foreground="{DynamicResource Bg0Brush}" /></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Ce que Rempart a fait" Style="{StaticResource StepTitle}" />
+                                    <TextBlock Text="Arrêtée, isolée, bloquée avant de démarrer ou coupée d'Internet." Style="{StaticResource StepText}" />
+                                </StackPanel>
+                            </Grid>
+                        </UniformGrid>
+                        <Border Style="{StaticResource Separator}" Margin="0,24,0,4" />
 
                         <TextBlock Text="La gravité, en clair" Style="{StaticResource GuideHeading}" />
                         <TextBlock Style="{StaticResource Body}" Text="•  Critique : Rempart est certain à 90 % ou plus. Ne l'autorisez pas, sauf si vous savez exactement ce que vous faites." />
                         <TextBlock Style="{StaticResource Body}" Text="•  Élevée : comportement clairement malveillant (certitude de 70 à 89 %)." />
                         <TextBlock Style="{StaticResource Body}" Text="•  Modérée : plusieurs indices suspects réunis. Une erreur reste possible, surtout pour un outil peu connu." />
                         <TextBlock Style="{StaticResource Body}" Text="•  Faible : simple soupçon, bloqué par prudence." />
-                        <TextBlock Style="{StaticResource Body}" Text="•  Autorisée : vous avez décidé que c'était une erreur. Rempart ne la bloque plus." />
 
                         <TextBlock Text="Les réactions de Rempart" Style="{StaticResource GuideHeading}" />
                         <TextBlock Style="{StaticResource Body}" Text="•  Isolé en quarantaine : le fichier est chiffré et rangé à l'écart. Il ne peut plus rien faire, mais il reste restaurable." />
-                        <TextBlock Style="{StaticResource Body}" Text="•  Processus arrêté ou bloqué avant de démarrer : le programme ou la commande n'a jamais pu s'exécuter." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Processus arrêté ou bloqué avant de démarrer : le programme ou la commande a été fermé, ou n'a jamais pu s'exécuter." />
                         <TextBlock Style="{StaticResource Body}" Text="•  Accès à Internet coupé : le programme ne peut plus rien envoyer ni télécharger." />
                         <TextBlock Style="{StaticResource Body}" Text="•  Mis en pause : le programme est figé le temps que vous décidiez." />
 
                         <TextBlock Text="Que faire ?" Style="{StaticResource GuideHeading}" />
                         <TextBlock Style="{StaticResource Body}" Text="•  Rien, dans la grande majorité des cas. La menace est neutralisée." />
-                        <TextBlock Style="{StaticResource Body}" Text="•  Autoriser : si vous reconnaissez un programme que vous avez installé vous-même et que Rempart a bloqué à tort. Il est remis en place et ne sera plus bloqué." />
-                        <TextBlock Style="{StaticResource Body}" Text="•  Supprimer définitivement : détruit le fichier isolé. La mémoire immunitaire garde ce qu'elle a appris, ses variantes resteront reconnues." />
-                        <TextBlock Style="{StaticResource Body}" Text="•  Cochez plusieurs cartes pour autoriser plusieurs éléments d'un coup." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  À décider : Rempart n'est pas certain. Un programme en pause ne s'exécute pas tant que vous n'avez pas choisi." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  C'est une erreur : si vous reconnaissez un programme que vous avez installé vous-même. Il est remis en place et ne sera plus bloqué." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Supprimer pour toujours : détruit le fichier isolé. La mémoire immunitaire garde ce qu'elle a appris, ses variantes resteront reconnues." />
+                        <TextBlock Style="{StaticResource Body}" Text="•  Pour en autoriser plusieurs d'un coup, cochez leurs lignes : la case apparaît au passage de la souris." />
 
                         <TextBlock Text="Bon à savoir" Style="{StaticResource GuideHeading}" />
                         <TextBlock Style="{StaticResource Body}" Text="•  Quand la menace visait une commande lancée avec un outil de Windows (PowerShell, cmd…), l'autoriser revient à ne plus surveiller cet outil : c'est déconseillé." />
                         <TextBlock Style="{StaticResource Body}" Text="•  « VirusTotal » ouvre une page dans votre navigateur : seule l'empreinte du fichier est transmise, jamais le fichier. Rempart, lui, n'envoie rien sur Internet." />
                         <TextBlock Style="{StaticResource Body}" Text="•  Chaque menace est aussi mémorisée par la mémoire immunitaire, qui reconnaîtra ses variantes." />
                     </StackPanel>
-                </Border>
-            </StackPanel>
+                </Grid>
+            </Grid>
         </ScrollViewer>
+
+        <!-- ============================================== À gauche : la liste -->
+        <Grid Width="336" Margin="16,0,0,0" HorizontalAlignment="Left">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <StackPanel Margin="16,40,0,0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource IconButton}" Content="&#xE72C;" ToolTip="Actualiser" AutomationProperties.Name="Actualiser" Command="{Binding RefreshCommand}" />
+                        <ToggleButton Style="{StaticResource IconToggle}" Content="&#xE897;" ToolTip="Comment lire cette page" AutomationProperties.Name="Comment lire cette page"
+                                      IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=guide, Mode=OneWay}" Click="OnGuide" />
+                    </StackPanel>
+                    <TextBlock Text="Menaces bloquées" Style="{StaticResource PageTitle}" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <TextBlock Text="{Binding HeroTitle}" Style="{StaticResource PageSubtitle}" TextWrapping="NoWrap" ToolTip="{Binding HeroText}" Margin="0,0,-24,0" />
+            </StackPanel>
+
+            <Grid Grid.Row="1" Margin="0,16,0,0">
+                <TextBox x:Name="SearchBox" Style="{StaticResource SearchInput}" Tag="Rechercher" Height="36" Padding="36,7,44,7" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="Un programme, une menace, un dossier…" />
+                <ToggleButton x:Name="FilterButton" Style="{StaticResource IconToggle}" Content="&#xE71C;" HorizontalAlignment="Right" Margin="0,0,2,0" ToolTip="Filtrer et trier"
+                              AutomationProperties.Name="Filtrer et trier" />
+            </Grid>
+
+            <!-- Un filtre est en place -->
+            <DockPanel Grid.Row="2" Margin="16,10,8,0" Visibility="{Binding IsFiltered, Converter={StaticResource BoolToVis}}">
+                <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Effacer les filtres" FontSize="13" Command="{Binding ClearFiltersCommand}" />
+                <TextBlock Text="{Binding FilteredText}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+            </DockPanel>
+
+            <ListBox x:Name="JournalList" Grid.Row="3" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource ThreatRow}" Margin="0,6,0,0" Padding="0,0,0,24"
+                     ItemsSource="{Binding ItemsView}" SelectedItem="{Binding Selected, Mode=TwoWay}" VirtualizingPanel.IsVirtualizingWhenGrouping="True" AutomationProperties.Name="Menaces bloquées"
+                     PreviewMouseLeftButtonUp="OnListClick">
+                <ListBox.GroupStyle>
+                    <GroupStyle ContainerStyle="{StaticResource FlatGroup}">
+                        <GroupStyle.HeaderTemplate>
+                            <DataTemplate>
+                                <TextBlock x:Name="Head" Text="{Binding Name}" Margin="16,14,16,4" FontSize="12" LineHeight="16" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Items[0].IsDecision, FallbackValue=False}" Value="True">
+                                        <Setter TargetName="Head" Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </GroupStyle.HeaderTemplate>
+                    </GroupStyle>
+                </ListBox.GroupStyle>
+            </ListBox>
+
+            <StackPanel Grid.Row="3" Margin="16,24,16,0" VerticalAlignment="Top" Visibility="{Binding NothingMatches, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="Aucune menace ne correspond" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock Text="Essayez une autre recherche ou une période plus longue." Style="{StaticResource StepText}" />
+            </StackPanel>
+
+            <!-- Sélection multiple -->
+            <Border Grid.Row="4" Style="{StaticResource Card}" Padding="16,12" Margin="0,8,0,24" Visibility="{Binding SelectedCount, Converter={StaticResource CountToVis}}">
+                <StackPanel>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Tout sélectionner" FontSize="13" Command="{Binding SelectAllCommand}" />
+                        <TextBlock Text="{Binding PickedText}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Style="{StaticResource PrimaryButton}" Content="Autoriser la sélection" Height="32" Padding="14,0" Command="{Binding UnblockSelectedCommand}" />
+                        <Button Style="{StaticResource GhostButton}" Content="Annuler" Height="32" Padding="14,0" Margin="4,0,0,0" Command="{Binding ClearSelectionCommand}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Filtrer et trier -->
+            <Popup x:Name="FilterSheet" Placement="Bottom" PlacementTarget="{Binding ElementName=SearchBox}" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
+                   VerticalOffset="-10" HorizontalOffset="-16" IsOpen="{Binding IsChecked, ElementName=FilterButton, Mode=TwoWay}">
+                <Border Margin="16" CornerRadius="8" Background="{DynamicResource PopupBrush}" BorderBrush="{DynamicResource PopupBorderBrush}" BorderThickness="1" Width="420" Padding="20,18,20,14">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.4" Color="{DynamicResource ShadowColor}" />
+                    </Border.Effect>
+                    <StackPanel TextElement.FontFamily="{StaticResource TextFont}" TextElement.FontSize="14" TextElement.Foreground="{DynamicResource TextBrush}">
+                        <TextBlock Text="État" Style="{StaticResource FilterLabel}" />
+                        <WrapPanel Margin="0,0,0,10">
+                            <RadioButton Style="{StaticResource Chip}" GroupName="ThreatFilter" Margin="0,0,6,6"
+                                         IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=all, Mode=TwoWay}">
+                                <TextBlock><Run Text="Toutes · " /><Run Text="{Binding Count, Mode=OneWay}" /></TextBlock>
+                            </RadioButton>
+                            <RadioButton Style="{StaticResource Chip}" GroupName="ThreatFilter" Margin="0,0,6,6"
+                                         IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=quarantine, Mode=TwoWay}">
+                                <TextBlock><Run Text="En quarantaine · " /><Run Text="{Binding QuarantinedCount, Mode=OneWay}" /></TextBlock>
+                            </RadioButton>
+                            <RadioButton Style="{StaticResource Chip}" Content="Arrêtées ou bloquées" GroupName="ThreatFilter" Margin="0,0,6,6"
+                                         IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=stopped, Mode=TwoWay}" />
+                            <RadioButton Style="{StaticResource Chip}" GroupName="ThreatFilter" Margin="0,0,6,6" ToolTip="Certitude de 90 % ou plus"
+                                         IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=critical, Mode=TwoWay}">
+                                <TextBlock><Run Text="Critiques · " /><Run Text="{Binding CriticalCount, Mode=OneWay}" /></TextBlock>
+                            </RadioButton>
+                            <RadioButton Style="{StaticResource Chip}" GroupName="ThreatFilter" Margin="0,0,6,6" ToolTip="Éléments que vous avez autorisés après coup"
+                                         IsChecked="{Binding Filter, Converter={StaticResource EqBool}, ConverterParameter=unblocked, Mode=TwoWay}">
+                                <TextBlock><Run Text="Autorisées · " /><Run Text="{Binding UnblockedCount, Mode=OneWay}" /></TextBlock>
+                            </RadioButton>
+                        </WrapPanel>
+
+                        <TextBlock Text="Période" Style="{StaticResource FilterLabel}" />
+                        <WrapPanel Margin="0,0,0,10">
+                            <RadioButton Style="{StaticResource Chip}" Content="30 jours" GroupName="TPeriod" Margin="0,0,6,6"
+                                         IsChecked="{Binding Period, Converter={StaticResource EqBool}, ConverterParameter=all, Mode=TwoWay}" />
+                            <RadioButton Style="{StaticResource Chip}" Content="7 jours" GroupName="TPeriod" Margin="0,0,6,6"
+                                         IsChecked="{Binding Period, Converter={StaticResource EqBool}, ConverterParameter=week, Mode=TwoWay}" />
+                            <RadioButton Style="{StaticResource Chip}" Content="24 h" GroupName="TPeriod" Margin="0,0,6,6"
+                                         IsChecked="{Binding Period, Converter={StaticResource EqBool}, ConverterParameter=day, Mode=TwoWay}" />
+                        </WrapPanel>
+
+                        <TextBlock Text="Famille" Style="{StaticResource FilterLabel}" />
+                        <RadioButton Style="{StaticResource Chip}" Content="Toutes" GroupName="TFamily" Margin="0,0,6,6" HorizontalAlignment="Left"
+                                     IsChecked="{Binding FamilyFilter, Converter={StaticResource EqBool}, ConverterParameter='', Mode=TwoWay}" />
+                        <ListBox Style="{StaticResource ChipList}" ItemsSource="{Binding Families}" DisplayMemberPath="Label" SelectedValuePath="Name"
+                                 SelectedValue="{Binding FamilyFilter, Mode=TwoWay}" Margin="0,0,0,10" MaxHeight="120" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+
+                        <TextBlock Text="Ordre" Style="{StaticResource FilterLabel}" />
+                        <WrapPanel Margin="0,0,0,10">
+                            <RadioButton Style="{StaticResource Chip}" Content="Par jour" GroupName="TSort" Margin="0,0,6,6"
+                                         IsChecked="{Binding Sort, Converter={StaticResource EqBool}, ConverterParameter=recent, Mode=TwoWay}" />
+                            <RadioButton Style="{StaticResource Chip}" Content="Les plus graves d'abord" GroupName="TSort" Margin="0,0,6,6"
+                                         IsChecked="{Binding Sort, Converter={StaticResource EqBool}, ConverterParameter=score, Mode=TwoWay}" />
+                            <RadioButton Style="{StaticResource Chip}" Content="Par programme" GroupName="TSort" Margin="0,0,6,6"
+                                         IsChecked="{Binding Sort, Converter={StaticResource EqBool}, ConverterParameter=name, Mode=TwoWay}" />
+                        </WrapPanel>
+
+                        <Border Style="{StaticResource Separator}" Margin="0,2,0,10" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Effacer les filtres" Command="{Binding ClearFiltersCommand}"
+                                    Visibility="{Binding IsFiltered, Converter={StaticResource BoolToVis}}" />
+                            <Button Style="{StaticResource LinkButton}" Content="Sélectionner plusieurs menaces" HorizontalAlignment="Left" Click="OnSelectMode" />
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </Popup>
+        </Grid>
     </Grid>
 </UserControl>

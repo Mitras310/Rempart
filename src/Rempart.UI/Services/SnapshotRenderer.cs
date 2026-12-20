@@ -34,6 +34,9 @@ public static class SnapshotRenderer
         InterfacePrefs.ReadOnly = true;
         AlertSounds.Muted = true;
         Loc.MissingLog = Loc.IsEnglish ? new HashSet<string>() : null;
+
+        // REMPART_SNAPSHOT_THEME=jour : les mêmes pages sur la palette claire (nuit par défaut, quelle que soit l'heure du PC).
+        ThemeManager.SetMode(Environment.GetEnvironmentVariable("REMPART_SNAPSHOT_THEME") == "jour" ? ThemeMode.Day : ThemeMode.Night, save: false);
         var vm = new MainViewModel(demoMode: true);
         vm.Start();
         vm.DismissToastCommand.Execute(null);
@@ -119,6 +122,31 @@ public static class SnapshotRenderer
         foreach (string page in new[] { "threats", "quarantine" }.Where(Wanted))
         {
             vm.CurrentPageKey = page;
+            if (page == "threats")
+            {
+                // Le dossier d'une menace déjà arrêtée, une sélection multiple et la feuille de filtres.
+                vm.Threats.Selected = vm.Threats.Items.FirstOrDefault();
+                Pump();
+                Render(window, Path.Combine(directory, "threats-file.png"));
+                foreach (var item in vm.Threats.Items.Where(i => i.Selectable).Take(2))
+                {
+                    item.IsSelected = true;
+                }
+
+                vm.Threats.Filter = "quarantine";
+                Pump();
+                Render(window, Path.Combine(directory, "threats-picked.png"));
+                vm.Threats.Filter = "all";
+                vm.Threats.ClearSelectionCommand.Execute(null);
+                if (Descendants(window).OfType<System.Windows.Controls.Primitives.Popup>().FirstOrDefault(p => p.Name == "FilterSheet") is { } sheet)
+                {
+                    sheet.IsOpen = true;
+                    Pump();
+                    RenderElement(sheet.Child as FrameworkElement, Path.Combine(directory, "threats-filters.png"));
+                    sheet.IsOpen = false;
+                }
+            }
+
             if (page == "threats")
             {
                 vm.Threats.Tab = "guide";
@@ -319,7 +347,7 @@ public static class SnapshotRenderer
             {
                 ("notification-bloquee.png", new DesktopNotice(NoticeKind.Blocked, "Menace bloquée", "InjectView.exe", "Injection de code",
                     "Arrêté et mis en quarantaine", "Rempart:Behavior/CodeInjection", 95, "threats")),
-                ("notification-lsass.png", new DesktopNotice(NoticeKind.Blocked, "Menace bloquée", "powershell.exe", "Vol de mots de passe",
+                ("notification-mots-de-passe.png", new DesktopNotice(NoticeKind.Blocked, "Menace bloquée", "powershell.exe", "Vol de mots de passe",
                 "Arrêté", "Rempart:HackTool/LsassDump.Tool", 0, "threats")),
             ("notification-attaque.png", new DesktopNotice(NoticeKind.Blocked, "Attaque en cours", Loc.F("{0} menaces bloquées en {1} min", 7, 2), null,
                 "Rempart s'en occupe : tout est arrêté", Loc.F("Dernière : {0} — {1}", "powershell.exe", Loc.T("Vol de mots de passe")), 0, "threats")),
@@ -364,15 +392,26 @@ public static class SnapshotRenderer
 
         if (Wanted("theme"))
         {
-            // Un autre thème
-            ThemeManager.ApplyPreset(ThemeManager.Presets[2], save: false);
+            // Une autre couleur d'accent, puis l'autre ambiance, page ouverte : tout doit suivre sans rien laisser de l'ancienne.
+            ThemeManager.ApplyPreset(ThemeManager.Presets[3], save: false);
             vm.CurrentPageKey = "settings";
             Pump();
-            Render(window, Path.Combine(directory, "theme-amethyste-settings.png"));
+            Render(window, Path.Combine(directory, "theme-accent-settings.png"));
             vm.CurrentPageKey = "dashboard";
             Pump();
-            Render(window, Path.Combine(directory, "theme-amethyste-dashboard.png"));
+            Render(window, Path.Combine(directory, "theme-accent-dashboard.png"));
             ThemeManager.ApplyPreset(ThemeManager.Presets[0], save: false);
+            var mode = ThemeManager.Mode;
+            foreach (string page in new[] { "settings", "dashboard", "activity", "firewall", "threats" })
+            {
+                vm.CurrentPageKey = page;
+                Pump();
+                ThemeManager.SetMode(mode == ThemeMode.Day ? ThemeMode.Night : ThemeMode.Day, save: false);
+                Pump();
+                Render(window, Path.Combine(directory, $"theme-bascule-{page}.png"));
+                ThemeManager.SetMode(mode, save: false);
+                Pump();
+            }
         }
 
         // Changement de langue à chaud, comme depuis Paramètres : page ouverte retraduite, puis retour à la langue de départ
@@ -518,8 +557,8 @@ public static class SnapshotRenderer
         // Attaque en cours : une seule carte sur le tableau de bord, décisions en tête de « Menaces bloquées », « ! » au menu
         if (Wanted("situation"))
         {
-            vm.SimulateBlocks(("powershell.exe", "Vol de mots de passe"), ("rundll32.exe", "Vol de mots de passe"), ("InjectView.exe", "Injection de code"),
-                ("svchost.exe", "Injection de code"));
+            vm.SimulateBlocks(("powershell.exe", "Vol de mots de passe", Rempart.Core.Models.ShieldIds.Spyware), ("rundll32.exe", "Vol de mots de passe", Rempart.Core.Models.ShieldIds.Spyware),
+                ("InjectView.exe", "Injection de code", Rempart.Core.Models.ShieldIds.Ransomware), ("svchost.exe", "Injection de code", Rempart.Core.Models.ShieldIds.Ransomware));
             // Rapport d'enquête du détective, composé par le vrai code du moteur (même texte que le service enverrait).
             var enquetes = DemoInvestigations();
             vm.Alerts.Add(new Rempart.Core.Models.PendingAlert
@@ -565,12 +604,62 @@ public static class SnapshotRenderer
             Render(window, Path.Combine(directory, "situation-threats.png"));
             var journal = Descendants(window).OfType<System.Windows.Controls.ListBox>().FirstOrDefault(l => l.Name == "JournalList");
             var scroller = journal is null ? null : Descendants(journal).OfType<System.Windows.Controls.ScrollViewer>().FirstOrDefault();
-            scroller?.ScrollToVerticalOffset(3);
+            scroller?.ScrollToVerticalOffset(160);
             Pump();
-            Render(window, Path.Combine(directory, "situation-threats-folded.png"));
-            scroller?.ScrollToVerticalOffset(0);
-            Pump();
-            Render(window, Path.Combine(directory, "situation-threats-unfolded.png"));
+            Render(window, Path.Combine(directory, "situation-threats-scrolled.png"));
+            vm.CurrentPageKey = "dashboard";
+        }
+
+        // L'accueil dans ses autres états : tout va bien, surveillance seule, boucliers éteints, et la plus petite fenêtre permise.
+        if (Wanted("etats"))
+        {
+            vm.CurrentPageKey = "dashboard";
+            void Show(string name, Action<Rempart.Core.Models.StatusSnapshot> change)
+            {
+                var status = System.Text.Json.JsonSerializer.Deserialize<Rempart.Core.Models.StatusSnapshot>(System.Text.Json.JsonSerializer.Serialize(vm.Status))!;
+                change(status);
+                vm.ApplyStatus(status);
+                Pump();
+                Render(window, Path.Combine(directory, $"etats-{name}.png"));
+            }
+
+            Show("calme", s => s.Alerts.Clear());
+            Show("surveillance", s =>
+            {
+                s.ResponseMode = Rempart.Core.Models.ResponseMode.AuditOnly;
+                s.State = Rempart.Core.Models.ProtectionState.AtRisk;
+                s.StateText = "Mode surveillance seule : rien n'est bloqué";
+            });
+            Show("eteints", s =>
+            {
+                s.ResponseMode = Rempart.Core.Models.ResponseMode.Automatic;
+                s.State = Rempart.Core.Models.ProtectionState.AtRisk;
+                s.StateText = "2 boucliers sont désactivés";
+                foreach (var shield in s.Shields.Where(x => x.Id is Rempart.Core.Models.ShieldIds.Ransomware or Rempart.Core.Models.ShieldIds.Script))
+                {
+                    shield.Enabled = false;
+                    shield.Status = Rempart.Core.Models.ShieldStatus.Disabled;
+                }
+            });
+            (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
+            Show("petite", s =>
+            {
+                s.State = Rempart.Core.Models.ProtectionState.Protected;
+                s.StateText = "Votre PC est protégé";
+                foreach (var shield in s.Shields)
+                {
+                    shield.Enabled = true;
+                    shield.Status = Rempart.Core.Models.ShieldStatus.Active;
+                }
+            });
+            foreach (string page in Pages.Skip(1))
+            {
+                vm.CurrentPageKey = page;
+                Pump();
+                Render(window, Path.Combine(directory, $"etats-petite-{page}.png"));
+            }
+
+            (window.Width, window.Height) = (1360, 900);
             vm.CurrentPageKey = "dashboard";
         }
 
@@ -641,28 +730,32 @@ public static class SnapshotRenderer
         }
     }
 
-    private static void Render(Window window, string path)
+    private static void Render(Window window, string path) => RenderElement(window.Content as FrameworkElement, path);
+
+    private static void RenderElement(FrameworkElement? root, string path)
     {
-        if (window.Content is not FrameworkElement root)
+        if (root is null)
         {
             return;
         }
 
         root.UpdateLayout();
-        var dpi = VisualTreeHelper.GetDpi(window);
+        var dpi = VisualTreeHelper.GetDpi(root);
         // REMPART_SNAPSHOT_SCALE=2 : captures en double résolution (site, écrans haute densité), rendu vectoriel net.
         double factor = double.TryParse(Environment.GetEnvironmentVariable("REMPART_SNAPSHOT_SCALE"), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out double f) && f is >= 1 and <= 4 ? f : 1;
         double scaleX = dpi.DpiScaleX * factor, scaleY = dpi.DpiScaleY * factor;
-        int width = (int)Math.Ceiling(root.ActualWidth * scaleX);
-        int height = (int)Math.Ceiling(root.ActualHeight * scaleY);
+        // Une carte flottante garde une marge autour d'elle pour son ombre : elle fait partie de l'image.
+        double fullWidth = root.ActualWidth + root.Margin.Left + root.Margin.Right, fullHeight = root.ActualHeight + root.Margin.Top + root.Margin.Bottom;
+        int width = (int)Math.Ceiling(fullWidth * scaleX);
+        int height = (int)Math.Ceiling(fullHeight * scaleY);
         var bitmap = new RenderTargetBitmap(width, height, 96 * scaleX, 96 * scaleY, PixelFormats.Pbgra32);
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
-            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x09, 0x0C, 0x12)), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+            dc.DrawRectangle(Res.Brush("Bg0Brush"), null, new Rect(0, 0, fullWidth, fullHeight));
             // Viewbox fixé à la fenêtre : un élément qui déborde (rogné à l'écran) ne doit pas rétrécir toute la capture.
-            var bounds = new Rect(0, 0, root.ActualWidth, root.ActualHeight);
+            var bounds = new Rect(0, 0, fullWidth, fullHeight);
             dc.DrawRectangle(new VisualBrush(root) { Viewbox = bounds, ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.None }, null, bounds);
         }
 

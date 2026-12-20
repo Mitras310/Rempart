@@ -7,74 +7,52 @@
             <Setter Property="Margin" Value="0,16,0,8" />
         </Style>
         <Style x:Key="StatValue" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="22" />
+            <Setter Property="FontSize" Value="20" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
             <Setter Property="HorizontalAlignment" Value="Right" />
         </Style>
         <Style x:Key="ToneBg" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource NeutralSoftBrush}" />
+            <Setter Property="Background" Value="{DynamicResource NeutralSoftBrush}" />
             <Style.Triggers>
-                <DataTrigger Binding="{Binding Tone}" Value="accent">
-                    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Tone}" Value="info">
-                    <Setter Property="Background" Value="{StaticResource InfoSoftBrush}" />
-                </DataTrigger>
                 <DataTrigger Binding="{Binding Tone}" Value="warning">
-                    <Setter Property="Background" Value="{StaticResource WarningSoftBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource WarningSoftBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Tone}" Value="danger">
-                    <Setter Property="Background" Value="{StaticResource DangerSoftBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
         <Style x:Key="ToneFg" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Style.Triggers>
-                <DataTrigger Binding="{Binding Tone}" Value="accent">
-                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Tone}" Value="info">
-                    <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
-                </DataTrigger>
                 <DataTrigger Binding="{Binding Tone}" Value="warning">
-                    <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Tone}" Value="danger">
-                    <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="ToneIcon" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
-            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Tone}" Value="accent">
-                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Tone}" Value="info">
-                    <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Tone}" Value="warning">
-                    <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Tone}" Value="danger">
-                    <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
-                </DataTrigger>
-            </Style.Triggers>
+        <Style x:Key="QuietIcon" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
         </Style>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="32,18,32,32">
+        <StackPanel Margin="32,40,32,32">
             <!-- ============================================== En-tête -->
             <Grid>
-                <StackPanel>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,24,0">
                     <TextBlock Text="Exclusions et règles" Style="{StaticResource PageTitle}" />
                     <TextBlock Text="Ce que Rempart ne doit pas analyser, et toutes les autres exceptions de votre protection, au même endroit."
-                               Style="{StaticResource PageSubtitle}" />
+                               Style="{StaticResource PageSubtitle}" TextWrapping="Wrap" />
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,6,0,0">
                     <Button Style="{StaticResource SecondaryButton}" Content="Importer…" Margin="0,0,8,0" Command="{Binding ImportCommand}"
                             ToolTip="Ajouter les exclusions d'un fichier exporté depuis Rempart" />
                     <Button Style="{StaticResource SecondaryButton}" Content="Exporter…" Command="{Binding ExportCommand}"
@@ -86,10 +64,10 @@
             <Border Margin="0,16,0,0" Padding="22,16">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource Card}">
-                        <Setter Property="Background" Value="{StaticResource HeroProtectedBrush}" />
+                        <Setter Property="Background" Value="{DynamicResource CardBrush}" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding RiskyCount, Converter={StaticResource CountToVis}}" Value="Visible">
-                                <Setter Property="Background" Value="{StaticResource HeroWarningBrush}" />
+                                <Setter Property="Background" Value="{DynamicResource CardBrush}" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -100,10 +78,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Border Width="56" Height="56" CornerRadius="17" Background="{DynamicResource AccentSoftBrush}">
-                        <TextBlock Text="&#xE71C;" Style="{StaticResource Icon}" FontSize="24" Foreground="{DynamicResource AccentBrush}" />
-                    </Border>
-                    <StackPanel Grid.Column="1" Margin="18,0" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" Margin="0,0,18,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding HeroTitle}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding HeroText}" Style="{StaticResource Body}" Margin="0,4,0,0" TextWrapping="Wrap" />
                     </StackPanel>
@@ -125,7 +100,7 @@
                             <TextBlock Text="empreintes" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
                         </StackPanel>
                         <StackPanel>
-                            <TextBlock Text="{Binding RiskyCount}" Style="{StaticResource StatValue}" Foreground="{StaticResource DangerBrush}" />
+                            <TextBlock Text="{Binding RiskyCount}" Style="{StaticResource StatValue}" Foreground="{DynamicResource DangerBrush}" />
                             <TextBlock Text="à risque élevé" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
                         </StackPanel>
                     </StackPanel>
@@ -152,13 +127,14 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{Binding Glyph}" Style="{StaticResource ToneIcon}" FontSize="14" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" Margin="9,0,0,0" />
-                                            <Border Grid.Column="2" Style="{StaticResource ToneBg}" CornerRadius="8" Padding="7,1">
-                                                <TextBlock Text="{Binding Risk}" Style="{StaticResource ToneFg}" FontSize="10.5" FontWeight="SemiBold" />
-                                            </Border>
+                                            <TextBlock Text="{Binding Glyph}" Style="{StaticResource QuietIcon}" FontSize="14" VerticalAlignment="Top" Margin="0,3,0,0" />
+                                            <WrapPanel Grid.Column="1" Margin="9,0,0,0">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource ToneBg}" CornerRadius="6" Padding="7,1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Risk}" Style="{StaticResource ToneFg}" FontSize="12" FontWeight="SemiBold" />
+                                                </Border>
+                                            </WrapPanel>
                                         </Grid>
                                         <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0" />
                                     </StackPanel>
@@ -172,26 +148,26 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBox Style="{StaticResource Input}" Tag="{Binding Placeholder}" Text="{Binding NewValue, UpdateSourceTrigger=PropertyChanged}"
-                                     FontFamily="{StaticResource MonoFont}" FontSize="12.5" />
+                                     FontFamily="{StaticResource MonoFont}" FontSize="13" />
                             <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="Parcourir…" Margin="8,0,0,0" Command="{Binding BrowseCommand}"
                                     Visibility="{Binding CanBrowse, Converter={StaticResource BoolToVis}}" />
                         </Grid>
-                        <Border CornerRadius="10" Padding="12,8" Margin="0,8,0,0" Visibility="{Binding HasCheck, Converter={StaticResource BoolToVis}}">
+                        <Border CornerRadius="6" Padding="12,8" Margin="0,8,0,0" Visibility="{Binding HasCheck, Converter={StaticResource BoolToVis}}">
                             <Border.Style>
                                 <Style TargetType="Border">
-                                    <Setter Property="Background" Value="{StaticResource NeutralSoftBrush}" />
+                                    <Setter Property="Background" Value="{DynamicResource NeutralSoftBrush}" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding CheckTone}" Value="accent">
                                             <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding CheckTone}" Value="info">
-                                            <Setter Property="Background" Value="{StaticResource InfoSoftBrush}" />
+                                            <Setter Property="Background" Value="{DynamicResource InfoSoftBrush}" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding CheckTone}" Value="warning">
-                                            <Setter Property="Background" Value="{StaticResource WarningSoftBrush}" />
+                                            <Setter Property="Background" Value="{DynamicResource WarningSoftBrush}" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding CheckTone}" Value="danger">
-                                            <Setter Property="Background" Value="{StaticResource DangerSoftBrush}" />
+                                            <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -199,19 +175,19 @@
                             <TextBlock Text="{Binding CheckText}" FontSize="12" TextWrapping="Wrap">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding CheckTone}" Value="accent">
                                                 <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding CheckTone}" Value="info">
-                                                <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource InfoBrush}" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding CheckTone}" Value="warning">
-                                                <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding CheckTone}" Value="danger">
-                                                <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -244,7 +220,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock VerticalAlignment="Center" Style="{StaticResource SectionTitle}" FontSize="16"><Run Text="Vos exclusions" /> <Run Text="{Binding Count, Mode=OneWay}" Foreground="{StaticResource TextMutedBrush}" /></TextBlock>
+                        <TextBlock VerticalAlignment="Center" Style="{StaticResource SectionTitle}" FontSize="16"><Run Text="Vos exclusions" /> <Run Text="{Binding Count, Mode=OneWay}" Foreground="{DynamicResource TextMutedBrush}" /></TextBlock>
                         <TextBox Grid.Column="1" Style="{StaticResource Input}" Width="260" Margin="12,0" Tag="Rechercher (chemin, note…)" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" />
                         <ComboBox Grid.Column="2" Style="{StaticResource Combo}" Width="180" ItemsSource="{Binding SortChoices}" DisplayMemberPath="Label" SelectedValuePath="Value"
                                   SelectedValue="{Binding Sort, Mode=TwoWay}" />
@@ -277,10 +253,7 @@
                     </WrapPanel>
 
                     <StackPanel Margin="0,22,0,10" HorizontalAlignment="Center" Visibility="{Binding HasRows, Converter={StaticResource BoolToVis}, ConverterParameter=invert}">
-                        <Grid Width="64" Height="64">
-                            <Ellipse Fill="{DynamicResource AccentSoftBrush}" />
-                            <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="26" Foreground="{DynamicResource AccentBrush}" />
-                        </Grid>
+                        <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="28" Foreground="{DynamicResource TextMutedBrush}" />
                         <TextBlock Text="Aucune exclusion" Style="{StaticResource CardTitle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
                         <TextBlock Text="Rempart analyse tout : c'est le plus sûr." Style="{StaticResource Body}" HorizontalAlignment="Center" />
                     </StackPanel>
@@ -299,22 +272,20 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <Border Width="40" Height="40" CornerRadius="12" Style="{StaticResource ToneBg}" VerticalAlignment="Top">
-                                            <TextBlock Text="{Binding Glyph}" Style="{StaticResource ToneIcon}" FontSize="16" />
-                                        </Border>
+                                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource QuietIcon}" FontSize="18" Width="22" VerticalAlignment="Top" Margin="0,2,0,0" />
                                         <StackPanel Grid.Column="1" Margin="14,0,12,0">
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding TypeName}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                <Border Style="{StaticResource ToneBg}" CornerRadius="8" Padding="7,1" Margin="8,0,0,0" ToolTip="{Binding RiskReason}">
-                                                    <TextBlock Text="{Binding RiskText}" Style="{StaticResource ToneFg}" FontSize="10.5" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding TypeName}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <Border Style="{StaticResource ToneBg}" CornerRadius="6" Padding="7,1" Margin="8,0,0,0" ToolTip="{Binding RiskReason}">
+                                                    <TextBlock Text="{Binding RiskText}" Style="{StaticResource ToneFg}" FontSize="12" FontWeight="SemiBold" />
                                                 </Border>
-                                                <Border Style="{StaticResource Pill}" Padding="7,1" Margin="6,0,0,0" Background="{StaticResource NeutralSoftBrush}"
+                                                <Border Style="{StaticResource Pill}" Padding="7,1" Margin="6,0,0,0" Background="{DynamicResource NeutralSoftBrush}"
                                                         Visibility="{Binding Automatic, Converter={StaticResource BoolToVis}}">
-                                                    <TextBlock Text="après un déblocage" Style="{StaticResource PillText}" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" />
+                                                    <TextBlock Text="après un déblocage" Style="{StaticResource PillText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                 </Border>
                                             </StackPanel>
-                                            <TextBlock Text="{Binding Value}" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding Note}" Style="{StaticResource Body}" FontSize="12.5" Margin="0,3,0,0" TextWrapping="Wrap"
+                                            <TextBlock Text="{Binding Value}" FontFamily="{StaticResource MonoFont}" FontSize="13" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Note}" Style="{StaticResource Body}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap"
                                                        Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
                                             <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap"><Run Text="{Binding CreatedText, Mode=OneWay}" /> <Run Text="·" /> <Run Text="{Binding RiskReason, Mode=OneWay}" /></TextBlock>
                                         </StackPanel>
@@ -327,7 +298,7 @@
                                             <Button Style="{StaticResource SecondaryButton}" Padding="12,7" ToolTip="Retirer cette exclusion : l'élément sera de nouveau analysé"
                                                     Command="{Binding DataContext.RemoveExclusionCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
                                                 <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,6,0" Foreground="{StaticResource DangerBrush}" />
+                                                    <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,6,0" />
                                                     <TextBlock Text="Retirer" />
                                                 </StackPanel>
                                             </Button>
@@ -354,12 +325,10 @@
                                 Command="{Binding DataContext.OpenOtherCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Key}">
                             <StackPanel>
                                 <Grid>
-                                    <Border Width="36" Height="36" CornerRadius="11" Background="{StaticResource NeutralSoftBrush}" HorizontalAlignment="Left">
-                                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="15" Foreground="{StaticResource TextSecondaryBrush}" />
-                                    </Border>
-                                    <TextBlock Text="&#xE76C;" Style="{StaticResource Icon}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="18" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Left" />
+                                    <TextBlock Text="&#xE76C;" Style="{StaticResource Icon}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 </Grid>
-                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" Foreground="{StaticResource TextBrush}" Margin="0,12,0,4" />
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextBrush}" Margin="0,12,0,4" />
                                 <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding CountText}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,8,0,0" />
                             </StackPanel>

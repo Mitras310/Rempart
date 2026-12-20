@@ -1,120 +1,178 @@
 using System;
-using System.IO;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Rempart.UI.Services;
 
+/// <summary>Ambiance choisie dans Paramètres : toujours claire, toujours sombre, ou selon l'heure de la journée.</summary>
+public enum ThemeMode
+{
+    Auto,
+    Day,
+    Night
+}
+
 /// <summary>
-/// Thèmes de l'interface : ambiances prédéfinies ou couleur choisie librement. Seules les couleurs d'ACCENT changent ;
-/// les couleurs d'alerte (rouge = danger, orange = attention) restent fixes pour être reconnues d'un coup d'œil.
-/// Le changement est instantané (ressources dynamiques) et mémorisé pour l'utilisateur.
+/// Apparence de Rempart. Deux palettes complètes, Nuit et Jour (Theme\Nuit.xaml et Theme\Jour.xaml, mêmes clés), et une couleur
+/// d'accent. Les couleurs qui ont un sens (rouge = menace, orange = à décider) ne dépendent jamais de la couleur d'accent.
+/// Le changement est immédiat : toutes les vues utilisent des ressources dynamiques. Le choix est mémorisé pour l'utilisateur.
 /// </summary>
 public static class ThemeManager
 {
-    public sealed record ThemePreset(string Id, string Name, string Tagline, string Accent, string AccentAlt);
+    /// <param name="Night">Couleur sur fond sombre.</param>
+    /// <param name="Day">Couleur sur fond clair ; vide : calculée à partir de <paramref name="Night"/>, assez foncée pour rester lisible.</param>
+    public sealed record ThemePreset(string Id, string Name, string Tagline, string Night, string? Day = null);
 
     public static readonly ThemePreset[] Presets =
     {
-        new("emeraude", "Émeraude", "La signature de Rempart", "#FF2EE6A6", "#FF19B8FF"),
-        new("ocean", "Océan", "Bleu profond et indigo", "#FF38BDF8", "#FF6366F1"),
-        new("amethyste", "Améthyste", "Violet et rose", "#FFA78BFA", "#FFF472B6"),
-        new("aurore", "Aurore", "Rose et corail", "#FFF472B6", "#FFFB923C"),
-        new("or", "Or royal", "Doré et ambré", "#FFFCD34D", "#FFF59E0B"),
-        new("neon", "Néon", "Cyan électrique et lime", "#FF22D3EE", "#FFA3E635"),
-        new("platine", "Platine", "Sobre et élégant", "#FFE2E8F0", "#FF94A3B8")
+        new("citadelle", "Citadelle", "La pierre claire et l'ardoise", "#FFF3F0EA", "#FF1F3555"),
+        new("emeraude", "Émeraude", "Le vert des premières versions", "#FF5FD6A8"),
+        new("ocean", "Océan", "Bleu clair", "#FF7CC4F5"),
+        new("amethyste", "Améthyste", "Violet doux", "#FFBBA6F7"),
+        new("aurore", "Aurore", "Rose", "#FFF3A0C8"),
+        new("or", "Or", "Jaune doré", "#FFF0CE6E"),
+        new("neon", "Turquoise", "Bleu-vert vif", "#FF5CD3E2"),
+        new("platine", "Platine", "Gris clair", "#FFD5DBE4")
     };
 
     public const string CustomId = "custom";
 
-    private sealed class Stored
-    {
-        public string ThemeId { get; set; } = "emeraude";
-        public string? CustomColor { get; set; }
-    }
+    private const string ModeKey = "Ambiance";
+    private const string AccentKey = "AccentId";
+    private const string CustomKey = "CustomColor";
+    private static DispatcherTimer? _clock;
 
-    private static string SettingsFile => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Rempart", "interface.json");
+    public static ThemeMode Mode { get; private set; } = ThemeMode.Auto;
 
-    public static string CurrentId { get; private set; } = "emeraude";
+    /// <summary>Palette affichée en ce moment : vrai pour Jour.</summary>
+    public static bool IsDay { get; private set; }
 
-    /// <summary>Thème modifié : les couleurs calculées par des convertisseurs (état de protection…) doivent être recalculées.</summary>
+    public static string CurrentId { get; private set; } = Presets[0].Id;
+
+    public static Color CustomColor { get; private set; } = (Color)ColorConverter.ConvertFromString("#FF8FA8F0");
+
+    /// <summary>Palette sur le point de changer : la fenêtre garde une image de l'ancienne pour un passage en douceur.</summary>
+    public static event Action? ThemeChanging;
+
+    /// <summary>Palette ou accent modifiés : les couleurs calculées par le code (tableaux, courbes, état…) doivent être relues.</summary>
     public static event Action? ThemeChanged;
-    public static Color CustomColor { get; private set; } = (Color)ColorConverter.ConvertFromString("#FF7C5CFF");
 
-    /// <summary>Applique le thème mémorisé (au démarrage, avant l'ouverture de la fenêtre).</summary>
+    /// <summary>Applique l'apparence mémorisée (au démarrage, avant l'ouverture de la fenêtre).</summary>
     public static void ApplySaved()
     {
-        try
+        if (InterfacePrefs.Get(CustomKey) is { } hex && TryParse(hex, out var c))
         {
-            if (File.Exists(SettingsFile))
-            {
-                var stored = JsonSerializer.Deserialize<Stored>(File.ReadAllText(SettingsFile));
-                if (stored?.CustomColor is { } hex && TryParse(hex, out var c))
-                {
-                    CustomColor = c;
-                }
-
-                if (stored?.ThemeId == CustomId)
-                {
-                    ApplyCustom(CustomColor, save: false);
-                    return;
-                }
-
-                var preset = Array.Find(Presets, p => p.Id == stored?.ThemeId);
-                if (preset is not null)
-                {
-                    ApplyPreset(preset, save: false);
-                }
-            }
+            CustomColor = c;
         }
-        catch
+
+        string? id = InterfacePrefs.Get(AccentKey);
+        CurrentId = id == CustomId || Array.Exists(Presets, p => p.Id == id) ? id! : Presets[0].Id;
+        Mode = InterfacePrefs.Get(ModeKey) switch { "jour" => ThemeMode.Day, "nuit" => ThemeMode.Night, _ => ThemeMode.Auto };
+        Load(WantsDay());
+        Watch();
+    }
+
+    /// <summary>Jour, Nuit ou Automatique.</summary>
+    public static void SetMode(ThemeMode mode, bool save = true)
+    {
+        Mode = mode;
+        if (save)
         {
-            // préférence illisible : thème par défaut
+            InterfacePrefs.Set(ModeKey, mode switch { ThemeMode.Day => "jour", ThemeMode.Night => "nuit", _ => "auto" });
+        }
+
+        Refresh();
+        if (save)
+        {
+            Watch();
         }
     }
 
     public static void ApplyPreset(ThemePreset preset, bool save = true)
     {
-        Apply(Parse(preset.Accent), Parse(preset.AccentAlt));
         CurrentId = preset.Id;
+        ApplyAccent();
         if (save)
         {
             Save();
         }
     }
 
-    /// <summary>Couleur libre : la seconde teinte du dégradé est dérivée (décalage de teinte harmonieux).</summary>
+    /// <summary>Couleur libre : éclaircie ou foncée juste ce qu'il faut pour rester lisible sur la palette affichée.</summary>
     public static void ApplyCustom(Color color, bool save = true)
     {
         CustomColor = color;
-        var (h, s, l) = ToHsl(color);
-        Apply(color, FromHsl((h + 38) % 360, Math.Min(1, s * 1.02), Math.Clamp(l + 0.02, 0, 1)));
         CurrentId = CustomId;
+        ApplyAccent();
         if (save)
         {
             Save();
         }
     }
 
-    private static void Apply(Color accent, Color alt)
+    private static bool WantsDay() => Mode == ThemeMode.Day || Mode == ThemeMode.Auto && Daylight.IsDay(DateTime.Now, TimeZoneInfo.Local);
+
+    private static void Refresh()
     {
+        bool day = WantsDay();
+        if (day != IsDay)
+        {
+            ThemeChanging?.Invoke();
+            Load(day);
+        }
+    }
+
+    /// <summary>En automatique, un seul réveil au prochain lever ou coucher (toutes les dix minutes au plus, si l'heure du PC change).</summary>
+    private static void Watch()
+    {
+        _clock?.Stop();
+        if (Mode != ThemeMode.Auto)
+        {
+            return;
+        }
+
+        if (_clock is null)
+        {
+            _clock = new DispatcherTimer(DispatcherPriority.Background);
+            _clock.Tick += (_, _) =>
+            {
+                Refresh();
+                Watch();
+            };
+        }
+
+        double minutes = Daylight.UntilChange(DateTime.Now, TimeZoneInfo.Local).TotalMinutes;
+        _clock.Interval = TimeSpan.FromMinutes(Math.Clamp(minutes + 0.05, 0.1, 10));
+        _clock.Start();
+    }
+
+    private static void Load(bool day)
+    {
+        var merged = Application.Current.Resources.MergedDictionaries;
+        merged[0] = new ResourceDictionary { Source = new Uri($"/Rempart;component/Theme/{(day ? "Jour" : "Nuit")}.xaml", UriKind.Relative) };
+        IsDay = day;
+        ApplyAccent();
+    }
+
+    private static void ApplyAccent()
+    {
+        var accent = AccentOf(CurrentId, IsDay);
         var res = Application.Current.Resources;
-        var card = Parse("#FF121823");
-        res["AccentColor"] = accent;
-        res["AccentAltColor"] = alt;
         res["AccentBrush"] = Frozen(new SolidColorBrush(accent));
-        res["AccentAltBrush"] = Frozen(new SolidColorBrush(alt));
-        res["AccentSoftBrush"] = Frozen(new SolidColorBrush(Color.FromArgb(0x26, accent.R, accent.G, accent.B)));
-        res["AccentGradient"] = Frozen(Gradient(accent, alt));
-        res["AccentGradientHover"] = Frozen(Gradient(Lighten(accent, 0.18), Lighten(alt, 0.18)));
-        var hero = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        hero.GradientStops.Add(new GradientStop(Mix(accent, card, 0.86), 0));
-        hero.GradientStops.Add(new GradientStop(Mix(alt, card, 0.9), 0.55));
-        hero.GradientStops.Add(new GradientStop(card, 1));
-        res["HeroProtectedBrush"] = Frozen(hero);
+        res["AccentHoverBrush"] = Frozen(new SolidColorBrush(IsDay ? Mix(accent, Colors.White, 0.10) : Mix(accent, Colors.White, 0.35)));
+        res["AccentSoftBrush"] = Frozen(new SolidColorBrush(Color.FromArgb(IsDay ? (byte)0x24 : (byte)0x1F, accent.R, accent.G, accent.B)));
+        res["OnAccentBrush"] = Frozen(new SolidColorBrush(TextOn(accent)));
         ThemeChanged?.Invoke();
+    }
+
+    /// <summary>La couleur d'accent telle qu'elle sera affichée : toujours lisible (contraste d'au moins 4,5) sur la page et les cartes.</summary>
+    public static Color AccentOf(string id, bool day)
+    {
+        var preset = Array.Find(Presets, p => p.Id == id);
+        return preset is null ? Readable(CustomColor, day)
+            : day && preset.Day is { } fixedDay ? Parse(fixedDay)
+            : Readable(Parse(preset.Night), day);
     }
 
     private static void Save()
@@ -122,17 +180,47 @@ public static class ThemeManager
         // Fusion avec les autres préférences de l'interface (langue, dernières visites) : rien n'est écrasé.
         InterfacePrefs.Update(o =>
         {
-            o[nameof(Stored.ThemeId)] = CurrentId;
-            o[nameof(Stored.CustomColor)] = ToHex(CustomColor);
+            o[AccentKey] = CurrentId;
+            o[CustomKey] = ToHex(CustomColor);
         });
     }
 
     // ------------------------------------------------------------------ Couleurs
 
-    public static LinearGradientBrush Gradient(Color a, Color b) =>
-        new(a, b, new Point(0, 0), new Point(1, 1));
+    private static readonly Color NightCard = Parse("#FF2A3142"), DayPage = Parse("#FFCFCAC1"), Ink = Parse("#FF171C28");
 
-    public static Brush PreviewOf(ThemePreset preset) => Frozen(Gradient(Parse(preset.Accent), Parse(preset.AccentAlt)));
+    internal static Color Readable(Color color, bool day)
+    {
+        var (h, s, l) = ToHsl(color);
+        var ground = day ? DayPage : NightCard;
+        for (int i = 0; i < 60 && Contrast(color, ground) < 4.6; i++)
+        {
+            l = Math.Clamp(l + (day ? -0.015 : 0.015), 0, 1);
+            color = FromHsl(h, s, l);
+        }
+
+        return color;
+    }
+
+    /// <summary>Encre ou blanc : le plus lisible des deux sur un bouton de cette couleur.</summary>
+    internal static Color TextOn(Color back) => Contrast(Ink, back) >= Contrast(Colors.White, back) ? Ink : Colors.White;
+
+    internal static double Contrast(Color a, Color b)
+    {
+        double x = Luminance(a), y = Luminance(b);
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    private static double Luminance(Color c)
+    {
+        static double Part(byte v)
+        {
+            double x = v / 255.0;
+            return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4);
+        }
+
+        return 0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B);
+    }
 
     public static Color Parse(string hex) => (Color)ColorConverter.ConvertFromString(hex);
 
@@ -172,8 +260,6 @@ public static class ThemeManager
 
     private static Color Mix(Color a, Color b, double towardB) => Color.FromRgb(
         (byte)(a.R + (b.R - a.R) * towardB), (byte)(a.G + (b.G - a.G) * towardB), (byte)(a.B + (b.B - a.B) * towardB));
-
-    private static Color Lighten(Color c, double amount) => Mix(c, Colors.White, amount);
 
     public static (double H, double S, double L) ToHsl(Color c)
     {

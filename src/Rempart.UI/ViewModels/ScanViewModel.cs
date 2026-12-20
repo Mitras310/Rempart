@@ -444,6 +444,13 @@ public sealed class ScanViewModel : ObservableObject
     private void RefreshView()
     {
         ResultsView.Refresh();
+
+        // Un résultat que le filtre cache n'est plus coché : les boutons de la sélection ne touchent que ce qui est à l'écran.
+        foreach (var r in Results.Where(r => r.IsSelected && !ResultsView.Contains(r)).ToList())
+        {
+            r.IsSelected = false;
+        }
+
         OnPropertyChanged(nameof(NothingMatches));
     }
 

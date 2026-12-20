@@ -6,13 +6,13 @@
         <Style x:Key="Chip" TargetType="ToggleButton">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
             <Setter Property="Margin" Value="0,0,12,12" />
             <Setter Property="Width" Value="316" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Bd" CornerRadius="12" Background="{StaticResource Card2Brush}" BorderBrush="{StaticResource BorderStrongBrush}"
+                        <Border x:Name="Bd" CornerRadius="8" Background="{DynamicResource Card2Brush}" BorderBrush="{DynamicResource BorderStrongBrush}"
                                 BorderThickness="1" Padding="14,12" MinHeight="84">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -20,20 +20,20 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" />
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
                                     <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,8,0" />
-                                    <TextBlock x:Name="StatusText" Text="{Binding Status}" FontSize="11.5" Margin="0,5,0,0" Foreground="{DynamicResource AccentBrush}"
+                                    <TextBlock x:Name="StatusText" Text="{Binding Status}" FontSize="12" Margin="0,5,0,0" Foreground="{DynamicResource AccentBrush}"
                                                Visibility="Collapsed" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <Border x:Name="Box" Grid.Column="1" Width="20" Height="20" CornerRadius="6" BorderThickness="1.5" VerticalAlignment="Top"
-                                        BorderBrush="{StaticResource BorderStrongBrush}">
-                                    <TextBlock x:Name="Mark" Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="11" Foreground="#FF061018" Visibility="Collapsed" />
+                                        BorderBrush="{DynamicResource BorderStrongBrush}">
+                                    <TextBlock x:Name="Mark" Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="12" Foreground="{DynamicResource OnAccentBrush}" Visibility="Collapsed" />
                                 </Border>
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHoverBrush}" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
@@ -58,25 +58,23 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" CornerRadius="14" Background="{StaticResource Card2Brush}" BorderBrush="{StaticResource BorderStrongBrush}"
+                        <Border x:Name="Bd" CornerRadius="8" Background="{DynamicResource Card2Brush}" BorderBrush="{DynamicResource BorderStrongBrush}"
                                 BorderThickness="1" Padding="16,14" MinHeight="152">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
-                                    <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
-                                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="16" Foreground="{DynamicResource AccentBrush}" />
-                                    </Border>
+                                    <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="18" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14.5" Foreground="{StaticResource TextBrush}" />
-                                        <TextBlock Text="{Binding Inspiration}" FontSize="11.5" FontStyle="Italic" Foreground="{StaticResource TextMutedBrush}" />
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextBrush}" />
+                                        <TextBlock Text="{Binding Inspiration}" FontSize="12" FontStyle="Italic" Foreground="{DynamicResource TextMutedBrush}" />
                                     </StackPanel>
                                 </StackPanel>
-                                <TextBlock Text="{Binding Description}" Style="{StaticResource Body}" FontSize="12.5" Margin="0,10,0,0" />
-                                <TextBlock Text="{Binding Impact}" FontSize="11.5" FontWeight="SemiBold" Margin="0,8,0,0" Foreground="{DynamicResource AccentBrush}" />
+                                <TextBlock Text="{Binding Description}" Style="{StaticResource Body}" FontSize="13" Margin="0,10,0,0" />
+                                <TextBlock Text="{Binding Impact}" FontSize="12" FontWeight="SemiBold" Margin="0,8,0,0" Foreground="{DynamicResource AccentBrush}" />
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHoverBrush}" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardHoverBrush}" />
                             </Trigger>
                             <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                 <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
@@ -93,7 +91,7 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="32,18,32,0">
+    <Grid Margin="32,40,32,0">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -115,10 +113,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Border x:Name="HeroIcon" Width="56" Height="56" CornerRadius="17" Background="{DynamicResource AccentSoftBrush}">
-                    <TextBlock Text="&#xE902;" Style="{StaticResource Icon}" FontSize="25" Foreground="{DynamicResource AccentBrush}" />
-                </Border>
-                <StackPanel Grid.Column="1" Margin="18,0" VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" Margin="0,0,18,0" VerticalAlignment="Center">
                     <TextBlock Text="{Binding StateText}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{Binding SquadText}" Style="{StaticResource Body}" Margin="0,3,0,0" />
                     <TextBlock Text="{Binding ImpactText}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
@@ -149,17 +144,17 @@
 
         <!-- ============================================== Onglets -->
         <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,16,0,14">
-            <RadioButton Style="{StaticResource Segment}" Content="En patrouille" GroupName="SentinelTab"
+            <RadioButton Style="{StaticResource PageTab}" Content="En patrouille" GroupName="SentinelTab"
                          IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=patrol, Mode=TwoWay}" />
-            <RadioButton Style="{StaticResource Segment}" Content="Nombre et rythme" GroupName="SentinelTab"
+            <RadioButton Style="{StaticResource PageTab}" Content="Nombre et rythme" GroupName="SentinelTab"
                          IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=mode, Mode=TwoWay}" />
-            <RadioButton Style="{StaticResource Segment}" Content="Où et quoi" GroupName="SentinelTab"
+            <RadioButton Style="{StaticResource PageTab}" Content="Où et quoi" GroupName="SentinelTab"
                          IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=zones, Mode=TwoWay}" />
-            <RadioButton Style="{StaticResource Segment}" GroupName="SentinelTab"
+            <RadioButton Style="{StaticResource PageTab}" GroupName="SentinelTab"
                          IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=suspects, Mode=TwoWay}">
                 <TextBlock><Run Text="À examiner (" /><Run Text="{Binding SuspectCount, Mode=OneWay}" /><Run Text=")" /></TextBlock>
             </RadioButton>
-            <RadioButton Style="{StaticResource Segment}" Content="Comment ça marche" GroupName="SentinelTab"
+            <RadioButton Style="{StaticResource PageTab}" Content="Comment ça marche" GroupName="SentinelTab"
                          IsChecked="{Binding Tab, Converter={StaticResource EqBool}, ConverterParameter=guide, Mode=TwoWay}" />
         </StackPanel>
 
@@ -168,19 +163,19 @@
 
                 <!-- ====================================== En patrouille -->
                 <StackPanel Visibility="{Binding Tab, Converter={StaticResource EqVis}, ConverterParameter=patrol}">
-                    <Border CornerRadius="14" Background="{StaticResource WarningSoftBrush}" BorderBrush="{StaticResource WarningBrush}" BorderThickness="1"
+                    <Border CornerRadius="8" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                             Padding="18,12" Margin="0,0,0,12" Visibility="{Binding HasDanger, Converter={StaticResource BoolToVis}}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" FontSize="19" Foreground="{StaticResource WarningBrush}" VerticalAlignment="Top" />
+                            <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" FontSize="18" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Top" />
                             <StackPanel Grid.Column="1" Margin="14,0,0,0">
-                                <TextBlock Text="Signal de danger" FontWeight="SemiBold" FontSize="13.5" />
+                                <TextBlock Text="Signal de danger" FontWeight="SemiBold" FontSize="14" />
                                 <TextBlock Text="Une menace vient d'être neutralisée ici : les sentinelles y examinent tout, avec des renforts pendant 10 minutes."
                                            Style="{StaticResource Body}" />
-                                <TextBlock Text="{Binding DangerText}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Margin="0,4,0,0" />
+                                <TextBlock Text="{Binding DangerText}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -196,24 +191,21 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <Grid Width="42" Height="42">
-                                            <Ellipse x:Name="Disc" Fill="{DynamicResource AccentSoftBrush}" />
-                                            <TextBlock x:Name="Mark" Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="17" Foreground="{DynamicResource AccentBrush}" />
-                                        </Grid>
+                                        <TextBlock x:Name="Mark" Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="20" Width="24" Foreground="{DynamicResource TextSecondaryBrush}" />
                                         <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Info.Name}" FontWeight="SemiBold" FontSize="14.5" />
+                                            <TextBlock Text="{Binding Info.Name}" FontWeight="SemiBold" FontSize="14" />
                                             <TextBlock Text="{Binding Info.Role}" Style="{StaticResource Caption}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Margin="10,0" VerticalAlignment="Center">
-                                            <TextBlock x:Name="StateLine" Text="{Binding Info.State}" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding Where}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}"
+                                            <TextBlock x:Name="StateLine" Text="{Binding Info.State}" FontSize="14" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Where}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
                                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding Where}" Margin="0,3,0,0" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="3" VerticalAlignment="Center">
-                                            <TextBlock HorizontalAlignment="Right" FontSize="13">
-                                                <Run Text="{Binding Examined, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" examinés" Foreground="{StaticResource TextMutedBrush}" />
+                                            <TextBlock HorizontalAlignment="Right" FontSize="14">
+                                                <Run Text="{Binding Examined, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" examinés" Foreground="{DynamicResource TextMutedBrush}" />
                                             </TextBlock>
-                                            <TextBlock HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource DangerBrush}" Margin="0,2,0,0"
+                                            <TextBlock HorizontalAlignment="Right" FontSize="12" Foreground="{DynamicResource DangerBrush}" Margin="0,2,0,0"
                                                        Visibility="{Binding Info.ThreatsFound, Converter={StaticResource CountToVis}}">
                                                 <Run Text="{Binding Info.ThreatsFound, Mode=OneWay}" /><Run Text=" menace(s) trouvée(s)" />
                                             </TextBlock>
@@ -222,10 +214,9 @@
                                 </Border>
                                 <DataTemplate.Triggers>
                                     <DataTrigger Binding="{Binding Info.Alert}" Value="True">
-                                        <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource WarningBrush}" />
-                                        <Setter TargetName="Disc" Property="Fill" Value="{StaticResource WarningSoftBrush}" />
-                                        <Setter TargetName="Mark" Property="Foreground" Value="{StaticResource WarningBrush}" />
-                                        <Setter TargetName="StateLine" Property="Foreground" Value="{StaticResource WarningBrush}" />
+                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+                                        <Setter TargetName="Mark" Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                        <Setter TargetName="StateLine" Property="Foreground" Value="{DynamicResource WarningBrush}" />
                                     </DataTrigger>
                                 </DataTemplate.Triggers>
                             </DataTemplate>
@@ -273,11 +264,11 @@
                                 <TextBlock Text="Nombre de sentinelles" VerticalAlignment="Center" />
                                 <Slider Grid.Column="1" Style="{StaticResource AccentSlider}" Minimum="1" Maximum="{Binding MaxCount, Mode=OneWay}" Value="{Binding Count, Mode=TwoWay}"
                                         TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="2" Text="{Binding Count, StringFormat=0}" FontWeight="SemiBold" FontSize="15" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2" Text="{Binding Count, StringFormat=0}" FontWeight="SemiBold" FontSize="16" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 <TextBlock Grid.Row="1" Text="Rythme de chacune" VerticalAlignment="Center" ToolTip="Part de son temps passée à travailler ; le reste est du repos" />
                                 <Slider Grid.Row="1" Grid.Column="1" Style="{StaticResource AccentSlider}" Minimum="5" Maximum="80" Value="{Binding Pace, Mode=TwoWay}"
                                         TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
-                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding Pace, StringFormat={}{0:0} %}" FontWeight="SemiBold" FontSize="15" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding Pace, StringFormat={}{0:0} %}" FontWeight="SemiBold" FontSize="16" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 <TextBlock Grid.Row="2" Text="Patience" VerticalAlignment="Center" />
                                 <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" VerticalAlignment="Center">
                                     <ToggleButton Style="{StaticResource ToggleSwitch}" IsChecked="{Binding OnlyWhenCalm, Mode=TwoWay}" />
@@ -289,7 +280,7 @@
 
                     <Border Style="{StaticResource Card}" Margin="0,12,12,0" Padding="20,16">
                         <StackPanel>
-                            <TextBlock Text="{Binding ImpactText}" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding ImpactText}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
                             <ProgressBar Style="{StaticResource Progress}" Minimum="0" Maximum="100" Value="{Binding ImpactValue, Mode=OneWay}" Margin="0,10,0,8" />
                             <TextBlock Text="C'est un plafond. Les sentinelles ralentissent dès que vos programmes travaillent, s'arrêtent si le PC est saturé, lisent le disque en basse priorité et vont deux fois moins vite sur batterie."
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" />
@@ -365,17 +356,14 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <Grid Width="42" Height="42" VerticalAlignment="Top">
-                                            <Ellipse Fill="{StaticResource WarningSoftBrush}" />
-                                            <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="17" Foreground="{StaticResource WarningBrush}" />
-                                        </Grid>
+                                        <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="20" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Top" Margin="0,1,0,0" />
                                         <StackPanel Grid.Column="1" Margin="14,0">
                                             <TextBlock TextTrimming="CharacterEllipsis">
                                                 <Run Text="{Binding Path, Mode=OneWay, Converter={StaticResource FileName}}" FontWeight="SemiBold" FontSize="14" />
-                                                <Run Text="{Binding Score, Mode=OneWay, StringFormat=soupçon {0} %}" Foreground="{StaticResource WarningBrush}" FontSize="12" />
+                                                <Run Text="{Binding Score, Mode=OneWay, StringFormat=soupçon {0} %}" Foreground="{DynamicResource WarningBrush}" FontSize="12" />
                                             </TextBlock>
                                             <TextBlock Text="{Binding Reason}" Style="{StaticResource Body}" Margin="0,2,0,0" />
-                                            <TextBlock Text="{Binding Path}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"
+                                            <TextBlock Text="{Binding Path}" FontFamily="{StaticResource MonoFont}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
                                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" Margin="0,4,0,0" />
                                             <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0">
                                                 <Run Text="Trouvé par " /><Run Text="{Binding Sentinel, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding FoundUtc, Mode=OneWay, Converter={StaticResource TimeAgo}}" />

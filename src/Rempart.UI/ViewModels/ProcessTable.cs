@@ -156,7 +156,7 @@ public sealed class ProcessTable : TableModel
     {
         _mode = LayoutStore.Option("processus.mode", "groups");
         _pinned = new HashSet<string>(LayoutStore.Option("processus.suivis", "").Split('|', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
-        SearchTip = "Chercher un programme, un dossier, une commande… ou « cpu>5 », « editeur:google », « signe:non »";
+        SearchTip = "Chercher un programme, un dossier… ou « cpu>5 », « editeur:google »";
         Decorate = DecorateRow;
         AddBuiltIn(
             ("Gros consommateurs", "cpu>10 ou mem>700mo ou disque>5mo ou gpu>20"),

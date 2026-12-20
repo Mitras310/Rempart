@@ -82,6 +82,7 @@ public static class DemoData
                 Shield(ShieldIds.Spyware, "Anti-espion", "Protège mots de passe, cookies, portefeuilles et mémoire de Windows contre les voleurs d'identifiants.", "Actif — identifiants, cookies, portefeuilles et LSASS protégés", 1_204, 1),
                 Shield(ShieldIds.Script, "Protection des scripts", "Analyse en mémoire PowerShell, VBScript, JScript, macros et code .NET : bloque les attaques sans fichier.", "Actif — AMSI et PowerShell analysés en mémoire", 3_021, 0),
                 Shield(ShieldIds.Network, "Pare-feu intelligent", "Surveille chaque connexion, bloque les applications et adresses dangereuses et empêche l'exfiltration.", "Actif — pare-feu WFP, 1 app(s) et 2 IP bloquée(s)", 45_120, 0),
+                Shield(ShieldIds.Persistence, "Démarrage automatique", "Surveille les clés Run, Winlogon, le dossier Démarrage et les autres emplacements de démarrage : annule les inscriptions malveillantes.", "Actif", 214, 0),
             },
             Alerts = new List<PendingAlert>
             {

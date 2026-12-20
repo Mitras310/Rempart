@@ -31,12 +31,8 @@ public sealed class TrayIcon : IDisposable
             ContextMenuStrip = BuildMenu()
         };
         _icon.DoubleClick += (_, _) => _window.ShowAndActivate();
-        Loc.LanguageChanged += () =>
-        {
-            var old = _icon.ContextMenuStrip;
-            _icon.ContextMenuStrip = BuildMenu();
-            old?.Dispose();
-        };
+        Loc.LanguageChanged += RebuildMenu;
+        ThemeManager.ThemeChanged += RebuildMenu;
         _icon.BalloonTipClicked += (_, _) => _window.ShowAndActivate();
         _notifications = new NotificationCenter(page =>
         {
@@ -76,6 +72,22 @@ public sealed class TrayIcon : IDisposable
         };
     }
 
+    private void RebuildMenu()
+    {
+        var old = _icon.ContextMenuStrip;
+        _icon.ContextMenuStrip = BuildMenu();
+        old?.Dispose();
+    }
+
+    /// <summary>Couleur de la palette affichée, sans transparence (les menus Windows Forms n'en ont pas).</summary>
+    private static Color Themed(string key, string under = "PopupBrush")
+    {
+        var c = Res.Color(key);
+        var u = Res.Color(under);
+        int Mix(byte top, byte below) => (top * c.A + below * (255 - c.A)) / 255;
+        return Color.FromArgb(Mix(c.R, u.R), Mix(c.G, u.G), Mix(c.B, u.B));
+    }
+
     private static Icon LoadIcon()
     {
         try
@@ -99,7 +111,7 @@ public sealed class TrayIcon : IDisposable
     {
         var menu = new Forms.ContextMenuStrip
         {
-            Renderer = new Forms.ToolStripProfessionalRenderer(new DarkColors()),
+            Renderer = new Forms.ToolStripProfessionalRenderer(new MenuColors()),
             ShowImageMargin = false,
             Font = new Font("Segoe UI", 9.5f)
         };
@@ -132,7 +144,7 @@ public sealed class TrayIcon : IDisposable
 
     private static Forms.ToolStripMenuItem Item(string text, Action action, bool bold = false)
     {
-        var item = new Forms.ToolStripMenuItem(Loc.T(text)) { ForeColor = Color.FromArgb(232, 236, 243), Padding = new Forms.Padding(6, 4, 6, 4) };
+        var item = new Forms.ToolStripMenuItem(Loc.T(text)) { ForeColor = Themed("TextBrush"), Padding = new Forms.Padding(6, 4, 6, 4) };
         if (bold)
         {
             item.Font = new Font("Segoe UI", 9.5f, System.Drawing.FontStyle.Bold);
@@ -170,11 +182,11 @@ public sealed class TrayIcon : IDisposable
         _icon.Dispose();
     }
 
-    private sealed class DarkColors : Forms.ProfessionalColorTable
+    private sealed class MenuColors : Forms.ProfessionalColorTable
     {
-        private static readonly Color Back = Color.FromArgb(22, 30, 43);
-        private static readonly Color Hover = Color.FromArgb(34, 44, 61);
-        private static readonly Color Line = Color.FromArgb(42, 53, 70);
+        private readonly Color Back = Themed("PopupBrush");
+        private readonly Color Hover = Themed("PopupHoverBrush");
+        private readonly Color Line = Themed("PopupBorderBrush");
 
         public override Color ToolStripDropDownBackground => Back;
         public override Color MenuBorder => Line;

@@ -182,7 +182,7 @@ public partial class TableGrid : UserControl
         if (column.Mono)
         {
             text.Setters.Add(new Setter(TextBlock.FontFamilyProperty, Application.Current.TryFindResource("MonoFont") ?? new FontFamily("Consolas")));
-            text.Setters.Add(new Setter(TextBlock.FontSizeProperty, 11.5));
+            text.Setters.Add(new Setter(TextBlock.FontSizeProperty, 12d));
         }
 
         if (column.Width >= 150)
@@ -512,7 +512,7 @@ public partial class TableGrid : UserControl
             return;
         }
 
-        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Width = 420, FontSize = 12.5, Foreground = Res.Brush("TextBrush"), Margin = new Thickness(6) };
+        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, Width = 420, FontSize = 13, Foreground = Res.Brush("TextBrush"), Margin = new Thickness(6) };
         text.Text =
             "Écrivez simplement un mot : il est cherché partout (nom, dossier, commande, éditeur…).\n\n" +
             "Pour être plus précis :\n" +

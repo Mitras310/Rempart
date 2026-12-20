@@ -192,6 +192,7 @@ public class TableModel : ObservableObject
         }
 
         LayoutStore.Load(this);
+        Services.ThemeManager.ThemeChanged += Repaint; // un tableau vit aussi longtemps que l'interface
         ClearQueryCommand = new RelayCommand(() => Query = "");
         ApplyViewCommand = new RelayCommand(p =>
         {
@@ -422,6 +423,15 @@ public class TableModel : ObservableObject
         }
     }
 
+    /// <summary>Palette changée : les couleurs des lignes affichées sont relues, sans toucher à l'ordre (même liste figée).</summary>
+    private void Repaint()
+    {
+        foreach (var row in Rows)
+        {
+            Fill(row, new TablePlace(row.Key, row.Item, row.Level, row.Header, row.Expandable, row.Expanded, row.Pinned));
+        }
+    }
+
     private void Fill(TableRow row, TablePlace place)
     {
         row.Item = place.Item;
@@ -533,14 +543,15 @@ public class TableModel : ObservableObject
 /// <summary>Fond des cellules selon l'intensité (une seule teinte, du transparent au soutenu).</summary>
 public static class HeatScale
 {
-    private static readonly Brush?[] Steps = Build();
+    private static Brush?[] _steps = new Brush?[11];
+    private static Color _base;
 
-    private static Brush?[] Build()
+    private static Brush?[] Build(Color color)
     {
         var steps = new Brush?[11];
         for (int i = 1; i <= 10; i++)
         {
-            var b = new SolidColorBrush(Color.FromArgb((byte)(14 + i * 11), 0x33, 0x8C, 0xED));
+            var b = new SolidColorBrush(Color.FromArgb((byte)(14 + i * 9), color.R, color.G, color.B));
             b.Freeze();
             steps[i] = b;
         }
@@ -548,7 +559,17 @@ public static class HeatScale
         return steps;
     }
 
-    public static Brush? Brush(double value) => Steps[(int)Math.Clamp(Math.Ceiling(value * 10), 0, 10)];
+    public static Brush? Brush(double value)
+    {
+        var color = Res.Color("ChartABrush");
+        if (color != _base)
+        {
+            _steps = Build(color);
+            _base = color;
+        }
+
+        return _steps[(int)Math.Clamp(Math.Ceiling(value * 10), 0, 10)];
+    }
 }
 
 /// <summary>Disposition des tableaux, mémorisée pour l'utilisateur (colonnes, largeurs, tri, vues).</summary>

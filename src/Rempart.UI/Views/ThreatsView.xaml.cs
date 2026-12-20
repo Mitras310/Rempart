@@ -1,74 +1,135 @@
+using System;
+using System.ComponentModel;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Rempart.UI.Services;
+using Rempart.UI.ViewModels;
 
 namespace Rempart.UI.Views;
 
 /// <summary>
-/// « Menaces bloquées » : dès que l'on parcourt le journal, les décisions en attente se replient sur une ligne
-/// (« En attente de votre décision · N », bouton « Afficher ») et le bilan chiffré s'efface, pour laisser la place au
-/// journal. Revenir tout en haut du journal, ou « Afficher », les rouvre.
+/// « Menaces bloquées » : la liste à gauche (les décisions en attente défilent avec elle, elles ne prennent donc jamais la place
+/// du journal), le dossier de la ligne choisie à droite, sous la citadelle et le chemin de la menace.
 /// </summary>
 public partial class ThreatsView : UserControl
 {
-    private bool _folded;
-    private ScrollViewer? _journalScroller;
+    private const double PictureWidth = 1400, DossierTop = 392, ComfortableHeight = 880, MaxLift = 130;
+    private ThreatsViewModel? _model;
+    private string _shown = "";
 
     public ThreatsView()
     {
         InitializeComponent();
-
-        // Plus aucune décision en attente : plus de ligne repliée, le bilan revient.
-        PendingCard.IsVisibleChanged += (_, e) =>
+        DataContextChanged += (_, _) => Attach();
+        Loaded += (_, _) =>
         {
-            if (e.NewValue is false && _folded)
-            {
-                Fold(false);
-            }
+            Attach();
+            ShowPicture();
         };
+        Unloaded += (_, _) => Detach();
+        SizeChanged += (_, _) => Place();
     }
 
-    /// <summary>Le journal est replié (lecture du journal en cours).</summary>
-    internal bool IsFolded => _folded;
-
-    private void OnJournalScroll(object sender, ScrollChangedEventArgs e)
+    private void Attach()
     {
-        // Seul le défilement du journal lui-même compte (pas celui d'un détail déplié dans une ligne).
-        if (e.OriginalSource is not ScrollViewer scroller || !ReferenceEquals(scroller.TemplatedParent, JournalList))
+        Detach();
+        _model = DataContext as ThreatsViewModel;
+        if (_model is not null)
+        {
+            _model.PropertyChanged += OnModelChanged;
+        }
+    }
+
+    private void Detach()
+    {
+        if (_model is not null)
+        {
+            _model.PropertyChanged -= OnModelChanged;
+            _model = null;
+        }
+    }
+
+    private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ThreatsViewModel.Selected) or nameof(ThreatsViewModel.Tab))
+        {
+            Reader.ScrollToTop(); // un nouveau dossier se lit depuis son titre
+        }
+    }
+
+    /// <summary>Pendant l'explication, un clic sur la ligne déjà choisie y ramène aussi.</summary>
+    private void OnListClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (_model is { Tab: "guide", Selected: not null } && e.OriginalSource is Visual hit && ItemsControl.ContainerFromElement(JournalList, hit) is ListBoxItem)
+        {
+            _model.Tab = "journal";
+        }
+    }
+
+    /// <summary>Fenêtre basse : la citadelle remonte un peu, pour laisser sa place au dossier.</summary>
+    private void Place()
+    {
+        double lift = Math.Round(Math.Clamp(ComfortableHeight - ActualHeight, 0, MaxLift));
+        Wall.Margin = new Thickness(0, -lift, 0, 0);
+        Page.Margin = new Thickness(Page.Margin.Left, DossierTop - lift, Page.Margin.Right, Page.Margin.Bottom);
+    }
+
+    /// <summary>La vue de la citadelle, de jour ou de nuit, à la définition de l'écran.</summary>
+    private async void ShowPicture()
+    {
+        int width = Math.Min((int)PictureWidth * 2, (int)(PictureWidth * VisualTreeHelper.GetDpi(this).DpiScaleX));
+        string name = ThemeManager.IsDay ? "jour" : "nuit", key = $"{name} {width}";
+        if (key == _shown)
         {
             return;
         }
 
-        _journalScroller = scroller;
+        _shown = key;
+        try
+        {
+            var stream = Application.GetResourceStream(new Uri($"/Rempart;component/Assets/Citadelle/{name}-mur.jpg", UriKind.Relative)).Stream;
+            BitmapImage Decode()
+            {
+                using (stream)
+                {
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.DecodePixelWidth = width;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                    image.Freeze();
+                    return image;
+                }
+            }
 
-        // Changement de taille (repli, nouvelle ligne) : pas un geste de l'utilisateur, sinon la page clignoterait.
-        if (e.ViewportHeightChange != 0 || e.ExtentHeightChange != 0)
-        {
-            return;
+            WallPicture.Source = MainWindow.DisableAnimations ? Decode() : await Task.Run(Decode);
         }
-
-        if (!_folded && e.VerticalChange > 0 && e.VerticalOffset > 0 && PendingCard.IsVisible)
+        catch (Exception)
         {
-            Fold(true);
-        }
-        else if (_folded && e.VerticalChange < 0 && e.VerticalOffset <= 0)
-        {
-            Fold(false);
+            _shown = ""; // image illisible : la page reste utilisable, sans la citadelle
         }
     }
 
-    private void OnShowTop(object sender, RoutedEventArgs e)
+    private void OnGuide(object sender, RoutedEventArgs e)
     {
-        Fold(false);
-        _journalScroller?.ScrollToVerticalOffset(0);
+        if (_model is not null && sender is ToggleButton button)
+        {
+            _model.Tab = _model.Tab == "guide" ? "journal" : "guide";
+            button.SetCurrentValue(ToggleButton.IsCheckedProperty, _model.Tab == "guide");
+        }
     }
 
-    private void Fold(bool fold)
+    private void OnSelectMode(object sender, RoutedEventArgs e)
     {
-        _folded = fold;
-        var shown = fold ? Visibility.Collapsed : Visibility.Visible;
-        PendingIntro.Visibility = shown;
-        PendingItems.Visibility = shown;
-        StatsCard.Visibility = shown;
-        PendingShow.Visibility = fold ? Visibility.Visible : Visibility.Collapsed;
+        FilterButton.IsChecked = false;
+        if (_model is not null)
+        {
+            _model.SelectMode = true;
+        }
     }
 }

@@ -1407,6 +1407,21 @@ public static class CliTools
         Truth("LSASS : outil non signé qui écrit un vidage après lecture de LSASS", Rempart.Service.Shields.SpywareShield.IsLsassDumpCandidate(
             @"C:\Temp\rapport.dmp", windowsComponent: false, afterLsassAccess: true), "vidage détecté");
 
+        // Un nom ne suffit pas : une image, une page web ou une archive nommée « lsass » n'est pas un vidage.
+        static bool? Dump(byte[] head, long length, bool reader) => Rempart.Service.Shields.SpywareShield.IsDumpContent(head, length, reader);
+        byte[] picture = new byte[64], unknown = new byte[64], packed = new byte[64];
+        new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }.CopyTo(picture, 0);
+        new byte[] { 0x50, 0x4B, 0x03, 0x04 }.CopyTo(packed, 0);
+        byte[] page = System.Text.Encoding.UTF8.GetBytes("<!DOCTYPE html><html><head><title>LSASS, qu'est-ce que c'est ?</title>");
+        byte[] minidump = System.Text.Encoding.ASCII.GetBytes("MDMP").Concat(new byte[60]).ToArray();
+        Truth("LSASS : image, page web ou programme au nom de LSASS", Dump(picture, 48_000, true) == false && Dump(picture, 48_000, false) == false &&
+            Dump(page, 90_000, false) == false && Dump(System.Text.Encoding.ASCII.GetBytes("MZ......"), 60_000, false) == false && Dump(packed, 5_000_000, false) == false,
+            "ignorés (faux positif corrigé)");
+        Truth("LSASS : vidage renommé (en-tête, données inconnues, archive, texte, fausse image)", Dump(minidump, 64, false) == true && Dump(minidump, 64, true) == true &&
+            Dump(unknown, 64, true) == true && Dump(unknown, 40_000_000, false) == true && Dump(packed, 5_000_000, true) == true && Dump(page, 90_000, true) == true && Dump(picture, 40_000_000, true) == true,
+            "vidages détectés");
+        Truth("LSASS : fichier encore vide ou trop court pour juger", Dump(Array.Empty<byte>(), 0, true) is null && Dump(unknown, 64, false) is null, "attente");
+
         // Fin de création d'un processus : un programme déjà lancé n'est pas « en cours de création », l'attente ne bloque pas.
         var creationWatch = System.Diagnostics.Stopwatch.StartNew();
         Rempart.Service.Native.ProcessNative.WaitUntilCreated(Environment.ProcessId, 2000);

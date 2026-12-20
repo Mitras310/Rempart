@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -15,10 +16,22 @@ using Rempart.UI.Infrastructure;
 
 namespace Rempart.UI.ViewModels;
 
-/// <summary>Une menace de la liste, sélectionnable.</summary>
+/// <summary>Une ligne du dossier : un nom, une valeur. Warn : à surveiller (signature absente…). Mono : chemin, empreinte, nom technique.</summary>
+public sealed record ThreatFact(string Label, string Value, bool Warn = false, bool Mono = false);
+
+/// <summary>Une étape du chemin de la menace : 1 d'où elle vient, 2 ce qu'elle tentait, 3 ce que Rempart a fait.</summary>
+public sealed record RouteStep(int Number, string Title, string Text, bool Ask = false);
+
+/// <summary>Une ligne de la liste : une menace arrêtée, ou une décision que Rempart attend de l'utilisateur.</summary>
 public sealed class ThreatItem : ObservableObject
 {
     private bool _isSelected;
+
+    /// <summary>Décision en attente : le programme est en pause, ou le fichier est suspect.</summary>
+    public ThreatItem(PendingAlert alert, MainViewModel shell) : this(RecordOf(alert, shell), static () => { })
+    {
+        Decision = new DecisionItem(alert, shell);
+    }
 
     public ThreatItem(ThreatRecord record, Action selectionChanged)
     {
@@ -42,6 +55,32 @@ public sealed class ThreatItem : ObservableObject
         }
     }
 
+    public DecisionItem? Decision { get; }
+    public bool IsDecision => Decision is not null;
+
+    private static ThreatRecord RecordOf(PendingAlert alert, MainViewModel shell)
+    {
+        var (family, explanation) = ThreatExplainer.Explain(alert.ThreatName);
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+        return new ThreatRecord
+        {
+            Id = "decision-" + alert.Id,
+            TimestampUtc = alert.CreatedUtc,
+            Title = alert.Title,
+            Detail = alert.Detail,
+            ProcessName = alert.ProcessName,
+            Path = alert.Path,
+            ShieldId = alert.ShieldId,
+            ShieldName = shell.Shields.FirstOrDefault(s => s.Id == alert.ShieldId)?.Name,
+            Action = alert.Kind == AlertKind.SuspendedProcess ? ActionTaken.Suspended : ActionTaken.Logged,
+            ThreatName = alert.ThreatName,
+            Score = alert.Score,
+            Family = family,
+            Explanation = explanation,
+            SystemTool = alert.Path?.StartsWith(windows, StringComparison.OrdinalIgnoreCase) == true
+        };
+    }
+
     public string DisplayName => Record.ProcessName ?? (string.IsNullOrEmpty(Record.Path) ? Record.Title : Path.GetFileName(Record.Path));
     public string Family => Record.Family;
     public string FamilyText => Loc.T(Record.Family);
@@ -52,43 +91,153 @@ public sealed class ThreatItem : ObservableObject
     public bool InQuarantine => Record.QuarantineId is not null;
     public bool Selectable => Record.CanUnblock && !Record.Trusted;
     public bool HasHash => Record.Sha256 is not null;
-    public string ScoreText => Record.Score > 0 ? Loc.F("certitude {0} %", Record.Score) : "";
+    public string ScoreText => Record.Score > 0 ? Percent(Loc.F("certitude {0} %", Record.Score)) : "";
     public string OccurrencesText => Record.Occurrences > 1 ? Loc.F("· {0} réactions", Record.Occurrences) : "";
     public int Score => Record.Score;
     public string AgoText => QuarantineRow.Ago(Record.TimestampUtc);
     public bool HasPath => !string.IsNullOrEmpty(Record.Path);
     public bool CanDelete => InQuarantine && !Record.Trusted;
-    public bool HasDetail => !string.IsNullOrWhiteSpace(Record.Detail);
+    /// <summary>Ce que Rempart a vu : pour une décision, la raison en clair, sans le nom interne de la règle.</summary>
+    public string? ObservedText => Decision is { } d ? d.Reason : Record.Detail;
+    public bool HasDetail => !string.IsNullOrWhiteSpace(ObservedText);
+    public bool CanRestore => Selectable && InQuarantine;
+    public bool CanAllow => Selectable && !InQuarantine;
     public string ShieldText => string.IsNullOrWhiteSpace(Record.ShieldName) ? "Rempart" : Loc.T(Record.ShieldName!);
     public string Folder => Record.Path is { Length: > 0 } p ? Path.GetDirectoryName(p) ?? p : "";
     public string SeenText => Record.Occurrences > 1 ? Loc.F("{0} fois", Record.Occurrences) : Loc.T("1 fois");
     public string ThreatId => string.IsNullOrWhiteSpace(Record.ThreatName) ? "—" : Record.ThreatName!;
 
-    private bool _isExpanded;
-
-    /// <summary>Carte dépliée : ce qui s'est passé, ce que Rempart a fait, le programme, les actions.</summary>
-    public bool IsExpanded
+    /// <summary>Gravité et certitude, en une ligne : « Gravité critique, certitude 95 % ».</summary>
+    public string SeverityText => Record.Score <= 0 ? "" : Percent(Loc.F(Record.Score switch
     {
-        get => _isExpanded;
-        set => Set(ref _isExpanded, value);
+        >= 90 => "Gravité critique, certitude {0} %",
+        >= 70 => "Gravité élevée, certitude {0} %",
+        >= 45 => "Gravité modérée, certitude {0} %",
+        _ => "Gravité faible, certitude {0} %"
+    }, Record.Score));
+
+    /// <summary>Le nombre et son signe % restent sur la même ligne.</summary>
+    private static string Percent(string text) => text.Replace(" %", "\u00A0%");
+
+    /// <summary>Titre du dossier : qui, et où il en est.</summary>
+    public string Headline => Record.ProcessName is null && !HasPath ? Loc.T(Record.Title) : Loc.F(
+        Decision is { } d ? d.Alert.Kind switch
+        {
+            AlertKind.SuspendedProcess => "{0}, mis en pause",
+            AlertKind.SuspiciousFile => "{0}, fichier suspect",
+            _ => "{0}, à vérifier"
+        } : Record.Trusted ? "{0}, autorisé par vous" : Record.Action switch
+        {
+            ActionTaken.Suspended => "{0}, mis en pause",
+            ActionTaken.NetworkBlocked => "{0}, coupé d'Internet",
+            ActionTaken.Deleted => "{0}, supprimé",
+            ActionTaken.Quarantined or ActionTaken.Terminated or ActionTaken.Blocked => "{0}, arrêté au mur",
+            _ => "{0}, signalé"
+        }, DisplayName);
+
+    /// <summary>Seconde ligne de la liste : la famille et ce qui a été fait, ou la raison d'une décision.</summary>
+    public string Line => Decision is { } d ? Loc.T(d.Reason)
+        : Loc.F(Record.Trusted ? "{0}, autorisé par vous" : Record.Action switch
+        {
+            ActionTaken.Quarantined => "{0}, isolé",
+            ActionTaken.Terminated => Record.Occurrences > 1 ? "{0}, arrêté {1} fois" : "{0}, arrêté",
+            ActionTaken.Suspended => "{0}, mis en pause",
+            ActionTaken.Blocked => Record.Occurrences > 1 ? "{0}, bloqué {1} fois" : "{0}, bloqué",
+            ActionTaken.NetworkBlocked => "{0}, coupé d'Internet",
+            ActionTaken.Deleted => "{0}, supprimé",
+            _ => "{0}, signalé"
+        }, FamilyText, Record.Occurrences);
+
+    public string TimeText => Decision is { Alert.Kind: AlertKind.SuspendedProcess } ? Loc.T("en pause")
+        : IsDecision ? AgoText : Record.TimestampUtc.ToLocalTime().ToString("HH:mm", Loc.Culture);
+
+    public string WhenText => Record.TimestampUtc.ToLocalTime().ToString(Loc.T("dd/MM/yyyy à HH:mm"), Loc.Culture);
+
+    /// <summary>Le chemin de la menace, en trois étapes (les mêmes numéros sont posés sur la citadelle).</summary>
+    public IReadOnlyList<RouteStep> Route => new[]
+    {
+        Record.SystemTool ? new RouteStep(1, Loc.T("Détourné"), Loc.F("{0}, un outil de Windows", DisplayName))
+            : !HasPath ? new RouteStep(1, Loc.T("Repéré"), ShieldText)
+            : new RouteStep(1, Loc.T("Arrivé"), PlaceAndSignature()),
+        new RouteStep(2, FamilyText, SeverityText),
+        Decision is { } d
+            ? new RouteStep(3, Loc.T("À vous de décider"), Loc.T(d.Alert.Kind switch
+            {
+                AlertKind.SuspendedProcess => "Il est figé : il ne s'exécute pas tant que vous n'avez pas décidé.",
+                AlertKind.SuspiciousFile => "Le fichier est encore à sa place : suspect ne veut pas dire dangereux.",
+                _ => "Rempart l'a signalé, sans rien bloquer."
+            }), true)
+            : new RouteStep(3, Record.Trusted ? Loc.T("Autorisé par vous") : ActionSentence, State)
+    };
+
+    private string PlaceAndSignature()
+    {
+        string place = Loc.T(PlaceOf(Record.Path!));
+        return Record.Trust switch
+        {
+            TrustLevel.Unsigned => Loc.F("{0}, non signé", place),
+            TrustLevel.InvalidSignature => Loc.F("{0}, signature invalide", place),
+            TrustLevel.UntrustedSignature => Loc.F("{0}, signature non approuvée", place),
+            TrustLevel.Signed or TrustLevel.Microsoft when Record.Publisher is { Length: > 0 } p => Loc.F("{0}, signé par {1}", place, p),
+            _ => place
+        };
     }
 
-    /// <summary>Gravité lisible, d'après la certitude de Rempart.</summary>
-    public string Severity => Loc.T(Record.Trusted ? "Autorisée" : Record.Score switch
+    /// <summary>Le dossier d'origine, en clair.</summary>
+    internal static string PlaceOf(string path)
     {
-        >= 90 => "Critique",
-        >= 70 => "Élevée",
-        >= 45 => "Modérée",
-        _ => "Faible"
-    });
+        string p = path.Replace('/', '\\').ToLowerInvariant();
+        return p.Contains(@"\start menu\programs\startup\") ? "Depuis le dossier de démarrage"
+            : p.Contains(@"\downloads\") ? "Depuis vos téléchargements"
+            : p.Contains(@"\temp\") || p.Contains(@"\tmp\") ? "Depuis le dossier temporaire"
+            : p.Contains(@"\desktop\") ? "Depuis le bureau"
+            : p.Contains(@"\documents\") ? "Depuis vos documents"
+            : p.Contains(@"\appdata\") || p.Contains(@"\programdata\") ? "Depuis les données des applications"
+            : p.Contains(@"\program files") ? "Depuis les programmes installés"
+            : p.Contains(@":\windows\") ? "Depuis le dossier de Windows"
+            : p.Contains(@"\users\") ? "Depuis votre dossier personnel"
+            : p.StartsWith(@"\\", StringComparison.Ordinal) ? "Depuis le réseau"
+            : "Depuis un dossier du disque";
+    }
 
-    /// <summary>« danger », « warning », « info » ou « accent » (autorisée par vous) : couleur de la carte.</summary>
-    public string Tone => Record.Trusted ? "accent" : Record.Score switch
+    /// <summary>Le reste du dossier : ce qui est vérifiable sur le programme.</summary>
+    public IReadOnlyList<ThreatFact> Facts
     {
-        >= 70 => "danger",
-        >= 45 => "warning",
-        _ => "info"
-    };
+        get
+        {
+            var facts = new List<ThreatFact>();
+            if (HasPath)
+            {
+                facts.Add(new ThreatFact(Loc.T("Emplacement"), Record.Path!, Mono: true));
+            }
+
+            if (Record.Trust != TrustLevel.Unknown)
+            {
+                string trust = TrustToTextConverter.Format(Record.Trust);
+                facts.Add(new ThreatFact(Loc.T("Signature"), string.IsNullOrWhiteSpace(Record.Publisher) || Record.Publisher == trust ? trust : $"{trust}, {Record.Publisher}",
+                    Warn: Record.Trust is not (TrustLevel.Signed or TrustLevel.Microsoft)));
+            }
+
+            facts.Add(new ThreatFact(Loc.T("Détecté par"), ShieldText));
+            facts.Add(new ThreatFact(Loc.T("Quand"), Record.Occurrences > 1 ? Loc.F("{0}, {1} fois en tout", WhenText, Record.Occurrences) : WhenText));
+            if (Record.Size is { } size)
+            {
+                facts.Add(new ThreatFact(Loc.T("Taille"), BytesConverter.Format(size)));
+            }
+
+            if (!string.IsNullOrWhiteSpace(Record.ThreatName))
+            {
+                facts.Add(new ThreatFact(Loc.T("Nom technique"), Record.ThreatName!, Mono: true));
+            }
+
+            if (Record.Sha256 is { } hash)
+            {
+                facts.Add(new ThreatFact(Loc.T("Empreinte"), hash, Mono: true));
+            }
+
+            return facts;
+        }
+    }
 
     /// <summary>Ce que Rempart a fait, en une phrase courte.</summary>
     public string ActionSentence => Loc.T(Record.Action switch
@@ -103,27 +252,22 @@ public sealed class ThreatItem : ObservableObject
     });
 
     /// <summary>Jour de la menace, pour regrouper la liste (« Aujourd'hui », « Hier », « Lundi 30 novembre »…).</summary>
-    public string DayGroup => DayLabel.Of(Record.TimestampUtc);
+    public string DayGroup => IsDecision ? Loc.T("À décider") : DayLabel.Of(Record.TimestampUtc);
+    public string ScoreGroup => Loc.T(IsDecision ? "À décider" : "Les plus graves d'abord");
+    public string NameGroup => Loc.T(IsDecision ? "À décider" : "Par programme");
 
     public DateTime Day => Record.TimestampUtc.ToLocalTime().Date;
-
-    public string Glyph => Record.Action switch
-    {
-        ActionTaken.Quarantined => "",
-        ActionTaken.NetworkBlocked => "",
-        ActionTaken.Suspended => "",
-        _ => ""
-    };
 }
 
 /// <summary>
-/// Page « Menaces bloquées » : tout ce que Rempart a bloqué, arrêté, mis en quarantaine ou mis en pause, avec une fiche
-/// explicative et un déblocage (un ou plusieurs éléments) pour corriger une erreur.
+/// Page « Menaces bloquées » : à gauche, ce qui attend une décision puis tout ce que Rempart a bloqué, arrêté ou isolé ; à droite,
+/// le dossier de la ligne choisie. Une erreur se corrige en autorisant un ou plusieurs éléments.
 /// </summary>
 public sealed class ThreatsViewModel : ObservableObject
 {
     private readonly MainViewModel _shell;
     private ThreatItem? _selected;
+    private bool _filling;
     private string _filter = "all";
     private string _search = "";
     private string _period = "all";
@@ -135,9 +279,10 @@ public sealed class ThreatsViewModel : ObservableObject
     public ThreatsViewModel(MainViewModel shell)
     {
         _shell = shell;
-        ItemsView = new ListCollectionView(Items) { Filter = Matches };
+        ItemsView = new ListCollectionView(Rows) { Filter = Matches };
         ApplySort();
-        Items.CollectionChanged += (_, _) => RaiseCounts();
+        Items.CollectionChanged += OnItemsChanged;
+        shell.Alerts.CollectionChanged += (_, _) => SyncDecisions();
 
         RefreshCommand = new AsyncCommand(RefreshAsync, () => shell.IsOnline);
         UnblockSelectedCommand = new AsyncCommand(() => UnblockAsync(Items.Where(i => i.IsSelected).ToList()), () => SelectedCount > 0);
@@ -146,6 +291,7 @@ public sealed class ThreatsViewModel : ObservableObject
         SelectAllCommand = new RelayCommand(SelectAllVisible);
         ClearSelectionCommand = new RelayCommand(() =>
         {
+            SelectMode = false;
             foreach (var i in Items)
             {
                 i.IsSelected = false;
@@ -175,13 +321,6 @@ public sealed class ThreatsViewModel : ObservableObject
                 _shell.Immune.Search = s.Record.Sha256 ?? s.DisplayName;
             }
         });
-        CollapseAllCommand = new RelayCommand(() =>
-        {
-            foreach (var i in Items)
-            {
-                i.IsExpanded = false;
-            }
-        });
         ClearFiltersCommand = new RelayCommand(() =>
         {
             Filter = "all";
@@ -194,20 +333,105 @@ public sealed class ThreatsViewModel : ObservableObject
     /// <summary>Fenêtre principale : éléments en attente de décision, affichés en tête de cette page.</summary>
     public MainViewModel Shell => _shell;
 
+    /// <summary>Le journal des menaces (les décisions en attente n'en font pas partie).</summary>
     public ObservableCollection<ThreatItem> Items { get; } = new();
+
+    /// <summary>Ce que montre la liste : les décisions en attente, puis le journal.</summary>
+    private ObservableCollection<ThreatItem> Rows { get; } = new();
     public ListCollectionView ItemsView { get; }
     public ObservableCollection<FamilyChip> Families { get; } = new();
     public ICommand OpenImmuneCommand { get; }
     public ICommand ClearFiltersCommand { get; }
     public ICommand UnblockCommand { get; }
     public ICommand DeleteCommand { get; }
-    public ICommand CollapseAllCommand { get; }
 
     /// <summary>« journal » ou « guide » (comment lire la page).</summary>
     public string Tab
     {
         get => _tab;
-        set => Set(ref _tab, value);
+        set
+        {
+            if (Set(ref _tab, value))
+            {
+                OnPropertyChanged(nameof(Pane));
+            }
+        }
+    }
+
+    /// <summary>Ce que montre la partie droite : « file » (le dossier choisi), « guide », « empty » (rien depuis 30 jours) ou « none ».</summary>
+    public string Pane => Tab == "guide" ? "guide" : Selected is not null ? "file" : Rows.Count == 0 ? "empty" : "none";
+
+    private bool _selectMode;
+
+    /// <summary>Les cases à cocher restent visibles (sinon, elles n'apparaissent qu'au passage de la souris).</summary>
+    public bool SelectMode
+    {
+        get => _selectMode;
+        set => Set(ref _selectMode, value);
+    }
+
+    private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is { } added)
+        {
+            foreach (ThreatItem i in added)
+            {
+                Rows.Add(i);
+            }
+        }
+        else if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is { } removed)
+        {
+            foreach (ThreatItem i in removed)
+            {
+                Rows.Remove(i);
+            }
+        }
+        else
+        {
+            foreach (var i in Rows.Where(r => !r.IsDecision && !Items.Contains(r)).ToList())
+            {
+                Rows.Remove(i);
+            }
+        }
+
+        if (!_filling)
+        {
+            KeepSelection(null);
+            RaiseCounts();
+        }
+    }
+
+    /// <summary>Les décisions de la liste suivent celles de Rempart ; une fois tranchée, la suivante prend sa place.</summary>
+    private void SyncDecisions()
+    {
+        var alerts = _shell.Alerts.ToList();
+        foreach (var gone in Rows.Where(r => r.Decision is { } d && alerts.All(a => a.Id != d.Alert.Id)).ToList())
+        {
+            Rows.Remove(gone);
+        }
+
+        foreach (var alert in alerts.Where(a => Rows.All(r => r.Decision?.Alert.Id != a.Id)))
+        {
+            Rows.Add(new ThreatItem(alert, _shell));
+        }
+
+        KeepSelection(null);
+        RaiseCounts();
+    }
+
+    /// <summary>Garde la ligne choisie si elle existe encore ; sinon, la première de la liste.</summary>
+    private void KeepSelection(string? id)
+    {
+        if (id is not null && Rows.FirstOrDefault(r => r.Record.Id == id) is { } same && ItemsView.Contains(same))
+        {
+            Selected = same;
+        }
+        else if (Selected is null || !ItemsView.Contains(Selected) || (id is null && _shell.CurrentPageKey != "threats")) // page fermée : elle s'ouvrira sur le plus récent
+        {
+            Selected = ItemsView.Cast<ThreatItem>().FirstOrDefault();
+        }
+
+        OnPropertyChanged(nameof(Pane));
     }
 
     private ThreatItem? Target(object? parameter) => parameter as ThreatItem ?? Selected;
@@ -259,31 +483,41 @@ public sealed class ThreatsViewModel : ObservableObject
     public int DayCount => Items.Count(i => i.TimestampUtc > DateTime.UtcNow.AddDays(-1));
     public int WeekCount => Items.Count(i => i.TimestampUtc > DateTime.UtcNow.AddDays(-7));
     public string TopFamily => Items.Count == 0 ? "—" : Items.GroupBy(i => i.Family).OrderByDescending(g => g.Count()).First().Key;
-    public bool NothingMatches => Items.Count > 0 && ItemsView.Count == 0;
+    public bool NothingMatches => Rows.Count > 0 && ItemsView.Count == 0;
     public int VisibleCount => ItemsView.Count;
+
+    /// <summary>Un filtre est en place (la recherche, elle, se voit déjà dans son champ).</summary>
+    public string PickedText => Loc.F(SelectedCount == 1 ? "{0} sélectionnée" : "{0} sélectionnées", SelectedCount);
+    public bool IsFiltered => Filter != "all" || Period != "all" || FamilyFilter.Length > 0;
+    public string FilteredText => Loc.F("{0} sur {1}", VisibleCount, Rows.Count);
 
     public string HeroTitle => Count switch
     {
-        0 => Loc.T("Rien à signaler depuis 30 jours"),
-        _ when DayCount == 1 => Loc.T("1 menace neutralisée ces dernières 24 h"),
-        _ when DayCount > 1 => Loc.F("{0} menaces neutralisées ces dernières 24 h", DayCount),
-        1 => Loc.T("1 menace neutralisée en 30 jours"),
-        _ => Loc.F("{0} menaces neutralisées en 30 jours", Count)
+        0 => Loc.T("Rien à signaler depuis 30 jours."),
+        _ when DayCount > 0 => Loc.F("{0} en 24 h, {1} en 7 jours. Toutes ont été arrêtées.", DayCount, WeekCount),
+        _ when WeekCount > 0 => Loc.F("{0} en 7 jours, {1} en 30 jours. Toutes ont été arrêtées.", WeekCount, Count),
+        _ => Loc.F("{0} en 30 jours. Toutes ont été arrêtées.", Count)
     };
 
     public string HeroText => Count == 0
         ? Loc.T("Rempart veille : tout ce qu'il bloque, arrête ou isole apparaîtra ici, avec une explication.")
-        : Loc.F("La plus fréquente : {0}. Aucune n'a pu agir : elles ont été arrêtées, bloquées ou isolées à temps.", Loc.T(TopFamily).ToLowerInvariant());
+        : Loc.F("La plus fréquente : {0}. Elles ont été arrêtées, bloquées ou isolées.", Loc.T(TopFamily).ToLowerInvariant());
 
     private void Refresh()
     {
         ItemsView.Refresh();
+
+        // Une menace que le filtre cache n'est plus cochée : « Autoriser la sélection » ne touche que ce qui est à l'écran.
+        foreach (var i in Items.Where(i => i.IsSelected && !Matches(i)).ToList())
+        {
+            i.IsSelected = false;
+        }
+
         OnPropertyChanged(nameof(NothingMatches));
         OnPropertyChanged(nameof(VisibleCount));
-        if (Selected is not null && !ItemsView.Contains(Selected))
-        {
-            Selected = ItemsView.Cast<ThreatItem>().FirstOrDefault();
-        }
+        OnPropertyChanged(nameof(FilteredText));
+        OnPropertyChanged(nameof(IsFiltered));
+        KeepSelection(null);
     }
 
     private void ApplySort()
@@ -292,13 +526,16 @@ public sealed class ThreatsViewModel : ObservableObject
         {
             ItemsView.SortDescriptions.Clear();
             ItemsView.GroupDescriptions.Clear();
+            ItemsView.SortDescriptions.Add(new SortDescription(nameof(ThreatItem.IsDecision), ListSortDirection.Descending));
             switch (Sort)
             {
                 case "score":
                     ItemsView.SortDescriptions.Add(new SortDescription(nameof(ThreatItem.Score), ListSortDirection.Descending));
+                    ItemsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ThreatItem.ScoreGroup)));
                     break;
                 case "name":
                     ItemsView.SortDescriptions.Add(new SortDescription(nameof(ThreatItem.DisplayName), ListSortDirection.Ascending));
+                    ItemsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ThreatItem.NameGroup)));
                     break;
                 default:
                     ItemsView.SortDescriptions.Add(new SortDescription(nameof(ThreatItem.Day), ListSortDirection.Descending));
@@ -344,6 +581,12 @@ public sealed class ThreatsViewModel : ObservableObject
             if (Set(ref _selected, value))
             {
                 OnPropertyChanged(nameof(HasSelected));
+                if (value is not null && !_filling)
+                {
+                    Tab = "journal";
+                }
+
+                OnPropertyChanged(nameof(Pane));
                 CommandManager.InvalidateRequerySuggested();
             }
         }
@@ -392,11 +635,14 @@ public sealed class ThreatsViewModel : ObservableObject
         foreach (string p in new[]
                  {
                      nameof(Count), nameof(SelectedCount), nameof(QuarantinedCount), nameof(UnblockedCount), nameof(DayCount), nameof(WeekCount),
-                     nameof(TopFamily), nameof(HeroTitle), nameof(HeroText), nameof(NothingMatches), nameof(VisibleCount), nameof(CriticalCount)
+                     nameof(TopFamily), nameof(HeroTitle), nameof(HeroText), nameof(NothingMatches), nameof(VisibleCount), nameof(CriticalCount),
+                     nameof(FilteredText), nameof(Pane), nameof(PickedText)
                  })
         {
             OnPropertyChanged(p);
         }
+
+        CommandManager.InvalidateRequerySuggested(); // les boutons de la sélection suivent les cases cochées
     }
 
     private bool Matches(object o)
@@ -407,9 +653,10 @@ public sealed class ThreatsViewModel : ObservableObject
         }
 
         var age = DateTime.UtcNow - i.TimestampUtc;
-        bool ok = Filter switch
+        bool ok = i.IsDecision ? !IsFiltered : Filter switch
         {
             "quarantine" => i.InQuarantine && !i.Trusted,
+            "critical" => i.Score >= 90 && !i.Trusted,
             "stopped" => !i.InQuarantine && !i.Trusted,
             "unblocked" => i.Trusted,
             _ => true
@@ -465,20 +712,27 @@ public sealed class ThreatsViewModel : ObservableObject
     private void Set(IEnumerable<ThreatRecord> records)
     {
         string? keep = Selected?.Record.Id;
-        records = records.ToList();
-        var expanded = Items.Where(i => i.IsExpanded).Select(i => i.Record.Id).ToHashSet();
-        Items.Clear();
-        foreach (var r in records)
+        var picked = Items.Where(i => i.IsSelected).Select(i => i.Record.Id).ToHashSet();
+        _filling = true;
+        try
         {
-            Items.Add(new ThreatItem(r, RaiseCounts) { IsExpanded = expanded.Contains(r.Id) });
+            Items.Clear();
+            foreach (var r in records)
+            {
+                Items.Add(new ThreatItem(r, RaiseCounts));
+            }
+        }
+        finally
+        {
+            _filling = false;
         }
 
-        Selected = Items.FirstOrDefault(i => i.Record.Id == keep) ?? ItemsView.Cast<ThreatItem>().FirstOrDefault();
-        if (_shell.DemoMode && Selected is not null && expanded.Count == 0)
+        foreach (var i in Items.Where(i => i.Selectable && picked.Contains(i.Record.Id)))
         {
-            Selected.IsExpanded = true; // démonstration : la plus récente est dépliée
+            i.IsSelected = true; // la liste se recharge à chaque nouvelle menace : les cases cochées le restent
         }
 
+        KeepSelection(keep);
         RaiseCounts();
     }
 

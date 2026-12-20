@@ -1,6 +1,5 @@
 using System;
 using System.Collections.ObjectModel;
-using System.Linq;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -9,36 +8,35 @@ using Rempart.UI.Services;
 
 namespace Rempart.UI.ViewModels;
 
-/// <summary>Un thème prédéfini proposé dans « Apparence ».</summary>
-public sealed class ThemeOption : ObservableObject
+/// <summary>Une couleur d'accent proposée dans « Apparence ».</summary>
+public sealed class AccentOption : ObservableObject
 {
     private bool _isSelected;
 
-    public ThemeOption(ThemeManager.ThemePreset preset)
-    {
-        Preset = preset;
-        Preview = ThemeManager.PreviewOf(preset);
-    }
+    public AccentOption(ThemeManager.ThemePreset preset) => Preset = preset;
 
     public ThemeManager.ThemePreset Preset { get; }
-    public string Name => Preset.Name;
-    public string Tagline => Preset.Tagline;
-    public Brush Preview { get; }
+    public string Name => Loc.T(Preset.Name);
+
+    /// <summary>Telle qu'elle sera affichée sur la palette en cours (plus foncée de jour).</summary>
+    public Brush Preview => new SolidColorBrush(ThemeManager.AccentOf(Preset.Id, ThemeManager.IsDay));
 
     public bool IsSelected
     {
         get => _isSelected;
         set => Set(ref _isSelected, value);
     }
+
+    public void Repaint() => OnPropertyChanged(nameof(Preview));
 }
 
 /// <summary>
-/// Apparence : thèmes prédéfinis et couleur libre (teinte + intensité, ou code hexadécimal). Aperçu instantané sur toute
-/// l'interface ; le choix est mémorisé pour l'utilisateur.
+/// Apparence : Jour, Nuit ou Automatique (selon l'heure de la journée), et couleur d'accent, proposée ou choisie librement
+/// (teinte et intensité, ou code hexadécimal). Aperçu immédiat sur toute l'interface ; le choix est mémorisé pour l'utilisateur.
 /// </summary>
 public sealed class AppearanceViewModel : ObservableObject
 {
-    private const double Lightness = 0.62; // couleurs toujours lumineuses : le texte sombre posé dessus reste lisible
+    private const double Lightness = 0.68;
 
     private readonly DispatcherTimer _saveTimer;
     private double _hue;
@@ -51,40 +49,32 @@ public sealed class AppearanceViewModel : ObservableObject
     {
         foreach (var preset in ThemeManager.Presets)
         {
-            Themes.Add(new ThemeOption(preset));
+            Accents.Add(new AccentOption(preset) { IsSelected = preset.Id == ThemeManager.CurrentId });
         }
 
         var (h, s, _) = ThemeManager.ToHsl(ThemeManager.CustomColor);
         _hue = h;
-        _saturation = Math.Clamp(s, 0.35, 1);
+        _saturation = Math.Clamp(s, 0.2, 1);
         _customHex = ThemeManager.ToHex(ThemeManager.CustomColor);
         _customSelected = ThemeManager.CurrentId == ThemeManager.CustomId;
-        foreach (var t in Themes)
-        {
-            t.IsSelected = t.Preset.Id == ThemeManager.CurrentId;
-        }
 
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         _saveTimer.Tick += (_, _) =>
         {
             _saveTimer.Stop();
-            ThemeManager.ApplyCustom(CurrentCustomColor, save: true);
+            ThemeManager.ApplyCustom(ThemeManager.CustomColor, save: true);
         };
 
-        SelectThemeCommand = new RelayCommand(p =>
+        SelectAccentCommand = new RelayCommand(p =>
         {
-            if (p is ThemeOption option)
+            if (p is AccentOption option)
             {
+                _saveTimer.Stop();
                 ThemeManager.ApplyPreset(option.Preset);
-                foreach (var t in Themes)
-                {
-                    t.IsSelected = ReferenceEquals(t, option);
-                }
-
-                CustomSelected = false;
+                Select(option);
             }
         });
-        ApplyCustomCommand = new RelayCommand(() => ApplyCustom(saveNow: true));
+        ApplyCustomCommand = new RelayCommand(() => ApplyCustom(saveNow: true, ThemeManager.CustomColor));
         ApplyHexCommand = new RelayCommand(() =>
         {
             if (ThemeManager.TryParse(CustomHex, out var c))
@@ -92,17 +82,70 @@ public sealed class AppearanceViewModel : ObservableObject
                 var (hh, ss, _) = ThemeManager.ToHsl(c);
                 _syncing = true;
                 Hue = hh;
-                Saturation = Math.Clamp(ss, 0.35, 1);
+                Saturation = Math.Clamp(ss, 0.2, 1);
                 _syncing = false;
-                ApplyCustom(saveNow: true, exact: c);
+                ApplyCustom(saveNow: true, c);
+                CustomHex = ThemeManager.ToHex(c);
             }
         });
+        ThemeManager.ThemeChanged += Repaint;
     }
 
-    public ObservableCollection<ThemeOption> Themes { get; } = new();
-    public ICommand SelectThemeCommand { get; }
+    // ------------------------------------------------------------------ Jour, nuit ou automatique
+
+    public ThemeMode Mode
+    {
+        get => ThemeManager.Mode;
+        set
+        {
+            if (value != ThemeManager.Mode)
+            {
+                ThemeManager.SetMode(value);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(ModeText));
+            }
+        }
+    }
+
+    public string ModeText
+    {
+        get
+        {
+            var (sunrise, sunset) = Daylight.HoursOf(DateTime.Now, TimeZoneInfo.Local);
+            return Mode switch
+            {
+                ThemeMode.Day => Loc.T("Toujours la citadelle de jour."),
+                ThemeMode.Night => Loc.T("Toujours la citadelle de nuit, lumières allumées."),
+                _ => Loc.F("Suit la journée : clair de {0} à {1} aujourd'hui, sombre ensuite. Les heures changent avec les saisons.", Clock(sunrise), Clock(sunset))
+            };
+        }
+    }
+
+    private static string Clock(TimeSpan time) => DateTime.Today.Add(time).ToString(Loc.IsEnglish ? "h:mm tt" : "H 'h' mm", Loc.Culture);
+
+    // ------------------------------------------------------------------ Couleur d'accent
+
+    public ObservableCollection<AccentOption> Accents { get; } = new();
+    public ICommand SelectAccentCommand { get; }
     public ICommand ApplyCustomCommand { get; }
     public ICommand ApplyHexCommand { get; }
+
+    /// <summary>Nom de la couleur choisie, à côté des pastilles.</summary>
+    public string AccentName
+    {
+        get
+        {
+            foreach (var a in Accents)
+            {
+                if (a.IsSelected)
+                {
+                    return a.Name;
+                }
+            }
+
+            return Loc.T("Ma couleur");
+        }
+    }
 
     public double Hue
     {
@@ -111,11 +154,7 @@ public sealed class AppearanceViewModel : ObservableObject
         {
             if (Set(ref _hue, Math.Clamp(value, 0, 359.9)))
             {
-                RaiseCustom();
-                if (!_syncing)
-                {
-                    ApplyCustom(saveNow: false);
-                }
+                OnSlider();
             }
         }
     }
@@ -125,13 +164,9 @@ public sealed class AppearanceViewModel : ObservableObject
         get => _saturation;
         set
         {
-            if (Set(ref _saturation, Math.Clamp(value, 0.35, 1)))
+            if (Set(ref _saturation, Math.Clamp(value, 0.2, 1)))
             {
-                RaiseCustom();
-                if (!_syncing)
-                {
-                    ApplyCustom(saveNow: false);
-                }
+                OnSlider();
             }
         }
     }
@@ -148,54 +183,62 @@ public sealed class AppearanceViewModel : ObservableObject
         private set => Set(ref _customSelected, value);
     }
 
-    private Color CurrentCustomColor => ThemeManager.FromHsl(Hue, Saturation, Lightness);
-
-    public Brush CustomPreview
-    {
-        get
-        {
-            var c = CurrentCustomColor;
-            var (h, s, l) = ThemeManager.ToHsl(c);
-            var brush = ThemeManager.Gradient(c, ThemeManager.FromHsl((h + 38) % 360, s, Math.Min(1, l + 0.02)));
-            brush.Freeze();
-            return brush;
-        }
-    }
+    public Brush CustomPreview => new SolidColorBrush(ThemeManager.AccentOf(ThemeManager.CustomId, ThemeManager.IsDay));
 
     /// <summary>Piste du curseur d'intensité : du gris à la teinte choisie.</summary>
     public Brush SaturationTrack
     {
         get
         {
-            var brush = ThemeManager.Gradient(ThemeManager.FromHsl(Hue, 0.35, Lightness), ThemeManager.FromHsl(Hue, 1, Lightness));
-            brush.StartPoint = new System.Windows.Point(0, 0.5);
-            brush.EndPoint = new System.Windows.Point(1, 0.5);
+            var brush = new LinearGradientBrush(ThemeManager.FromHsl(Hue, 0.2, Lightness), ThemeManager.FromHsl(Hue, 1, Lightness), 0);
             brush.Freeze();
             return brush;
         }
     }
 
-    private void RaiseCustom()
+    private void OnSlider()
     {
-        OnPropertyChanged(nameof(CustomPreview));
         OnPropertyChanged(nameof(SaturationTrack));
-        CustomHex = ThemeManager.ToHex(CurrentCustomColor);
+        if (_syncing)
+        {
+            return;
+        }
+
+        var color = ThemeManager.FromHsl(Hue, Saturation, Lightness);
+        CustomHex = ThemeManager.ToHex(color);
+        ApplyCustom(saveNow: false, color);
     }
 
-    private void ApplyCustom(bool saveNow, Color? exact = null)
+    private void ApplyCustom(bool saveNow, Color color)
     {
-        var color = exact ?? CurrentCustomColor;
         ThemeManager.ApplyCustom(color, save: saveNow);
-        foreach (var t in Themes)
-        {
-            t.IsSelected = false;
-        }
-
-        CustomSelected = true;
+        Select(null);
+        _saveTimer.Stop();
         if (!saveNow)
         {
-            _saveTimer.Stop();
             _saveTimer.Start();
         }
+    }
+
+    private void Select(AccentOption? option)
+    {
+        foreach (var a in Accents)
+        {
+            a.IsSelected = ReferenceEquals(a, option);
+        }
+
+        CustomSelected = option is null;
+        OnPropertyChanged(nameof(AccentName));
+    }
+
+    private void Repaint()
+    {
+        foreach (var a in Accents)
+        {
+            a.Repaint();
+        }
+
+        OnPropertyChanged(nameof(CustomPreview));
+        OnPropertyChanged(nameof(ModeText));
     }
 }

@@ -5,12 +5,7 @@
         <Style x:Key="SettingTitle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="14" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-        </Style>
-        <Style x:Key="Separator" TargetType="Border">
-            <Setter Property="Height" Value="1" />
-            <Setter Property="Background" Value="{StaticResource BorderBrush}" />
-            <Setter Property="Margin" Value="0,14" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         </Style>
 
         <!-- Curseur à piste colorée (teinte, intensité) : la piste est le Background du curseur -->
@@ -21,7 +16,7 @@
                     <ControlTemplate TargetType="Slider">
                         <Grid Height="26">
                             <Border Height="12" CornerRadius="6" Background="{TemplateBinding Background}" VerticalAlignment="Center"
-                                    BorderBrush="#33FFFFFF" BorderThickness="1" />
+                                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" />
                             <Track x:Name="PART_Track" VerticalAlignment="Center">
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
@@ -61,6 +56,68 @@
             <GradientStop Color="#FFFF5C5C" Offset="1" />
         </LinearGradientBrush>
 
+        <!-- Les deux vues de la citadelle, en petit : Jour et Nuit -->
+        <BitmapImage x:Key="SceneDay" UriSource="/Rempart;component/Assets/Citadelle/jour-o.jpg" DecodePixelWidth="640" />
+        <BitmapImage x:Key="SceneNight" UriSource="/Rempart;component/Assets/Citadelle/nuit-o.jpg" DecodePixelWidth="640" />
+
+        <Style x:Key="SceneTile" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" CornerRadius="8" Background="Transparent" Padding="8">
+                            <StackPanel>
+                                <Grid Height="150">
+                                    <ContentPresenter Content="{TemplateBinding Tag}" />
+                                    <Border CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" />
+                                    <Border x:Name="Ring" CornerRadius="8" Margin="-3" BorderThickness="2" BorderBrush="{DynamicResource AccentBrush}" Visibility="Collapsed" />
+                                </Grid>
+                                <ContentPresenter x:Name="Label" Margin="2,10,0,0" TextElement.FontSize="14" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Ring" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="Label" Property="TextElement.FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Pastille de couleur : un anneau autour de celle qui est choisie (Tag = vrai) -->
+        <Style x:Key="Swatch" TargetType="Button">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent">
+                            <Ellipse x:Name="Ring" Margin="2" StrokeThickness="2" Stroke="Transparent" />
+                            <Ellipse Margin="6" Fill="{TemplateBinding Background}" />
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource BorderStrongBrush}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource TextBrush}" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Règle téléchargée : son nom, puis ce qu'elle recherche selon sa propre description (texte de son auteur). -->
         <DataTemplate x:Key="RuleLineTemplate">
             <StackPanel Margin="0,2,0,0">
@@ -80,120 +137,119 @@
         </Grid.RowDefinitions>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="32,18,32,24">
+            <StackPanel Margin="32,40,32,24">
                 <TextBlock Text="Paramètres" Style="{StaticResource PageTitle}" />
                 <TextBlock Text="Ajustez Rempart à votre usage. Les valeurs par défaut conviennent à la majorité des utilisateurs." Style="{StaticResource PageSubtitle}" />
 
-                <!-- ============================================== Apparence -->
-                <Border Style="{StaticResource Card}" Margin="0,18,0,0" DataContext="{Binding Appearance}">
+                <!-- ============================================== Apparence : trois vues de la même citadelle -->
+                <Border Style="{StaticResource Card}" Margin="0,24,0,0" DataContext="{Binding Appearance}">
                     <StackPanel>
-                        <Grid>
-                            <StackPanel>
-                                <TextBlock Text="Apparence" Style="{StaticResource SectionTitle}" />
-                                <TextBlock Style="{StaticResource Body}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                           Text="Choisissez l'ambiance de Rempart. Les couleurs d'alerte (rouge = danger, orange = attention) restent fixes pour être reconnues d'un coup d'œil." />
-                            </StackPanel>
-                        </Grid>
-
-                        <ItemsControl ItemsSource="{Binding Themes}" Margin="-6,14,-6,0">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button Margin="6" Cursor="Hand" Focusable="False"
-                                            Command="{Binding DataContext.SelectThemeCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                            CommandParameter="{Binding}">
-                                        <Button.Template>
-                                            <ControlTemplate TargetType="Button">
-                                                <Border x:Name="Tile" Width="168" CornerRadius="14" Padding="12" Background="{StaticResource Card2Brush}"
-                                                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="1.5">
-                                                    <StackPanel>
-                                                        <Grid Height="54">
-                                                            <Border CornerRadius="10" Background="{Binding Preview}" />
-                                                            <Border x:Name="Check" Width="24" Height="24" CornerRadius="12" Background="#E6061018"
-                                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0" Visibility="Collapsed">
-                                                                <TextBlock Text="&#xE73E;" Style="{StaticResource Icon}" FontSize="12" Foreground="White" />
-                                                            </Border>
-                                                        </Grid>
-                                                        <TextBlock Text="{Binding Name, Converter={StaticResource Tr}}" FontWeight="SemiBold" FontSize="13.5" Margin="2,10,0,0" Foreground="{StaticResource TextBrush}" />
-                                                        <TextBlock Text="{Binding Tagline, Converter={StaticResource Tr}}" Style="{StaticResource Caption}" Margin="2,2,0,0" TextTrimming="CharacterEllipsis" />
-                                                    </StackPanel>
-                                                </Border>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="Tile" Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
-                                                    </Trigger>
-                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                        <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                                        <Setter TargetName="Check" Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </Button.Template>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <Border Style="{StaticResource Separator}" />
-
-                        <!-- Couleur libre -->
-                        <Grid>
+                        <TextBlock Text="Apparence" Style="{StaticResource SectionTitle}" />
+                        <Grid Margin="-8,12,-8,0">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="24" />
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" MaxWidth="900" />
+                                <ColumnDefinition Width="0" />
                             </Grid.ColumnDefinitions>
-                            <Border x:Name="CustomTile" Width="168" CornerRadius="14" Padding="12" Background="{StaticResource Card2Brush}"
-                                    BorderThickness="1.5">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding CustomSelected}" Value="True">
-                                                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <StackPanel>
-                                    <Border Height="54" CornerRadius="10" Background="{Binding CustomPreview}" />
-                                    <TextBlock Text="Ma couleur" FontWeight="SemiBold" FontSize="13.5" Margin="2,10,0,0" />
-                                    <TextBlock Text="{Binding CustomHex}" Style="{StaticResource Caption}" FontFamily="{StaticResource MonoFont}" Margin="2,2,0,0" />
+                        <UniformGrid Columns="3">
+                            <RadioButton Style="{StaticResource SceneTile}" Content="Automatique" GroupName="Ambiance"
+                                         IsChecked="{Binding Mode, Converter={StaticResource EqBool}, ConverterParameter=Auto, Mode=TwoWay}">
+                                <RadioButton.Tag>
+                                    <UniformGrid Columns="2">
+                                        <Border CornerRadius="6,0,0,6">
+                                            <Border.Background>
+                                                <ImageBrush ImageSource="{StaticResource SceneDay}" Stretch="UniformToFill" Viewbox="0.10,0.04,0.40,0.86" AlignmentX="Right" />
+                                            </Border.Background>
+                                        </Border>
+                                        <Border CornerRadius="0,6,6,0">
+                                            <Border.Background>
+                                                <ImageBrush ImageSource="{StaticResource SceneNight}" Stretch="UniformToFill" Viewbox="0.50,0.04,0.40,0.86" AlignmentX="Left" />
+                                            </Border.Background>
+                                        </Border>
+                                    </UniformGrid>
+                                </RadioButton.Tag>
+                            </RadioButton>
+                            <RadioButton Style="{StaticResource SceneTile}" Content="Jour" GroupName="Ambiance"
+                                         IsChecked="{Binding Mode, Converter={StaticResource EqBool}, ConverterParameter=Day, Mode=TwoWay}">
+                                <RadioButton.Tag>
+                                    <Border CornerRadius="6">
+                                        <Border.Background>
+                                            <ImageBrush ImageSource="{StaticResource SceneDay}" Stretch="UniformToFill" Viewbox="0.10,0.04,0.80,0.86" />
+                                        </Border.Background>
+                                    </Border>
+                                </RadioButton.Tag>
+                            </RadioButton>
+                            <RadioButton Style="{StaticResource SceneTile}" Content="Nuit" GroupName="Ambiance"
+                                         IsChecked="{Binding Mode, Converter={StaticResource EqBool}, ConverterParameter=Night, Mode=TwoWay}">
+                                <RadioButton.Tag>
+                                    <Border CornerRadius="6">
+                                        <Border.Background>
+                                            <ImageBrush ImageSource="{StaticResource SceneNight}" Stretch="UniformToFill" Viewbox="0.10,0.04,0.80,0.86" />
+                                        </Border.Background>
+                                    </Border>
+                                </RadioButton.Tag>
+                            </RadioButton>
+                        </UniformGrid>
+                        </Grid>
+                        <TextBlock Text="{Binding ModeText}" Style="{StaticResource Body}" Margin="0,8,0,0" />
+
+                        <Border Style="{StaticResource Separator}" Margin="0,20" />
+
+                        <!-- Couleur d'accent : boutons, sélection, liens. Les couleurs qui ont un sens ne changent pas. -->
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding AccentName}" Style="{StaticResource Body}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <ItemsControl ItemsSource="{Binding Accents}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource Swatch}" Background="{Binding Preview}" Tag="{Binding IsSelected}" ToolTip="{Binding Name}"
+                                                    AutomationProperties.Name="{Binding Name}" CommandParameter="{Binding}"
+                                                    Command="{Binding DataContext.SelectAccentCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Button Style="{StaticResource Swatch}" Background="{Binding CustomPreview}" Tag="{Binding CustomSelected}" ToolTip="Ma couleur"
+                                        AutomationProperties.Name="Ma couleur" Command="{Binding ApplyCustomCommand}">
+                                    <TextBlock Text="&#xE70F;" Style="{StaticResource Icon}" FontSize="12" Foreground="{DynamicResource OnAccentBrush}" />
+                                </Button>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,24,0">
+                                <TextBlock Text="Couleur d'accent" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Text="Pour les boutons et la sélection. Le rouge (menace) et l'orange (à décider) ne changent jamais." Style="{StaticResource Body}" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Ma couleur -->
+                        <Border Style="{StaticResource SubCard}" Margin="0,16,0,0" Padding="20,14" Visibility="{Binding CustomSelected, Converter={StaticResource BoolToVis}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="32" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <DockPanel>
+                                        <TextBlock Text="Teinte" Style="{StaticResource Body}" Width="80" VerticalAlignment="Center" />
+                                        <Slider Style="{StaticResource ColorTrackSlider}" Background="{StaticResource HueTrack}"
+                                                Minimum="0" Maximum="359" Value="{Binding Hue, Mode=TwoWay}" />
+                                    </DockPanel>
+                                    <DockPanel Margin="0,6,0,0">
+                                        <TextBlock Text="Intensité" Style="{StaticResource Body}" Width="80" VerticalAlignment="Center" />
+                                        <Slider Style="{StaticResource ColorTrackSlider}" Background="{Binding SaturationTrack}"
+                                                Minimum="0.2" Maximum="1" Value="{Binding Saturation, Mode=TwoWay}" />
+                                    </DockPanel>
                                 </StackPanel>
-                            </Border>
-                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                <TextBlock Text="Couleur personnalisée" Style="{StaticResource SettingTitle}" />
-                                <TextBlock Text="Faites glisser : l'aperçu s'applique instantanément à tout Rempart." Style="{StaticResource Body}" Margin="0,2,0,10" />
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="80" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Teinte" Style="{StaticResource Caption}" VerticalAlignment="Center" />
-                                    <Slider Grid.Column="1" Style="{StaticResource ColorTrackSlider}" Background="{StaticResource HueTrack}"
-                                            Minimum="0" Maximum="359" Value="{Binding Hue, Mode=TwoWay}" />
-                                </Grid>
-                                <Grid Margin="0,6,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="80" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Intensité" Style="{StaticResource Caption}" VerticalAlignment="Center" />
-                                    <Slider Grid.Column="1" Style="{StaticResource ColorTrackSlider}" Background="{Binding SaturationTrack}"
-                                            Minimum="0.35" Maximum="1" Value="{Binding Saturation, Mode=TwoWay}" />
-                                </Grid>
-                                <StackPanel Orientation="Horizontal" Margin="80,10,0,0">
-                                    <TextBox Style="{StaticResource Input}" Width="130" Tag="#RRVVBB" FontFamily="{StaticResource MonoFont}"
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBox Style="{StaticResource Input}" Width="120" Tag="#RRVVBB" FontFamily="{StaticResource MonoFont}"
                                              Text="{Binding CustomHex, UpdateSourceTrigger=PropertyChanged}" />
                                     <Button Style="{StaticResource SecondaryButton}" Content="Appliquer le code" Margin="8,0,0,0" Command="{Binding ApplyHexCommand}" />
-                                    <Button Style="{StaticResource PrimaryButton}" Content="Utiliser ma couleur" Margin="8,0,0,0" Command="{Binding ApplyCustomCommand}" />
                                 </StackPanel>
-                            </StackPanel>
-                        </Grid>
+                            </Grid>
+                        </Border>
                     </StackPanel>
                 </Border>
 
@@ -269,7 +325,7 @@
                                               Visibility="{Binding HasHeldFiles, Converter={StaticResource BoolToVis}}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border BorderBrush="{StaticResource BorderBrush}" Margin="0,8,0,0" Padding="0,10,0,0" BorderThickness="0,1,0,0">
+                                            <Border BorderBrush="{DynamicResource BorderBrush}" Margin="0,8,0,0" Padding="0,10,0,0" BorderThickness="0,1,0,0">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
@@ -303,7 +359,7 @@
                                     <ItemsControl ItemsSource="{Binding TrustedFiles}" Margin="0,2,0,0">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border BorderBrush="{StaticResource BorderBrush}" Margin="0,8,0,0" Padding="0,10,0,0" BorderThickness="0,1,0,0">
+                                                <Border BorderBrush="{DynamicResource BorderBrush}" Margin="0,8,0,0" Padding="0,10,0,0" BorderThickness="0,1,0,0">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
@@ -571,26 +627,26 @@
                                 <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
                                     <Button Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="6,0,0,0" Command="{Binding PreviewSoundCommand}" CommandParameter="Blocked">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" />
-                                            <TextBlock Text="Menace bloquée" FontSize="12.5" />
+                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" />
+                                            <TextBlock Text="Menace bloquée" FontSize="13" />
                                         </StackPanel>
                                     </Button>
                                     <Button Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="6,0,0,0" Command="{Binding PreviewSoundCommand}" CommandParameter="Attack">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" />
-                                            <TextBlock Text="Attaque en cours" FontSize="12.5" />
+                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" />
+                                            <TextBlock Text="Attaque en cours" FontSize="13" />
                                         </StackPanel>
                                     </Button>
                                     <Button Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="6,0,0,0" Command="{Binding PreviewSoundCommand}" CommandParameter="Decision">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" />
-                                            <TextBlock Text="Décision demandée" FontSize="12.5" />
+                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" />
+                                            <TextBlock Text="Décision demandée" FontSize="13" />
                                         </StackPanel>
                                     </Button>
                                     <Button Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="6,0,0,0" Command="{Binding PreviewSoundCommand}" CommandParameter="ScanDone">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" />
-                                            <TextBlock Text="Analyse terminée" FontSize="12.5" />
+                                            <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" />
+                                            <TextBlock Text="Analyse terminée" FontSize="13" />
                                         </StackPanel>
                                     </Button>
                                 </WrapPanel>
@@ -630,20 +686,10 @@
                         <StackPanel>
                             <TextBlock Text="À propos de Rempart" Style="{StaticResource SectionTitle}" />
                             <TextBlock Style="{StaticResource Body}" Margin="0,6,0,0">
-                                <Run Text="Interface" /> <Run Text="{Binding UiVersion, Mode=OneWay}" Foreground="{StaticResource TextBrush}" />
+                                <Run Text="Interface" /> <Run Text="{Binding UiVersion, Mode=OneWay}" Foreground="{DynamicResource TextBrush}" />
                                 <Run Text="· données dans C:\ProgramData\Rempart" />
                             </TextBlock>
-                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                <Border Style="{StaticResource Pill}" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,6,0">
-                                    <TextBlock Text="100 % local" Style="{StaticResource PillText}" Foreground="{DynamicResource AccentBrush}" />
-                                </Border>
-                                <Border Style="{StaticResource Pill}" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,6,0">
-                                    <TextBlock Text="Zéro télémétrie" Style="{StaticResource PillText}" Foreground="{DynamicResource AccentBrush}" />
-                                </Border>
-                                <Border Style="{StaticResource Pill}" Background="{DynamicResource AccentSoftBrush}">
-                                    <TextBlock Text="Sans cloud" Style="{StaticResource PillText}" Foreground="{DynamicResource AccentBrush}" />
-                                </Border>
-                            </StackPanel>
+                            <TextBlock Text="100 % local, aucune télémétrie, aucun cloud." Style="{StaticResource Body}" Margin="0,8,0,0" />
                             <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                                 <Button Style="{StaticResource SecondaryButton}" Content="Journaux" Command="{Binding OpenLogsCommand}" Margin="0,0,8,0" />
                                 <Button Style="{StaticResource SecondaryButton}" Content="Dossier des données" Command="{Binding OpenDataCommand}" />
@@ -655,11 +701,11 @@
         </ScrollViewer>
 
         <!-- Barre d'enregistrement -->
-        <Border Grid.Row="1" Background="#FF0F1520" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="32,12"
+        <Border Grid.Row="1" Background="{DynamicResource CardBrush}" Padding="32,12"
                 Visibility="{Binding IsDirty, Converter={StaticResource BoolToVis}}">
             <Grid>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse Width="8" Height="8" Fill="{StaticResource WarningBrush}" />
+                    <Ellipse Width="8" Height="8" Fill="{DynamicResource WarningBrush}" />
                     <TextBlock Text="Modifications non enregistrées" Margin="10,0,0,0" FontWeight="SemiBold" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

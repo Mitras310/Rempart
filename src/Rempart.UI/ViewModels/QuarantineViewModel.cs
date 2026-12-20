@@ -444,6 +444,13 @@ public sealed class QuarantineViewModel : ObservableObject
     private void Refilter()
     {
         RowsView.Refresh();
+
+        // Un fichier que le filtre cache n'est plus coché : restaurer ou supprimer ne touche que ce qui est à l'écran.
+        foreach (var r in Rows.Where(r => r.IsSelected && !RowsView.Contains(r)).ToList())
+        {
+            r.IsSelected = false;
+        }
+
         RaiseView();
         if (Selected is not null && !RowsView.Contains(Selected))
         {

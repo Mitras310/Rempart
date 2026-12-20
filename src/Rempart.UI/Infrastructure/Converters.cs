@@ -12,6 +12,8 @@ internal static class Res
 {
     public static Brush Brush(string key) => Application.Current?.TryFindResource(key) as Brush ?? Brushes.Gray;
 
+    public static Color Color(string key) => (Brush(key) as SolidColorBrush)?.Color ?? Colors.Gray;
+
     /// <summary>Français, avec une espace insécable normale entre les milliers : l'espace fine
     /// par défaut (U+202F) disparaît presque en petite taille (« 45120 » au lieu de « 45 120 »).</summary>
     public static readonly CultureInfo Fr = CreateFr();
@@ -142,11 +144,6 @@ public sealed class SeverityToBrushConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
-        if (parameter as string == "tint")
-        {
-            return Tint(value);
-        }
-
         bool soft = parameter as string == "soft";
         return value switch
         {
@@ -155,17 +152,6 @@ public sealed class SeverityToBrushConverter : IValueConverter
             Severity.Low => Res.Brush(soft ? "InfoSoftBrush" : "InfoBrush"),
             _ => Res.Brush(soft ? "NeutralSoftBrush" : "TextMutedBrush")
         };
-    }
-
-    /// <summary>Teinte douce de la couleur de gravité, depuis le coin supérieur gauche (fond des bandeaux et notifications).</summary>
-    private object Tint(object value)
-    {
-        var c = Convert(value, typeof(Brush), "", CultureInfo.InvariantCulture) is SolidColorBrush b ? b.Color : Colors.Gray;
-        var tint = new RadialGradientBrush { Center = new Point(0, 0), GradientOrigin = new Point(0, 0), RadiusX = 0.95, RadiusY = 1.3 };
-        tint.GradientStops.Add(new GradientStop(Color.FromArgb(0x2E, c.R, c.G, c.B), 0));
-        tint.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, c.R, c.G, c.B), 1));
-        tint.Freeze();
-        return tint;
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
@@ -198,12 +184,6 @@ public sealed class ProtectionStateToBrushConverter : IValueConverter
         var state = value is ProtectionState s ? s : ProtectionState.Unknown;
         return mode switch
         {
-            "hero" => state switch
-            {
-                ProtectionState.Protected => Res.Brush("HeroProtectedBrush"),
-                ProtectionState.Threat => Res.Brush("HeroDangerBrush"),
-                _ => Res.Brush("HeroWarningBrush")
-            },
             "soft" => state switch
             {
                 ProtectionState.Protected => Res.Brush("AccentSoftBrush"),
@@ -231,19 +211,6 @@ public sealed class ProtectionStateToGlyphConverter : IValueConverter
         ProtectionState.Threat => "",
         ProtectionState.AtRisk => "",
         _ => ""
-    };
-
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
-}
-
-public sealed class ProtectionStateToColorConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch
-    {
-        ProtectionState.Protected => Color.FromRgb(0x2E, 0xE6, 0xA6),
-        ProtectionState.Threat => Color.FromRgb(0xFF, 0x4D, 0x6A),
-        ProtectionState.Unknown => Color.FromRgb(0x5E, 0x6A, 0x7E),
-        _ => Color.FromRgb(0xFF, 0xB5, 0x47)
     };
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
@@ -310,6 +277,21 @@ public sealed class VerdictToTextConverter : IValueConverter
 
 public sealed class ActionToTextConverter : IValueConverter
 {
+    /// <summary>En un ou deux mots, pour une fin de ligne.</summary>
+    public static string Short(ActionTaken action) => Loc.T(action switch
+    {
+        ActionTaken.Quarantined => "En quarantaine",
+        ActionTaken.Terminated => "Arrêté",
+        ActionTaken.Suspended => "En pause",
+        ActionTaken.Blocked => "Bloqué",
+        ActionTaken.NetworkBlocked => "Réseau coupé",
+        ActionTaken.Resumed or ActionTaken.Allowed => "Autorisé",
+        ActionTaken.Restored => "Restauré",
+        ActionTaken.Deleted => "Supprimé",
+        ActionTaken.Logged => "Signalé",
+        _ => ""
+    });
+
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch
     {
         ActionTaken.Quarantined => "Mis en quarantaine",
@@ -361,6 +343,15 @@ public sealed class TrustToBrushConverter : IValueConverter
 /// <summary>« il y a 3 min », « il y a 2 h », « hier »...</summary>
 public sealed class TimeAgoConverter : IValueConverter
 {
+    /// <summary>« 6 min », « 2 h », « 3 j » : pour une colonne étroite.</summary>
+    public static string Short(DateTime utc)
+    {
+        var span = DateTime.UtcNow - DateTime.SpecifyKind(utc, DateTimeKind.Utc);
+        return span.TotalMinutes < 60 ? Loc.F("{0} min", (int)Math.Max(1, span.TotalMinutes))
+            : span.TotalHours < 24 ? Loc.F("{0} h", (int)span.TotalHours)
+            : Loc.F("{0} j", (int)span.TotalDays);
+    }
+
     public static string Format(DateTime? utc)
     {
         if (utc is null || utc.Value == default)
