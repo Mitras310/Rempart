@@ -621,6 +621,9 @@ function Export-Results {
                 New-Item -ItemType Directory -Force (Split-Path $target -Parent) | Out-Null
                 Copy-Item $_.FullName $target -Force
             }
+        # Mesure de 1b-mesurer-ressources.cmd, faite avant le test.
+        Get-ChildItem $ResultsRoot -File -Filter 'ressources-*.txt' -ErrorAction SilentlyContinue |
+            ForEach-Object { Copy-Item $_.FullName $dest -Force -ErrorAction SilentlyContinue }
         $since = (ConvertTo-Utc $script:State.DebutUtc).ToLocalTime().Date.AddDays(-1)
         New-Item -ItemType Directory -Force (Join-Path $dest 'rempart') | Out-Null
         Get-ChildItem $RempartLogs -File -ErrorAction SilentlyContinue |

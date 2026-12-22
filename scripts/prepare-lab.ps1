@@ -571,6 +571,13 @@ foreach ($entry in @(
         "powershell -NoProfile -Command `"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\RempartLab\vrais-virus.ps1'$($entry.Args)`""
     ) | Set-Content -Path (Join-Path "$Out\VRAIS-VIRUS" $entry.Name) -Encoding ASCII
 }
+# Ce que Rempart consomme au repos (sentinelles en patrouille), mesure avant le test des virus.
+Copy-Item (Join-Path $PSScriptRoot 'lab\mesurer-ressources.ps1') "$Out\VRAIS-VIRUS" -Force
+@(
+    '@echo off'
+    'rem Rempart - ce que Rempart consomme au repos (4 minutes, ne lance rien), en administrateur.'
+    "powershell -NoProfile -Command `"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\RempartLab\VRAIS-VIRUS\mesurer-ressources.ps1'`""
+) | Set-Content -Path "$Out\VRAIS-VIRUS\1b-mesurer-ressources.cmd" -Encoding ASCII
 # Une serie = 1 test (Rempart avec ses cerveaux, sur un lot NEUF) : depuis le 17/12, plus de comparaison 'Defender seul' ni
 # 'sans cerveaux' (decision de l'utilisateur) ; leurs anciens lanceurs et la liste du meme lot ne doivent pas trainer.
 foreach ($old in @('4-tester-sans-cerveaux.cmd', '3-mesurer-defender-seul.cmd', '0b-retelecharger-meme-lot.cmd', 'meme-lot.tsv', 'meme-lot-resume.txt')) {
@@ -649,7 +656,9 @@ B. ISOLER LA VM (VM eteinte, dans la fenetre principale de VirtualBox)
 
 C. LANCER LE TEST
 11. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Desactive.
-12. Rempart : mode Automatique. Page Sentinelles : au repos (interrupteur en haut a droite).
+12. Rempart : mode Automatique, page Sentinelles : en patrouille. Double-clic sur
+    C:\RempartLab\VRAIS-VIRUS\1b-mesurer-ressources.cmd et attends 4 minutes sans toucher a rien (ce que Rempart consomme).
+    Ensuite, page Sentinelles : au repos (interrupteur en haut a droite).
     Page Parametres : "Detection par apprentissage automatique", "Lecture des scripts", "Fil d'attaque" et "Vigilance"
     ALLUMES (reglage normal).
 13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il doit dire "Tout est pret".
