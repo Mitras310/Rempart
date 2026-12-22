@@ -271,7 +271,7 @@ public partial class CitadelCloseUp : UserControl
         if (_film is not null)
         {
             _drawn = 0;
-            await RunAsync(CitadelFilm.Duration, turn, q => Frame(index, q, back: false));
+            await RunAsync(CitadelFilm.Duration, turn, q => Frame(index, q, back: false), film: true);
             pace = (CitadelQuality.Level == DisplayLevel.High ? _paints : _drawn) * 1000 / CitadelFilm.Duration;
         }
 
@@ -460,7 +460,7 @@ public partial class CitadelCloseUp : UserControl
                 Still.Source = StillBack.Source = Veil.Source = null; // recouvertes : leur mémoire est rendue
                 _stillKey = "";
             }
-        });
+        }, film: true);
         Chips.Children.Clear();
     }
 
@@ -718,11 +718,14 @@ public partial class CitadelCloseUp : UserControl
     // ------------------------------------------------------------------ Mouvements
 
     /// <summary>Un mouvement de cette durée, une étape par image de l'écran. S'arrête net si un autre a commencé.</summary>
-    private Task RunAsync(double milliseconds, int turn, Action<double> step)
+    /// <param name="film">Les images d'un vol. En qualité équilibrée, elles ont leur propre horloge : suivre l'écran le ferait redessiner
+    /// à chaque rafraîchissement, même sans rien de nouveau à montrer.</param>
+    private Task RunAsync(double milliseconds, int turn, Action<double> step, bool film = false)
     {
         var done = new TaskCompletionSource();
         var clock = Stopwatch.StartNew();
         var last = TimeSpan.MinValue;
+        DispatcherTimer? timer = null;
         _paints = 0;
         void Tick(object? sender, EventArgs e)
         {
@@ -741,11 +744,22 @@ public partial class CitadelCloseUp : UserControl
             if (q >= 1 || turn != _turn)
             {
                 CompositionTarget.Rendering -= Tick;
+                timer?.Stop();
                 done.TrySetResult();
             }
         }
 
-        CompositionTarget.Rendering += Tick;
+        if (film && CitadelQuality.Level != DisplayLevel.High)
+        {
+            timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+            timer.Tick += Tick;
+            timer.Start();
+        }
+        else
+        {
+            CompositionTarget.Rendering += Tick;
+        }
+
         return done.Task;
     }
 
