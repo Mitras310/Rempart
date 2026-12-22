@@ -12,10 +12,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Mitras310/Rempart/releases"><img src="https://img.shields.io/github/v/release/Mitras310/Rempart?include_prereleases&label=release&color=18a0ff" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2ee6a6" alt="License: GPL-3.0"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0b0f17" alt="Windows 10 and 11">
-  <img src="https://img.shields.io/badge/telemetry-none-2ee6a6" alt="Telemetry: none">
+  <a href="https://github.com/Mitras310/Rempart/releases"><img src="https://img.shields.io/github/v/release/Mitras310/Rempart?include_prereleases&label=release&color=7fa9e6" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-ecbe88" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-171c28" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/telemetry-none-ecbe88" alt="Telemetry: none">
 </p>
 
 <p align="center">
