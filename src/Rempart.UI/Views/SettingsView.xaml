@@ -196,6 +196,25 @@
 
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="24,0,0,0">
+                                <RadioButton Style="{StaticResource Segment}" GroupName="CitadelQuality" Content="Automatique" Padding="12,7" Margin="0,0,4,0"
+                                             IsChecked="{Binding Quality, Converter={StaticResource EqBool}, ConverterParameter=Auto, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Segment}" GroupName="CitadelQuality" Content="Haute" Padding="12,7" Margin="0,0,4,0"
+                                             IsChecked="{Binding Quality, Converter={StaticResource EqBool}, ConverterParameter=High, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Segment}" GroupName="CitadelQuality" Content="Équilibrée" Padding="12,7" Margin="0,0,4,0"
+                                             IsChecked="{Binding Quality, Converter={StaticResource EqBool}, ConverterParameter=Balanced, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Segment}" GroupName="CitadelQuality" Content="Légère" Padding="12,7"
+                                             IsChecked="{Binding Quality, Converter={StaticResource EqBool}, ConverterParameter=Light, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Qualité de la citadelle" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Text="{Binding QualityText}" Style="{StaticResource Body}" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Border Style="{StaticResource Separator}" Margin="0,20" />
+
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="24,0,0,0">
                                 <RadioButton Style="{StaticResource Segment}" GroupName="CitadelMotion" Content="Animée" Padding="12,7" Margin="0,0,4,0"
                                              IsChecked="{Binding Motion, Converter={StaticResource EqBool}, ConverterParameter=Animated, Mode=TwoWay}" />
                                 <RadioButton Style="{StaticResource Segment}" GroupName="CitadelMotion" Content="Sans mouvement" Padding="12,7" Margin="0,0,4,0"

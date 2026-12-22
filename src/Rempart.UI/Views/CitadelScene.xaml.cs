@@ -91,6 +91,7 @@ public partial class CitadelScene : UserControl
         {
             _model = model;
             model.PropertyChanged += OnModelChanged;
+            CitadelQuality.Changed += Compose;
             Place();
         }
     }
@@ -101,6 +102,7 @@ public partial class CitadelScene : UserControl
         if (_model is not null)
         {
             _model.PropertyChanged -= OnModelChanged;
+            CitadelQuality.Changed -= Compose;
             _model = null;
         }
     }
@@ -217,7 +219,7 @@ public partial class CitadelScene : UserControl
         }
 
         string scene = model.Scene;
-        int width = Math.Min((int)CitadelPicture.FrameWidth * 2, (int)Math.Round(CitadelPicture.FrameWidth * _scale * VisualTreeHelper.GetDpi(this).DpiScaleX / 16) * 16);
+        int width = CitadelQuality.HomeWidth((int)Math.Round(CitadelPicture.FrameWidth * _scale * VisualTreeHelper.GetDpi(this).DpiScaleX / 16) * 16);
         string key = $"{scene} {width} {ThemeManager.IsDay}";
         if (key == _shown || scene.Length < 7)
         {

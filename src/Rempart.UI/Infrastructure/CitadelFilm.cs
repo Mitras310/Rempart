@@ -68,11 +68,12 @@ public sealed class CitadelFilm
     });
 
     /// <summary>Un bastion vu de près, dans un de ses quatre états (voir <see cref="CitadelPicture"/>).</summary>
-    public static BitmapSource? Still(bool day, int bastion, char state)
+    /// <param name="width">Largeur à décoder ; 0 : toute la finesse de l'image.</param>
+    public static BitmapSource? Still(bool day, int bastion, char state, int width)
     {
         try
         {
-            return Decode(new MemoryStream(ReadFile($"{Mode(day)}-{bastion}-{state}.jpg")));
+            return Decode(new MemoryStream(ReadFile($"{Mode(day)}-{bastion}-{state}.jpg")), width);
         }
         catch (Exception)
         {
@@ -88,7 +89,7 @@ public sealed class CitadelFilm
         return bytes;
     }
 
-    private static BitmapSource Decode(Stream stream)
+    private static BitmapSource Decode(Stream stream, int width = 0)
     {
         using (stream)
         {
@@ -96,6 +97,7 @@ public sealed class CitadelFilm
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            image.DecodePixelWidth = width;
             image.StreamSource = stream;
             image.EndInit();
             image.Freeze();

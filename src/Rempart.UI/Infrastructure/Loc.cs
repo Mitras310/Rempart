@@ -128,36 +128,9 @@ public static class Loc
             return french ?? "";
         }
 
-        if (Dictionary.TryGetValue(french, out var english))
+        if (Find(french, depth: 0) is { } english)
         {
             return english;
-        }
-
-        // Titres du service « Fichier suspect : setup.exe » : le début est traduit, le nom reste tel quel.
-        int colon = french.IndexOf(" : ", StringComparison.Ordinal);
-        if (colon > 0 && Dictionary.TryGetValue(french[..colon] + " : {0}", out var pattern))
-        {
-            // Suite en énumération « a, b, c » (procédés d'un script camouflé…) : chaque élément connu est traduit.
-            string rest = french[(colon + 3)..];
-            string inner = Translate(rest, data: true);
-            return string.Format(Culture, pattern, inner == rest ? TranslateList(rest) ?? rest : inner);
-        }
-
-        // « cmd.exe : description » (indices du fil d'attaque) : le nom du programme reste, la description est traduite.
-        if (colon > 0 && french.IndexOf(' ') == colon && french[..colon].Contains('.') && !french.Contains(" · ", StringComparison.Ordinal))
-        {
-            return french[..(colon + 3)] + Translate(french[(colon + 3)..], data: true);
-        }
-
-        if (MatchPattern(french) is { } composed)
-        {
-            return composed;
-        }
-
-        // Morceaux enchaînés par « · » (avis du modèle de détection puis ses raisons) : chacun traduit à son tour.
-        if (french.Contains(" · ", StringComparison.Ordinal))
-        {
-            return string.Join(" · ", french.Split(" · ").Select(part => Translate(part, data)));
         }
 
         if (!data || LooksFrench.IsMatch(french))
@@ -169,6 +142,259 @@ public static class Loc
 
         return french;
     }
+
+    /// <summary>Fin d'une phrase puis début de la suivante, ou retour à la ligne.</summary>
+    private static readonly System.Text.RegularExpressions.Regex SentenceBreak = new(
+        @"((?<=[.!?…]|[.!?]\s?»)[ ](?=[\p{L}«•✓(])|(?<=\))[ ](?=\p{Lu})|\n)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Traduction d'un texte composé par le service, ou null si rien n'y est connu. D'abord ce qui est connu en entier :
+    /// le texte même, puis ses phrases ou ses morceaux (« · », « — », « ; ») si tous le sont, un modèle à trous, une
+    /// énumération, « titre : suite ». À défaut, les morceaux connus seulement : le reste (noms, chemins) ne change pas.
+    /// </summary>
+    private static string? Find(string text, int depth)
+    {
+        if (Lookup(text) is { } known)
+        {
+            return known;
+        }
+
+        string core = text.Trim(' ');
+        if (core.Length < 3 || depth > 6)
+        {
+            return null;
+        }
+
+        if (core.Length < text.Length)
+        {
+            return Find(core, depth + 1) is { } inside
+                ? text[..(text.Length - text.TrimStart(' ').Length)] + inside + text[text.TrimEnd(' ').Length..]
+                : null;
+        }
+
+        if (text.IndexOfAny(WordBreaks) < 0)
+        {
+            return null;
+        }
+
+        lock (ComposedLock)
+        {
+            if (FindCache.TryGetValue(text, out var cached))
+            {
+                return cached;
+            }
+
+            string? result = Compose(text, depth);
+            if (FindCache.Count > 8192)
+            {
+                FindCache.Clear();
+            }
+
+            return FindCache[text] = result;
+        }
+    }
+
+    private static readonly Dictionary<string, string?> FindCache = new(StringComparer.Ordinal);
+
+    private static string? Compose(string text, int depth)
+    {
+        string? partly = null;
+        foreach (var (mark, written) in Marks)
+        {
+            if (text.Contains(mark, StringComparison.Ordinal))
+            {
+                var (joined, all) = Pieces(text.Split(mark), written, depth);
+                if (all)
+                {
+                    return joined;
+                }
+
+                partly ??= joined;
+            }
+        }
+
+        var sentences = SentenceBreak.Split(text);
+        if (sentences.Length > 1)
+        {
+            var (joined, all) = Pieces(sentences, null, depth);
+            if (all)
+            {
+                return joined;
+            }
+
+            partly ??= joined;
+        }
+
+        if (TranslateList(text, whole: true) is { } list)
+        {
+            return list;
+        }
+
+        if ((MatchPattern(text) ?? (text[^1] == '.' ? MatchPattern(text[..^1]) + "." : MatchPattern(text + ".")?.TrimEnd('.'))) is { Length: > 1 } composed)
+        {
+            return composed;
+        }
+
+        // Titres du service « Fichier suspect : setup.exe » : le début est traduit, le nom reste tel quel. Suite en
+        // énumération « a, b, c » (procédés d'un script camouflé…) : chaque élément connu est traduit.
+        int colon = text.IndexOf(" : ", StringComparison.Ordinal);
+        if (colon > 0 && Dictionary.TryGetValue(text[..colon] + " : {0}", out var pattern))
+        {
+            string rest = text[(colon + 3)..];
+            return string.Format(Culture, pattern, Find(rest, depth + 1) ?? TranslateList(rest) ?? Quotes(rest));
+        }
+
+        if (partly is not null)
+        {
+            return partly;
+        }
+
+        // Morceau collé derrière un nom ou un chemin : « outil.exe (non signé) », « C:\Outils, lancé par x.exe ».
+        if ((MatchTail(text) ?? (text[^1] == '.' ? MatchTail(text[..^1]) + "." : null)) is { Length: > 1 } tail)
+        {
+            return tail;
+        }
+
+        // « cmd.exe : description » (indices du fil d'attaque) : le nom reste, la description est traduite.
+        int open = text.IndexOf(" (", StringComparison.Ordinal);
+        string? titled = colon > 0 ? Pieces(new[] { text[..colon], text[(colon + 3)..] }, ": ", depth).Joined : null;
+        if (titled is not null && (open < 0 || colon < open))
+        {
+            return titled;
+        }
+
+        // « setup.exe (programme non signé, lancé depuis un emplacement à risque) » : l'intérieur de la parenthèse.
+        string end = text.EndsWith(").", StringComparison.Ordinal) ? ")." : text[^1] == ')' ? ")" : "";
+        if (open > 0 && end.Length > 0 && open + 2 < text.Length - end.Length && Balanced(text[(open + 2)..^end.Length]))
+        {
+            string head = text[..open], inside = text[(open + 2)..^end.Length];
+            string? headFound = Find(head, depth + 1), insideFound = Find(inside, depth + 1) ?? TranslateList(inside);
+            if (headFound is not null || insideFound is not null)
+            {
+                return (headFound ?? Quotes(head)) + " (" + (insideFound ?? Quotes(inside)) + end;
+            }
+        }
+
+        return titled ?? MatchPattern(text, loose: true);
+    }
+
+    private static bool Balanced(string text)
+    {
+        int level = 0;
+        foreach (char c in text)
+        {
+            level += c == '(' ? 1 : c == ')' ? -1 : 0;
+            if (level < 0)
+            {
+                return false;
+            }
+        }
+
+        return level == 0;
+    }
+
+    private static readonly (string French, string English)[] Marks = { (" · ", " · "), (" — ", " — "), (" ; ", "; ") };
+
+    /// <summary>Morceaux traduits un à un puis recollés (null : aucun n'est connu). Sans repère, les séparateurs sont dans la liste.</summary>
+    private static (string? Joined, bool All) Pieces(string[] parts, string? mark, int depth)
+    {
+        bool any = false, all = true;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            if ((mark is null && i % 2 == 1) || parts[i].Length == 0)
+            {
+                continue;
+            }
+
+            string? found = Find(parts[i], depth + 1) ?? TranslateList(parts[i]);
+            any |= found is not null;
+            all &= found is not null;
+            parts[i] = found ?? Quotes(parts[i]);
+        }
+
+        return any ? (string.Join(mark ?? "", parts), all) : (null, false);
+    }
+
+    /// <summary>
+    /// Texte présent au dictionnaire, tel quel ou à un détail près : morceau que le service colle après un autre (espace en
+    /// tête), phrase citée sans son point final, ou dont la première lettre a changé de casse.
+    /// </summary>
+    private static string? Lookup(string text)
+    {
+        if (Dictionary.TryGetValue(text, out var exact))
+        {
+            return exact;
+        }
+
+        if (FrenchPercent.IsMatch(text))
+        {
+            return text[..^2].Replace(',', '.') + "%"; // « 85 % »
+        }
+
+        if (text.Length < 4 || text.IndexOf(' ') < 0)
+        {
+            return null; // mot seul : peut-être le nom d'un programme, seul le mot exact compte
+        }
+
+        if (Dictionary.TryGetValue(" " + text, out var tail))
+        {
+            return tail.TrimStart(' ');
+        }
+
+        bool dot = text[^1] == '.';
+        string body = dot ? text[..^1] : text;
+        char first = text[0];
+        char other = char.IsUpper(first) ? char.ToLowerInvariant(first) : char.ToUpperInvariant(first);
+        foreach (string form in other == first ? new[] { body } : new[] { body, other + body[1..] })
+        {
+            if (!Dictionary.TryGetValue(form, out var found) && !Dictionary.TryGetValue(form + ".", out found))
+            {
+                continue;
+            }
+
+            found = found.TrimEnd('.');
+            return (form[0] == first ? found : Cased(found, char.IsUpper(first))) + (dot ? "." : "");
+        }
+
+        // Texte raccourci par le service (« a démarré du code situé dans une zone mé… ») : la phrase entière le remplace.
+        if (text[^1] == '…' && text.Length >= 24)
+        {
+            foreach (var (french, english) in Dictionary)
+            {
+                if (french.Length >= text.Length && french.StartsWith(body[..^1], StringComparison.Ordinal) && !french.Contains('{'))
+                {
+                    return english;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Majuscule ou minuscule en tête, sans toucher aux sigles (« DNS… », « YARA… »).</summary>
+    private static string Cased(string english, bool upper) =>
+        english.Length < 2 ? english
+        : upper ? char.ToUpperInvariant(english[0]) + english[1..]
+        : char.IsUpper(english[1]) ? english
+        : char.ToLowerInvariant(english[0]) + english[1..];
+
+    /// <summary>Valeur laissée telle quelle (nom, chemin…) : seuls changent les guillemets, les dates en toutes lettres et les nombres (« 99,6 » → « 99.6 »).</summary>
+    private static string Quotes(string value) => FrenchNumber.IsMatch(value)
+        ? value.Replace("\u00A0", ",").Replace("\u202F", ",").Replace(" ", ",") is var n && value.LastIndexOf(',') is var c && c > 0 ? n[..c] + "." + n[(c + 1)..] : n
+        : FrenchDate.Replace(value.Replace("« ", "“").Replace(" »", "”"), m =>
+        En.DateTimeFormat.GetMonthName(Array.IndexOf(Months, m.Groups[2].Value) + 1) + " " + m.Groups[1].Value + (m.Groups[3].Success ? ", " + m.Groups[3].Value : ""));
+
+    private static readonly System.Text.RegularExpressions.Regex FrenchPercent = new(
+        @"^\d{1,3}(?:,\d{1,2})?[ \u00A0\u202F]%$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex FrenchNumber = new(
+        @"^\d{1,3}(?:[ \u00A0\u202F]\d{3})*(?:,\d{1,2})?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly string[] Months =
+        { "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre" };
+
+    private static readonly System.Text.RegularExpressions.Regex FrenchDate = new(
+        @"\b(\d{1,2})(?:er)? (" + string.Join("|", Months) + @")(?: (\d{4}))?\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex LooksFrench = new(
         @"[éèêàçùœ]|\b(le|la|les|des|du|une?|et|ou|pour|dans|sur|avec|sans|est|sont|pas|aucune?|votre|vos|cette?|qui|que|au|aux|par|plus|fichiers?|programmes?|menaces?)\b",
@@ -183,14 +409,25 @@ public static class Loc
     /// fixes au moins), la phrase doit leur correspondre en entier, et chaque modèle est rangé sous son plus long mot fixe :
     /// la plupart des textes (noms, nombres, chemins) sont écartés sans calcul.
     /// </summary>
-    private sealed record Composed(System.Text.RegularExpressions.Regex Strict, System.Text.RegularExpressions.Regex Loose, string English, int Groups, int Weight);
+    private sealed record Composed(System.Text.RegularExpressions.Regex Strict, System.Text.RegularExpressions.Regex Loose, string English, int Groups, int Weight, string[] Fixed, char First);
 
     private static readonly char[] WordBreaks = { ' ', '\n' };
     private static Dictionary<string, List<Composed>>? _byWord;
-    private static readonly Dictionary<string, string?> ComposedCache = new(StringComparer.Ordinal);
     private static readonly object ComposedLock = new();
 
-    private static string? MatchPattern(string text)
+    private static List<Composed> _tails = new();
+
+    private static string? MatchTail(string text)
+    {
+        lock (ComposedLock)
+        {
+            _byWord ??= BuildPatterns();
+            return TryAll(_tails.Where(c => Fits(c.Fixed, text)).ToList(), text, loose: false);
+        }
+    }
+
+    /// <param name="loose">Faux : chaque valeur a ses parenthèses équilibrées. Vrai : dernier recours, sans cette exigence.</param>
+    private static string? MatchPattern(string text, bool loose = false)
     {
         if (text.Length < 4 || text.IndexOfAny(WordBreaks) < 0)
         {
@@ -199,38 +436,45 @@ public static class Loc
 
         lock (ComposedLock)
         {
-            if (ComposedCache.TryGetValue(text, out var known))
-            {
-                return known;
-            }
-
             _byWord ??= BuildPatterns();
             string? result = null;
-            var tried = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string word in text.Split(WordBreaks, StringSplitOptions.RemoveEmptyEntries))
+            // Le modèle le plus précis de toute la phrase d'abord, quel que soit le mot qui y mène.
+            var candidates = text.Split(WordBreaks, StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(_byWord.ContainsKey).SelectMany(word => _byWord[word]).Where(c => Fits(c.Fixed, text)).ToList();
+            if (candidates.Count > 0)
             {
-                if (tried.Add(word) && _byWord.TryGetValue(word, out var candidates) && (result = TryAll(candidates, text)) is not null)
-                {
-                    break;
-                }
+                candidates.Sort((x, y) => y.Weight.CompareTo(x.Weight));
+                result = TryAll(candidates, text, loose);
             }
 
-            if (ComposedCache.Count > 8192)
-            {
-                ComposedCache.Clear();
-            }
-
-            ComposedCache[text] = result;
             return result;
         }
     }
 
-    private static string? TryAll(List<Composed> candidates, string text)
+    /// <summary>Tous les morceaux fixes du modèle sont dans le texte, dans l'ordre : évite presque tous les calculs inutiles.</summary>
+    private static bool Fits(string[] pieces, string text)
+    {
+        int at = 0;
+        foreach (string piece in pieces)
+        {
+            int found = text.IndexOf(piece, at, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                return false;
+            }
+
+            at = found + piece.Length;
+        }
+
+        return true;
+    }
+
+    private static string? TryAll(List<Composed> candidates, string text, bool loose)
     {
         foreach (var c in candidates)
         {
-            var m = c.Strict.Match(text);
-            if (!m.Success && !(m = c.Loose.Match(text)).Success)
+            var m = (loose ? c.Loose : c.Strict).Match(text);
+            if (!m.Success)
             {
                 continue;
             }
@@ -240,16 +484,13 @@ public static class Loc
             {
                 string value = m.Groups["p" + i].Value;
                 // Valeur elle-même française (« 6 leurres », nom d'un mode) : traduite à son tour, plus courte, donc sans boucle.
-                values[i] = Dictionary.TryGetValue(value, out var english) ? english
-                    : value.Length < text.Length && MatchPattern(value) is { } inner ? inner
-                    : value.Length < text.Length && value.Contains(" · ", StringComparison.Ordinal) ? Translate(value, data: true)
-                    : TranslateList(value) is { } list ? list
-                    : value.Replace("« ", "“").Replace(" »", "”");
+                values[i] = (value.Length < text.Length ? Find(value, depth: 1) : null) ?? TranslateList(value) ?? Quotes(value);
             }
 
             try
             {
-                return string.Format(Culture, c.English, values);
+                string english = string.Format(Culture, c.English, values);
+                return c.First == '\0' || c.First == text[0] ? english : Cased(english, char.IsUpper(text[0]));
             }
             catch (FormatException)
             {
@@ -260,8 +501,13 @@ public static class Loc
         return null;
     }
 
+    /// <summary>Virgule d'une énumération, sauf à l'intérieur d'une parenthèse (« type de programme (fenêtre, console…) »).</summary>
+    private static readonly System.Text.RegularExpressions.Regex ListBreak = new(
+        @", (?![^()]*\))", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     /// <summary>Énumération « a, b, c » (raisons du modèle de détection…) : chaque élément connu est traduit, les autres restent.</summary>
-    private static string? TranslateList(string value)
+    /// <param name="whole">Vrai : seulement si chaque élément est connu (un mot seul, « HTTP », compte comme un nom).</param>
+    private static string? TranslateList(string value, bool whole = false)
     {
         if (!value.Contains(", ", StringComparison.Ordinal))
         {
@@ -269,26 +515,57 @@ public static class Loc
         }
 
         bool changed = false;
-        var parts = value.Split(", ");
+        var parts = ListBreak.Split(value);
         for (int i = 0; i < parts.Length; i++)
         {
-            string? english = Dictionary.TryGetValue(parts[i], out var known) ? known : MatchPattern(parts[i]);
+            string? english = Lookup(parts[i]) ?? MatchPattern(parts[i]);
             if (english is not null)
             {
                 parts[i] = english;
                 changed = true;
+            }
+            else if (whole && parts[i].Contains(' '))
+            {
+                return null;
             }
         }
 
         return changed ? string.Join(", ", parts) : null;
     }
 
+    /// <summary>
+    /// Modèles tirés d'une entrée du dictionnaire : sans les espaces du bord, et, pour un morceau que le service colle
+    /// derrière une autre phrase (« (non signé) », «, lancé par {0} »), avec un trou à la place de ce qui le précède. Deux
+    /// trous qui se touchent n'en font qu'un : rien ne dirait où couper entre leurs valeurs.
+    /// </summary>
+    private static IEnumerable<KeyValuePair<string, string>> Forms(KeyValuePair<string, string> entry)
+    {
+        string french = entry.Key.Trim(' '), english = entry.Value.Trim(' ');
+        for (int i = 0; i < 9; i++)
+        {
+            string pair = "{" + i + "}{" + (i + 1) + "}";
+            if (french.Contains(pair, StringComparison.Ordinal) && english.Contains(pair, StringComparison.Ordinal))
+            {
+                french = french.Replace("}{" + (i + 1) + "}", "}");
+                english = english.Replace("}{" + (i + 1) + "}", "}");
+            }
+        }
+
+        yield return new(french, english);
+        if (entry.Key.StartsWith(" (", StringComparison.Ordinal) || entry.Key.StartsWith(", ", StringComparison.Ordinal))
+        {
+            yield return new("{9}" + entry.Key, "{9}" + entry.Value);
+        }
+    }
+
     private static Dictionary<string, List<Composed>> BuildPatterns()
     {
-        var byWord = new Dictionary<string, List<Composed>>(StringComparer.Ordinal);
+        var tails = new List<Composed>();
+        var byWord = new Dictionary<string, List<Composed>>(StringComparer.OrdinalIgnoreCase); // la casse du premier mot peut changer
         var hole = new System.Text.RegularExpressions.Regex(@"\{(\d+)(?::[^}]*)?\}");
-        foreach (var (french, english) in Dictionary)
+        foreach (var (key, translation) in Dictionary.SelectMany(Forms))
         {
+            string french = key, english = translation;
             var holes = hole.Matches(french);
             if (holes.Count == 0 || hole.Replace(french, "").Count(char.IsLetter) < 4)
             {
@@ -329,6 +606,11 @@ public static class Loc
                 }
 
                 sb.Append(System.Text.RegularExpressions.Regex.Escape(french[at..])).Append('$');
+                if (char.IsLetter(french[0]))
+                {
+                    sb.Remove(1, 1).Insert(1, "[" + char.ToUpperInvariant(french[0]) + char.ToLowerInvariant(french[0]) + "]");
+                }
+
                 return new System.Text.RegularExpressions.Regex(sb.ToString(),
                     System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Singleline);
             }
@@ -339,15 +621,13 @@ public static class Loc
                 byWord[anchor] = list = new List<Composed>();
             }
 
-            list.Add(new Composed(Build(balanced: true), Build(balanced: false), english, max + 1, hole.Replace(french, "").Length));
+            (french.StartsWith("{9}", StringComparison.Ordinal) ? tails : list).Add(new Composed(Build(balanced: true), Build(balanced: false), english, max + 1, hole.Replace(french, "").Length,
+                hole.Replace(char.IsLetter(french[0]) ? french[1..] : french, "\u0001").Split('\u0001', StringSplitOptions.RemoveEmptyEntries),
+                char.IsLetter(french[0]) ? french[0] : '\0'));
         }
 
-        // Le modèle le plus précis d'abord : « Retenue le {0} · {1} » avant « Retenue le {0} ».
-        foreach (var list in byWord.Values)
-        {
-            list.Sort((a, b) => b.Weight.CompareTo(a.Weight));
-        }
-
+        tails.Sort((x, y) => y.Weight.CompareTo(x.Weight));
+        _tails = tails;
         return byWord;
     }
 

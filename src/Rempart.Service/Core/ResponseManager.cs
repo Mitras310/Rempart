@@ -23,6 +23,10 @@ public sealed class ResponseManager
 
     private bool AuditOnly => _engine.Settings.ResponseMode == ResponseMode.AuditOnly;
 
+    /// <summary>Phrase terminée par un point, pour que la suivante ne s'y colle pas (« … pour se cacher Programme inconnu… »).</summary>
+    internal static string Sentence(string text) =>
+        text.TrimEnd() is { Length: > 0 } t && t[^1] is not ('.' or '!' or '?' or '…' or ':') ? t + "." : text;
+
     /// <summary>Arrêts récents de programmes signés Microsoft, par (image, menace) : garde-fou contre les arrêts en boucle.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<DateTime>> _systemTerminations =
         new(StringComparer.OrdinalIgnoreCase);
@@ -388,6 +392,9 @@ public sealed class ResponseManager
                 proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Logged, threatName, score);
             return ActionTaken.Logged;
         }
+
+        // D'autres phrases suivent la raison dans les messages ci-dessous : elle se termine par un point.
+        reason = Sentence(reason);
 
         // Garde-fou anti-boucle : un même programme Windows (signé Microsoft) arrêté à répétition pour la même raison est
         // presque toujours un faux positif (installation, mise à jour…). À partir du 3e cas en 15 minutes, Rempart le met

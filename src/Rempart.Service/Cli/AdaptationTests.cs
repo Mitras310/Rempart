@@ -32,6 +32,19 @@ internal static class AdaptationTests
         truth("Adaptation : configuration de ce PC lue", here.Threads == Environment.ProcessorCount && here.MemoryMB > 500,
             $"{here.Power} : {here.Threads} processeurs logiques, {here.MemoryMB} Mo, disque {here.Disk}");
 
+        // La citadelle à l'écran : même lecture du PC, sans le disque, plus la carte graphique.
+        static DisplayLevel Seen(PcProfile pc, int graphics = 2, bool remote = false) => DisplayChoice.For(pc with { Disk = DiskKind.Inconnu }, graphics, remote).Level;
+        truth("Citadelle : finesse selon le PC", Seen(Big) == DisplayLevel.High && Seen(Middle) == DisplayLevel.Balanced && Seen(Small) == DisplayLevel.Light &&
+              Seen(Small with { MemoryMB = 8000 }) == DisplayLevel.Balanced && Seen(Big with { Threads = 2 }) == DisplayLevel.Light,
+            "haute, équilibrée ou légère");
+        truth("Citadelle : sans carte graphique ou à distance", Seen(Big, graphics: 0) == DisplayLevel.Light && Seen(Big, graphics: 1) == DisplayLevel.Balanced &&
+              DisplayChoice.For(Big, 2, true) == (DisplayLevel.Light, DisplayReason.RemoteDesktop) && DisplayChoice.For(Big, 0, false).Reason == DisplayReason.NoGraphics,
+            "elle reste immobile, et Rempart dit pourquoi");
+        truth("Citadelle : vol saccadé reconnu", DisplayChoice.Lags(DisplayLevel.High, 25, 60) && !DisplayChoice.Lags(DisplayLevel.High, 60, 60) &&
+              !DisplayChoice.Lags(DisplayLevel.High, 29, 30) && DisplayChoice.Lags(DisplayLevel.Balanced, 12, 60) && !DisplayChoice.Lags(DisplayLevel.Balanced, 25, 60) &&
+              !DisplayChoice.Lags(DisplayLevel.Light, 1, 60),
+            "25 images par seconde sur un écran à 60, mais pas 29 sur un écran à 30");
+
         static AdaptationPlan Plan(PcProfile pc, int free = 4000, double cpu = 20, int calm = 0, bool battery = false, bool saver = false, bool full = false, bool risk = false) =>
             Adaptation.Decide(pc, new PcMoment(free, cpu, TimeSpan.FromMinutes(calm), battery, saver, full, risk));
 

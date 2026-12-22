@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Rempart.Core.Engine.Adapting;
 using Rempart.UI.Infrastructure;
 using Rempart.UI.Services;
 
@@ -89,6 +90,12 @@ public sealed class AppearanceViewModel : ObservableObject
             }
         });
         ThemeManager.ThemeChanged += Repaint;
+        CitadelQuality.Changed += () =>
+        {
+            OnPropertyChanged(nameof(Quality));
+            OnPropertyChanged(nameof(QualityText));
+            OnPropertyChanged(nameof(MotionText));
+        };
     }
 
     // ------------------------------------------------------------------ Jour, nuit ou automatique
@@ -107,6 +114,31 @@ public sealed class AppearanceViewModel : ObservableObject
         }
     }
 
+    /// <summary>Finesse de la citadelle : choisie par Rempart selon le PC, ou par l'utilisateur.</summary>
+    public CitadelQualityMode Quality
+    {
+        get => CitadelQuality.Mode;
+        set => CitadelQuality.Mode = value;
+    }
+
+    public string QualityText => Quality switch
+    {
+        CitadelQualityMode.High => Loc.T("Les images les plus fines, le vol de la caméra et toute la garnison."),
+        CitadelQualityMode.Balanced => Loc.T("Des images un peu plus légères, un vol et une garnison plus économes."),
+        CitadelQualityMode.Light => Loc.T("La citadelle reste immobile et un fondu remplace le vol. Pour les PC modestes."),
+        _ => Loc.F("Choix de Rempart pour ce PC : {0}. {1}",
+            Loc.T(CitadelQuality.Choice.Level switch { DisplayLevel.High => "haute", DisplayLevel.Balanced => "équilibrée", _ => "légère" }),
+            Loc.T(CitadelQuality.Choice switch
+            {
+                (_, DisplayReason.Lag) => "Le vol de la caméra saccadait : la qualité a baissé d'un cran.",
+                (_, DisplayReason.NoGraphics) => "Windows n'y utilise pas de carte graphique : la citadelle reste immobile.",
+                (_, DisplayReason.RemoteDesktop) => "À distance, la citadelle reste immobile pour ne pas ralentir l'écran.",
+                (DisplayLevel.High, _) => "Il est assez puissant pour tous les détails.",
+                (DisplayLevel.Balanced, _) => "Les images et les mouvements sont un peu plus légers.",
+                _ => "La citadelle reste immobile, pour laisser la place à vos programmes."
+            }))
+    };
+
     /// <summary>Animations de la citadelle : toujours, jamais, ou comme dans le reste de Windows.</summary>
     public CitadelMotionMode Motion
     {
@@ -124,6 +156,7 @@ public sealed class AppearanceViewModel : ObservableObject
         CitadelMotionMode.Still => "La citadelle ne bouge pas. Un clic sur un bastion change de vue d'un coup.",
         CitadelMotionMode.Windows when System.Windows.SystemParameters.ClientAreaAnimation => "Comme dans Windows : les animations y sont activées.",
         CitadelMotionMode.Windows => "Comme dans Windows : les animations y sont coupées, la citadelle ne bouge donc pas.",
+        _ when CitadelQuality.Level == DisplayLevel.Light => "En qualité légère, la garnison reste à son poste et un fondu remplace le vol de la caméra.",
         _ => "La caméra vole jusqu'aux bastions et la garnison fait sa ronde. Tout s'arrête quand la fenêtre n'est pas au premier plan."
     });
 

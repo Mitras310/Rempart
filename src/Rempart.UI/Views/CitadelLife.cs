@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Rempart.Core.Engine.Adapting;
 using Rempart.UI.Infrastructure;
 using Rempart.UI.Services;
 
@@ -12,7 +13,8 @@ namespace Rempart.UI.Views;
 /// <summary>
 /// Ce qui vit dans la citadelle, posé sur l'image : les sentinelles sur le chemin de ronde, les lanternes qui vacillent, la fumée
 /// de la forge (tant que le contrôle des processus travaille) et le drapeau du donjon.
-/// Dessiné 25 fois par seconde de près, 15 de loin, et seulement quand la fenêtre est au premier plan : réduite ou cachée, la citadelle ne coûte rien.
+/// Dessiné 25 fois par seconde de près, 15 de loin (moins en qualité équilibrée, une seule fois en qualité légère), et seulement quand la
+/// fenêtre est au premier plan : réduite ou cachée, la citadelle ne coûte rien.
 /// </summary>
 public sealed class CitadelLife : FrameworkElement
 {
@@ -26,7 +28,8 @@ public sealed class CitadelLife : FrameworkElement
     /// <summary>Temps de la citadelle, commun à l'accueil et aux vues rapprochées : les sentinelles ne sautent pas d'une vue à l'autre.</summary>
     private static double _time;
 
-    private static readonly TimeSpan Near = TimeSpan.FromMilliseconds(40), Far = TimeSpan.FromMilliseconds(66);
+    /// <summary>Temps entre deux dessins. De loin, les pas sont plus petits que les points de l'écran : inutile d'aller plus vite.</summary>
+    private static TimeSpan Pause(int view) => TimeSpan.FromMilliseconds(CitadelQuality.Level == DisplayLevel.High ? view < 0 ? 66 : 40 : view < 0 ? 100 : 66);
 
     private readonly DrawingVisual _drawing = new();
     private readonly DrawingVisual _lamps = new();
@@ -57,6 +60,7 @@ public sealed class CitadelLife : FrameworkElement
             }
 
             CitadelMotion.Changed += Refresh;
+            CitadelQuality.Changed += OnQualityChanged;
             Refresh();
         };
         Unloaded += (_, _) =>
@@ -70,6 +74,7 @@ public sealed class CitadelLife : FrameworkElement
 
             _window = null;
             CitadelMotion.Changed -= Refresh;
+            CitadelQuality.Changed -= OnQualityChanged;
             Refresh();
         };
         IsVisibleChanged += (_, _) => Refresh();
@@ -94,8 +99,8 @@ public sealed class CitadelLife : FrameworkElement
     public void Settle(ReliefCamera camera, int view)
     {
         (_camera, _view, _moving, _lit) = (camera, view, false, false);
-        _timer.Interval = view < 0 ? Far : Near; // de loin, les pas sont plus petits que les points de l'écran
-        if (!CitadelMotion.Enabled)
+        _timer.Interval = Pause(view);
+        if (!CitadelQuality.Moves)
         {
             // Sans mouvement : les sentinelles sont déjà à leur poste.
             var seen = Relief.WalkSeen(view);
@@ -117,10 +122,20 @@ public sealed class CitadelLife : FrameworkElement
 
     private void OnWindowChanged(object? sender, EventArgs e) => Refresh();
 
+    private void OnQualityChanged()
+    {
+        if (_camera is { } camera && !_moving)
+        {
+            Settle(camera, _view);
+        }
+
+        Refresh();
+    }
+
     public void Refresh()
     {
-        // Sans carte graphique (certains PC anciens, machines virtuelles), la garnison reste à son poste : la dessiner userait le processeur.
-        bool wanted = CitadelMotion.Enabled && RenderCapability.Tier >> 16 > 0 && IsVisible && _window is { WindowState: not WindowState.Minimized } w && (w.IsActive || AlwaysLive);
+        // En qualité légère (PC modeste, pas de carte graphique), la garnison reste à son poste : la dessiner userait le processeur.
+        bool wanted = CitadelQuality.Moves && IsVisible && _window is { WindowState: not WindowState.Minimized } w && (w.IsActive || AlwaysLive);
         if (wanted == _timer.IsEnabled)
         {
             return;

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Rempart.Core.Engine.Adapting;
 using Rempart.UI.Infrastructure;
 using Rempart.UI.ViewModels;
 
@@ -33,6 +34,8 @@ public static class SnapshotRenderer
         Infrastructure.LayoutStore.Disabled = true;
         InterfacePrefs.ReadOnly = true;
         AlertSounds.Muted = true;
+        // REMPART_SNAPSHOT_QUALITY=balanced ou light : ce que voient les PC moins puissants (haute par défaut, quel que soit ce PC).
+        CitadelQuality.Forced = Enum.TryParse(Environment.GetEnvironmentVariable("REMPART_SNAPSHOT_QUALITY"), true, out DisplayLevel level) ? level : DisplayLevel.High;
         Loc.MissingLog = Loc.IsEnglish ? new HashSet<string>() : null;
 
         // REMPART_SNAPSHOT_THEME=jour : les mêmes pages sur la palette claire (nuit par défaut, quelle que soit l'heure du PC).

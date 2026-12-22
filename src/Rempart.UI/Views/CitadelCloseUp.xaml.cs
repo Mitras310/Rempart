@@ -10,6 +10,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Rempart.Core.Engine.Adapting;
 using Rempart.UI.Infrastructure;
 using Rempart.UI.Services;
 using Rempart.UI.ViewModels;
@@ -19,7 +20,7 @@ namespace Rempart.UI.Views;
 /// <summary>
 /// S'approcher d'un bastion : la caméra part de l'accueil, au pixel près, vole jusqu'au bastion, puis trois étiquettes et une fiche
 /// disent ce qu'il garde. Un clic sur une étiquette s'approche encore. Échap recule d'un cran, « Toute la citadelle » revient à l'accueil.
-/// Sans mouvement (réglage ou captures), les mêmes vues se remplacent d'un coup.
+/// Sans mouvement (réglage ou captures), les mêmes vues se remplacent d'un coup ; en qualité légère, d'un fondu.
 /// </summary>
 public partial class CitadelCloseUp : UserControl
 {
@@ -40,6 +41,9 @@ public partial class CitadelCloseUp : UserControl
 
     /// <summary>L'image du vol réellement montrée : le drapeau et la fumée sont dessinés sur elle.</summary>
     private double _shown;
+
+    /// <summary>Depuis le début du vol : images demandées à l'écran, et étapes du film montrées. Et la dernière étape (qualité équilibrée).</summary>
+    private int _paints, _drawn, _step = -1;
 
     private bool _busy;
 
@@ -212,6 +216,12 @@ public partial class CitadelCloseUp : UserControl
             return;
         }
 
+        if (!CitadelQuality.Moves)
+        {
+            await FadeToAsync(index, model);
+            return;
+        }
+
         _busy = true;
         int turn = ++_turn;
         if (_index >= 0)
@@ -257,9 +267,12 @@ public partial class CitadelCloseUp : UserControl
                 Covering?.Invoke(true);
             }
         });
+        double pace = double.MaxValue;
         if (_film is not null)
         {
+            _drawn = 0;
             await RunAsync(CitadelFilm.Duration, turn, q => Frame(index, q, back: false));
+            pace = (CitadelQuality.Level == DisplayLevel.High ? _paints : _drawn) * 1000 / CitadelFilm.Duration;
         }
 
         await still;
@@ -283,6 +296,63 @@ public partial class CitadelCloseUp : UserControl
         PlaceChips(fade: true);
         _clock.Start();
         BackButton.Focus();
+        CitadelQuality.Flown(pace);
+    }
+
+    /// <summary>S'approcher sans voyage : un fondu depuis l'accueil, ou d'un bastion à l'autre.</summary>
+    private async Task FadeToAsync(int index, CloseUpViewModel model)
+    {
+        _busy = true;
+        int turn = ++_turn;
+        if (_index >= 0)
+        {
+            await FadeRootAsync(0, 160);
+        }
+        else
+        {
+            Root.BeginAnimation(OpacityProperty, null);
+            Root.Opacity = 0;
+        }
+
+        if (turn != _turn)
+        {
+            return;
+        }
+
+        _index = index;
+        model.Open(index);
+        Visibility = Visibility.Visible;
+        UpdateLayout();
+        EndFlight();
+        await ShowStillAsync(fade: false);
+        if (turn != _turn)
+        {
+            return;
+        }
+
+        Place(Cover(index));
+        Life.Settle(new ReliefCamera(Relief.Close(index)), index);
+        ShowSheet(true, now: true);
+        PlaceChips(fade: false);
+        await FadeRootAsync(1, 260);
+        if (turn != _turn)
+        {
+            return;
+        }
+
+        _busy = false;
+        Covering?.Invoke(true);
+        _ = ShowStillAsync(fade: true); // le bouclier a pu changer pendant le fondu
+        _clock.Start();
+        BackButton.Focus();
+    }
+
+    /// <summary>Fondu de toute la vue. Rend la main même si l'animation n'aboutit pas (fenêtre réduite entre-temps).</summary>
+    private Task FadeRootAsync(double to, double milliseconds)
+    {
+        var done = new TaskCompletionSource();
+        Fade(Root, to, milliseconds, () => done.TrySetResult());
+        return Task.WhenAny(done.Task, Task.Delay(600));
     }
 
     /// <summary>La même vue, sans voyage : captures, animations coupées, page reconstruite.</summary>
@@ -322,16 +392,17 @@ public partial class CitadelCloseUp : UserControl
         if (CitadelMotion.Enabled)
         {
             _busy = true;
-            await LeaveAsync(ReturnDuration, turn);
-            if (turn != _turn)
+            if (CitadelQuality.Moves)
             {
-                return;
+                await LeaveAsync(ReturnDuration, turn);
+                if (turn != _turn)
+                {
+                    return;
+                }
             }
 
             Covering?.Invoke(false);
-            var gone = new TaskCompletionSource();
-            Fade(Root, 0, 180, () => gone.TrySetResult());
-            await Task.WhenAny(gone.Task, Task.Delay(600));
+            await FadeRootAsync(0, 180);
             if (turn != _turn)
             {
                 return;
@@ -418,6 +489,7 @@ public partial class CitadelCloseUp : UserControl
 
     private void ShowFlight(int index, double q, bool back)
     {
+        _step = -1;
         Frame(index, q, back);
         Flight.BeginAnimation(OpacityProperty, null);
         Flight.Opacity = 1;
@@ -433,14 +505,28 @@ public partial class CitadelCloseUp : UserControl
         }
 
         double at = q * (film.Count - 1);
-        int k = Math.Min((int)at, film.Count - 2);
-        film.Follow(back ? k + 1 : k, back);
+        bool blend = CitadelQuality.Level == DisplayLevel.High;
+        if (!blend)
+        {
+            // Qualité équilibrée : les images du film, l'une après l'autre. L'écran n'est redessiné que lorsqu'il y a du nouveau.
+            at = Math.Round(at);
+            if ((int)at == _step)
+            {
+                return;
+            }
+
+            _step = (int)at;
+        }
+
+        _drawn++;
+        int k = blend ? Math.Min((int)at, film.Count - 2) : (int)at;
+        film.Follow(back && blend ? k + 1 : k, back);
         if (film.Nearest(k) is var ready and >= 0)
         {
             _shown = ready == k ? at : ready;
             Missed += ready == k ? 0 : 1;
             FrameA.Source = film.Frame(ready);
-            FrameB.Source = ready == k ? film.Frame(k + 1) : null;
+            FrameB.Source = blend && ready == k ? film.Frame(k + 1) : null;
             FrameB.Opacity = at - k;
         }
         else
@@ -475,7 +561,8 @@ public partial class CitadelCloseUp : UserControl
         int index = _index;
         char state = home.Scene[index];
         bool dim = home.Scene.EndsWith('-'), day = ThemeManager.IsDay;
-        string key = $"{day} {index} {state} {dim}";
+        int width = CitadelQuality.CloseWidth;
+        string key = $"{day} {index} {state} {dim} {width}";
         Life.Dim = dim;
         Life.ForgeLit = home.Scene[CitadelLife.Forge] != CitadelPicture.Off;
         FlightVeil.Visibility = dim ? Visibility.Visible : Visibility.Collapsed;
@@ -487,7 +574,7 @@ public partial class CitadelCloseUp : UserControl
         _stillKey = key;
         int turn = ++_stillTurn;
         (BitmapSource?, BitmapSource?) Read() =>
-            (CitadelFilm.Still(day, index, state), dim && state != CitadelPicture.Off ? CitadelFilm.Still(day, index, CitadelPicture.Off) : null);
+            (CitadelFilm.Still(day, index, state, width), dim && state != CitadelPicture.Off ? CitadelFilm.Still(day, index, CitadelPicture.Off, width) : null);
         var (picture, veil) = now ? Read() : await Task.Run(Read);
         if (turn != _stillTurn || index != _index)
         {
@@ -635,8 +722,16 @@ public partial class CitadelCloseUp : UserControl
     {
         var done = new TaskCompletionSource();
         var clock = Stopwatch.StartNew();
+        var last = TimeSpan.MinValue;
+        _paints = 0;
         void Tick(object? sender, EventArgs e)
         {
+            if (e is RenderingEventArgs { RenderingTime: var time } && time != last)
+            {
+                last = time; // Windows peut annoncer plusieurs fois la même image
+                _paints++;
+            }
+
             double q = Math.Min(1, clock.Elapsed.TotalMilliseconds / milliseconds);
             if (turn == _turn)
             {

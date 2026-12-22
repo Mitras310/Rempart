@@ -81,7 +81,7 @@ public partial class ThreatsView : UserControl
     /// <summary>La vue de la citadelle, de jour ou de nuit, à la définition de l'écran.</summary>
     private async void ShowPicture()
     {
-        int width = Math.Min((int)PictureWidth * 2, (int)(PictureWidth * VisualTreeHelper.GetDpi(this).DpiScaleX));
+        int width = Math.Min((int)PictureWidth * 2, CitadelQuality.HomeWidth((int)(PictureWidth * VisualTreeHelper.GetDpi(this).DpiScaleX)));
         string name = ThemeManager.IsDay ? "jour" : "nuit", key = $"{name} {width}";
         if (key == _shown)
         {

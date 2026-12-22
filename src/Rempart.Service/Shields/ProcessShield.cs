@@ -913,7 +913,7 @@ public sealed partial class ProcessShield : ShieldBase
         var strongest = scan.Findings.Where(f => f.Score > 0 && !f.RuleId.StartsWith("CTX.", StringComparison.Ordinal)).MaxBy(f => f.Score);
         string watch = "Programme inconnu (non signé, hors des dossiers d'installation) : son comportement et sa mémoire sont surveillés de près.";
         return strongest is not null
-            ? new ThreatFinding(strongest.RuleId, strongest.Name, strongest.Category, strongest.Score, $"{strongest.Description} {watch}")
+            ? new ThreatFinding(strongest.RuleId, strongest.Name, strongest.Category, strongest.Score, $"{Core.ResponseManager.Sentence(strongest.Description)} {watch}")
             : new ThreatFinding("PROC.UNKNOWN", "Rempart:Watch/UnknownProgram", ThreatCategory.Heuristic, 5, watch);
     }
 
