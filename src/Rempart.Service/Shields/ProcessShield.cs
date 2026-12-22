@@ -1412,6 +1412,7 @@ public sealed partial class ProcessShield : ShieldBase
             int imageScore = image?.Score ?? 0;
             int total = Math.Min(100, imageScore + cmd.Score);
             Engine.Stories.OnLaunchAnalyzed(rec, cmd, image);
+            NoteInternetLaunch(rec, image);
             if (Engine.Settings.VigilanceBrain)
             {
                 try

@@ -120,6 +120,27 @@ public sealed partial class ProcessShield
         }
     }
 
+    /// <summary>
+    /// Programmes venus d'Internet lancés depuis peu, signés ou non (sauf Microsoft). Le bouclier du démarrage y retrouve qui vient de
+    /// livrer ce qui s'inscrit. Ce n'est pas un moment à risque : leurs fichiers ne sont pas traités comme venus d'Internet.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentQueue<InternetLaunch> _internetLaunches = new();
+
+    internal IEnumerable<InternetLaunch> InternetLaunches => _internetLaunches;
+
+    private void NoteInternetLaunch(ProcessRecord rec, ScanResult? image)
+    {
+        if (image is null || image.Trust == TrustLevel.Microsoft || !IsUserLocation(rec.ImagePath) || !FromInternet(rec.ImagePath, DateTime.UtcNow))
+        {
+            return;
+        }
+
+        _internetLaunches.Enqueue(new InternetLaunch(rec.ImagePath, rec.StartUtc));
+        while (_internetLaunches.Count > 200 && _internetLaunches.TryDequeue(out _))
+        {
+        }
+    }
+
     /// <summary>Venu d'Internet : marque du Web, téléchargé par un script, pièce jointe, ou né d'un moment à risque.</summary>
     internal bool FromInternet(string path, DateTime now) =>
         ScanEngine.HasInternetZone(path) || IsRecentDownload(path, out _) || Engine.Vigilance.Recall(path, now) is not null ||

@@ -52,8 +52,8 @@ public sealed record PersistenceChange(
     string? Expected,      // valeur attendue (SensitiveValue) ; "" = ne doit pas exister
     int BaseScore);        // gravité propre à l'emplacement
 
-/// <summary>Jugement d'une inscription de démarrage automatique.</summary>
-public sealed record PersistenceVerdict(int Score, string Reason, string? Target, TrustLevel TargetTrust, bool TargetMalicious, bool TargetRisky);
+/// <summary>Jugement d'une inscription de démarrage automatique (Exe : le programme lancé ; Target : le script qu'on lui donne, sinon lui-même).</summary>
+public sealed record PersistenceVerdict(int Score, string Reason, string? Target, TrustLevel TargetTrust, bool TargetMalicious, bool TargetRisky, string? Exe = null);
 
 /// <summary>
 /// Juge une inscription de démarrage automatique : QUOI sera lancé (programme, script, interpréteur et ses arguments),
@@ -349,7 +349,7 @@ public static class PersistenceAnalyzer
 
         score = Math.Clamp(score, 0, 100);
         string reason = reasons.Count == 0 ? "inscription ordinaire" : string.Join(" ; ", reasons.Distinct());
-        return new PersistenceVerdict(score, reason, target, trust, malicious, risky);
+        return new PersistenceVerdict(score, reason, target, trust, malicious, risky, exe);
     }
 
     private static readonly HashSet<string> KnownPackages = new(StringComparer.OrdinalIgnoreCase)

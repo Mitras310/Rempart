@@ -643,6 +643,21 @@ public sealed partial class PersistenceShield : ShieldBase
                         continue; // valeur sensible toujours absente
                     }
 
+                    if (StillUnexplained(key, entry, previous))
+                    {
+                        // Comme si elle n'était pas encore là : rejugée au prochain passage, dans deux secondes.
+                        if (previous is null)
+                        {
+                            next.Remove(key);
+                        }
+                        else
+                        {
+                            next[key] = previous;
+                        }
+
+                        continue;
+                    }
+
                     bool reverted = Judge(entry, previous);
                     if (reverted && entry.Task is not null)
                     {
@@ -717,12 +732,20 @@ public sealed partial class PersistenceShield : ShieldBase
             verdict = verdict with { Score = Math.Max(verdict.Score, Math.Min(100, suspicious + copy.Weight)), Reason = $"{verdict.Reason} ; {copy.Reason}" };
         }
 
+        // Livré à l'instant par un programme venu d'Internet, signé ou non : son propre interpréteur, ou un script (labo du 22/12 : un
+        // programme signé dépose Python et l'inscrit au démarrage). Rempart demande ; il n'annule jamais sur ce seul motif.
+        var delivery = JustDelivered(verdict, change.NewData, exclusions);
+        if (delivery is not null)
+        {
+            verdict = Ask(verdict, delivery, malicious, suspicious);
+        }
+
         // SCRIPT déposé par un installateur (ou une archive) venu d'Internet, qui s'inscrit au démarrage : un logiciel inscrit son
         // programme, pas un script. À côté d'un fichier déjà suspect, sous des noms tirés au hasard ou inscrit plusieurs fois, ce
         // n'est plus une question (labo du 18/12 : deux installateurs seulement signalés).
         bool droppedScript = false;
         if (verdict.Target is { } script && IsScriptFile(script) && PersistenceAnalyzer.IsUserWritable(script) && !exclusions.IsExcluded(script) &&
-            FreshFromInternet(script) is not null && ScriptClues(script, NeighbourSuspect(script, options, suspicious), CountFrom(script)) is { } clues)
+            (delivery is not null || FreshFromInternet(script) is not null) && ScriptClues(script, NeighbourSuspect(script, options, suspicious), CountFrom(script)) is { } clues)
         {
             droppedScript = suspicious + clues.Weight >= malicious;
             verdict = verdict with { Score = Math.Max(verdict.Score, Math.Min(100, suspicious + clues.Weight)), Reason = $"{verdict.Reason} ; {clues.Reason}" };
@@ -760,7 +783,7 @@ public sealed partial class PersistenceShield : ShieldBase
         // Sauf services.exe pour un service : il écrit TOUS les services, à la demande de n'importe quel programme (virus compris).
         bool serviceProxy = writer is not null && change.Kind == PersistenceKind.Service &&
                             writer.Name.Equals("services.exe", StringComparison.OrdinalIgnoreCase);
-        if (writer is not null && !serviceProxy && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky && !selfInstalled && relay is null)
+        if (writer is not null && !serviceProxy && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky && !selfInstalled && relay is null && delivery is null)
         {
             verdict = verdict with { Score = Math.Min(verdict.Score, suspicious - 1) };
         }
@@ -808,6 +831,12 @@ public sealed partial class PersistenceShield : ShieldBase
                     "Rempart:Persistence/DroppedScript", ThreatCategory.Persistence, "travaille dans le dossier d'un script malveillant inscrit au démarrage");
             }
 
+            if (delivery?.Interpreter is { } runtime)
+            {
+                StopRunning(p => p.ImagePath.Equals(runtime, StringComparison.OrdinalIgnoreCase), verdict.Score,
+                    "Rempart:Persistence/OwnInterpreter", ThreatCategory.Persistence, delivery.Reason);
+            }
+
             CountThreat();
             Engine.RecordThreat();
             Publish(ActivityKind.Detection, Severity.Critical,
@@ -826,21 +855,15 @@ public sealed partial class PersistenceShield : ShieldBase
                 // Jamais un outil de Windows qui ne ferait que le lancer : seulement lui, ou ce qui porte la même adresse.
                 bool tool = verdict.TargetTrust == TrustLevel.Microsoft;
                 string host = relay.Host;
-                int score = verdict.Score;
-                string why = relay.Text;
-                _ = Task.Run(async () =>
-                {
-                    for (int i = 0; i < 20; i++)
-                    {
-                        if (StopRunning(p => (!tool && p.ImagePath.Equals(remote, StringComparison.OrdinalIgnoreCase)) ||
-                                             p.CommandLine?.Contains("h=" + host, StringComparison.OrdinalIgnoreCase) == true, score, "Rempart:RemoteAccess/Unattended", ThreatCategory.Backdoor, why) > 0)
-                        {
-                            break;
-                        }
+                PauseWhenSeen(p => (!tool && p.ImagePath.Equals(remote, StringComparison.OrdinalIgnoreCase)) ||
+                                   p.CommandLine?.Contains("h=" + host, StringComparison.OrdinalIgnoreCase) == true,
+                    verdict.Score, "Rempart:RemoteAccess/Unattended", ThreatCategory.Backdoor, relay.Text);
+            }
 
-                        await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
-                    }
-                });
+            if (delivery?.Interpreter is { } own)
+            {
+                PauseWhenSeen(p => p.ImagePath.Equals(own, StringComparison.OrdinalIgnoreCase), verdict.Score,
+                    "Rempart:Persistence/OwnInterpreter", ThreatCategory.Persistence, delivery.Reason);
             }
 
             bool fileTarget = verdict.Target is not null && LocalFile.Exists(verdict.Target) && verdict.TargetTrust != TrustLevel.Microsoft;
@@ -865,6 +888,15 @@ public sealed partial class PersistenceShield : ShieldBase
             $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.None, verdict.Score);
         return false;
     }
+
+    /// <summary>Met en pause le programme désigné dès qu'il paraît (il démarre souvent juste avant ou juste après son inscription), pendant 20 secondes.</summary>
+    private void PauseWhenSeen(Func<ProcessRecord, bool> which, int score, string threat, ThreatCategory category, string why) => _ = Task.Run(async () =>
+    {
+        for (int i = 0; i < 20 && StopRunning(which, score, threat, category, why) == 0; i++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+        }
+    });
 
     /// <summary>Traite (arrêt ou pause selon la note) les programmes en cours que désigne le critère ; retourne leur nombre.</summary>
     private int StopRunning(Func<ProcessRecord, bool> which, int score, string threat, ThreatCategory category, string why)
@@ -909,7 +941,7 @@ public sealed partial class PersistenceShield : ShieldBase
 
     private static readonly HashSet<string> NameOfShared = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Downloads", "Desktop", "Documents", "Temp", "Public", "Local", "Roaming", "LocalLow", "ProgramData", "Startup", "OneDrive"
+        "Downloads", "Desktop", "Documents", "Temp", "Public", "Local", "Roaming", "LocalLow", "ProgramData", "Startup", "OneDrive", "Programs"
     };
 
     private static readonly HashSet<string> ScriptFiles = new(StringComparer.OrdinalIgnoreCase)
