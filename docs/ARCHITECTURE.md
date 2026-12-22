@@ -55,6 +55,12 @@
 | Quarantaine | AES-256-CBC, clé protégée par DPAPI (portée machine) | Fichiers inertes, restaurables, vérifiés par empreinte. |
 | Interface | WPF + thème sur mesure | Rendu GPU fluide, aucun framework tiers, déploiement simple. |
 
+**L'accueil en citadelle.** Les vues et les vols de caméra sont des images calculées d'avance (dossier `Citadelle`) : aucun calcul
+3D sur le PC. *Qualité de la citadelle* (Automatique, Haute, Équilibrée, Légère) règle la finesse des images et le mouvement :
+en automatique, elle dépend de la puissance du PC, de la carte graphique et du bureau à distance, et baisse d'un cran après
+deux vols saccadés (`DisplayChoice.cs`, `CitadelQuality.cs`). Rien ne bouge quand la fenêtre n'est pas au premier plan. La
+détection n'en dépend jamais.
+
 ## Modèle de décision (score 0-100)
 
 * **Règles définitives** (fichiers de test, Mimikatz, contournement AMSI, empreintes connues) : score direct.

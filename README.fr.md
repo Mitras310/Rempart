@@ -5,8 +5,8 @@
 > **Votre sécurité d'abord. Votre vie privée, toujours.**
 
 Rempart est un antivirus / EDR **100 % local** : aucune télémétrie, aucun cloud, aucun certificat payant.
-Il combine un moteur d'analyse multicouche et six boucliers temps réel alimentés par la télémétrie du noyau Windows (ETW),
-avec une interface sombre, claire et complète.
+Il combine un moteur d'analyse multicouche et sept boucliers temps réel alimentés par la télémétrie du noyau Windows (ETW),
+avec une interface claire et complète, de jour comme de nuit.
 
 > **État du projet : pré-version, en cours de test.** Les versions publiées jusqu'ici ne sont pas signées : Windows affichera
 > un avertissement à l'installation (voir [Signature du code](#signature-du-code)). Rempart fonctionne en complément de
@@ -32,13 +32,30 @@ démonstration, sans rien installer.
 | **Anti-espion** | Seul le navigateur propriétaire peut lire ses mots de passe et cookies ; protection des portefeuilles crypto, jetons Discord/Telegram, clés SSH, coffres DPAPI ; blocage du vol de la mémoire de LSASS (type Mimikatz) ; coupure réseau immédiate (anti-exfiltration). |
 | **Protection des scripts** | Analyse en mémoire de tout ce qui passe par AMSI (PowerShell, VBScript, JScript, macros VBA, assemblages .NET chargés en mémoire) et des blocs PowerShell désobfusqués. |
 | **Pare-feu intelligent** | Qui a le droit de sortir du PC et d'y entrer : modes, droits par programme, règles ordonnées, protections prêtes à l'emploi, listes d'adresses, sites, horaires, volumes (page **Pare-feu**). |
+| **Démarrage automatique** | Surveille tout ce qui se lance avec Windows (clés Run, Winlogon, dossier Démarrage, tâches planifiées, services…) et annule les inscriptions malveillantes. |
 
-**Moteur** : 48 règles intégrées (Aho-Corasick ASCII + UTF-16) **+ ~4 800 règles YARA** (interpréteur YARA intégré, sans
+**Moteur** : 84 règles intégrées (Aho-Corasick ASCII + UTF-16) **+ ~10 800 règles YARA** (interpréteur YARA intégré, sans
 bibliothèque externe), analyse PE (empaqueteurs, entropie, importations d'injection, de keylogger, de rançongiciel…), analyse
 d'obfuscation des scripts et **dépliage des scripts** (les scripts JScript, VBScript, PowerShell et Batch camouflés sont
 dépliés dès leur arrivée — texte découpé, Base64, codes de caractères, fragments de variables — puis jugés sur ce qu'ils
 feraient, avec les commandes cachées montrées dans l'alerte), archives ZIP et documents Office (macros, modèles distants, Follina), heuristiques de nom (double
 extension, RTLO), marque du Web, et vérification Authenticode hors-ligne (signature intégrée et catalogues Windows).
+
+### Les cerveaux : sept façons d'arriver à une décision
+
+Chacun tourne sur votre PC, sans Internet, et a son interrupteur dans les *Paramètres*. Ils alimentent un seul centre de
+décision, qui ouvre un dossier par lancement, regroupe les indices qui disent la même chose, vérifie les alibis, puis
+autorise, met en pause ou arrête.
+
+| Cerveau | Ce qu'il fait |
+|---|---|
+| **Détection par apprentissage automatique** | Juge chaque programme sur sa structure et explique ses raisons. Seul, il ne met en quarantaine que s'il est presque certain. |
+| **Lecture des scripts** | Déplie les scripts déguisés (JScript, VBScript, PowerShell, Batch) et exécute les fichiers JavaScript dans un bac à sable fermé, sans Internet ni accès au PC, pour voir ce qu'ils essaient vraiment de faire. |
+| **Fil d'attaque** | Relie les étapes d'un programme et de tout ce qu'il lance : reconnaissance, téléchargement, inscription au démarrage, accès aux mots de passe… |
+| **Discernement** | Juge ce que les programmes se font entre eux pendant qu'ils tournent (ci-dessous). |
+| **Mémoire du PC** | Retient les programmes que vous utilisez tous les jours et ce qui les lance, sur ce PC seulement. Le jamais vu pèse un peu plus, jamais assez pour agir seul. |
+| **Vigilance** | Redouble d'attention aux moments à risque (archive téléchargée qu'on ouvre, installateur ou script téléchargé qu'on lance) et garde 7 jours l'origine de chaque fichier déposé. |
+| **Adaptation** | Règle l'effort de Rempart sur le PC : les sentinelles et les analyses complètes ralentissent pendant un jeu ou un film en plein écran, sur batterie ou quand la mémoire manque. La protection en temps réel et la détection ne changent pas. |
 
 ### Discernement : un jugement d'analyste
 
@@ -104,10 +121,16 @@ fichiers. Inspirées du système immunitaire et des sociétés animales : une me
 n'est pas relu, une menace isolée est recherchée partout ailleurs, et l'effort s'adapte au PC. Un simple soupçon ne déclenche
 jamais d'alerte : il attend dans « À examiner ». Mode d'emploi : [docs/SENTINELLES.md](docs/SENTINELLES.md).
 
-### Apparence et notifications
+### La citadelle, l'apparence et les notifications
 
-**Paramètres > Apparence** : sept thèmes (Émeraude, Océan, Améthyste, Aurore, Or royal, Néon, Platine) ou une couleur libre
-(teinte, intensité ou code hexadécimal), appliqués instantanément à toute l'interface ; les couleurs d'alerte restent fixes.
+L'accueil est une **citadelle** inspirée des places fortes de Vauban. Chaque bastion est un bouclier : il s'éteint avec son
+bouclier et passe à l'orange quand une décision vous attend. Un clic, et la caméra s'en approche pour montrer ce qu'il garde.
+
+**Paramètres > Apparence** : **Jour**, **Nuit** ou **Automatique** (selon le lever et le coucher du soleil), et une couleur
+d'accent au choix ; les couleurs d'alerte restent fixes. La **qualité de la citadelle** est choisie selon la puissance du PC
+(Haute, Équilibrée ou Légère) et se change au même endroit. Les images sont calculées d'avance : aucun moteur 3D ne tourne
+sur le PC, et l'animation s'arrête quand la fenêtre n'est pas au premier plan.
+
 Les **notifications de bureau** sont des cartes aux couleurs de Rempart (en bas à droite, sans voler le focus) : nature de
 l'événement, programme, famille de menace, certitude, action effectuée et bouton « Voir le détail ».
 
@@ -115,7 +138,10 @@ l'événement, programme, famille de menace, certitude, action effectuée et bou
 
 | Source | Contenu | Accès |
 |---|---|---|
-| [signature-base](https://github.com/Neo23x0/signature-base) (Florian Roth / Nextron Systems) | ~4 800 règles YARA actives : familles de malwares, outils offensifs, webshells, rançongiciels, APT | public, licence **DRL 1.1** (attribution conservée dans `Signatures\signature-base-LICENCE.txt`) |
+| [signature-base](https://github.com/Neo23x0/signature-base) (Florian Roth / Nextron Systems) | ~5 800 règles YARA actives : familles de malwares, outils offensifs, webshells, rançongiciels, APT | public, licence **DRL 1.1** (attribution conservée dans `Signatures\signature-base-LICENCE.txt`) |
+| [YARA Forge](https://github.com/YARAHQ/yara-forge) (YARA HQ), paquet « core » | ~5 000 règles YARA actives, réunies à partir de dizaines de dépôts publics de recherche et filtrées pour limiter les fausses alertes | public ; chaque règle garde son auteur et sa licence dans ses métadonnées (`Signatures\yara-forge-LICENCE.txt`) |
+| [LOLDrivers](https://www.loldrivers.io) (Magic Sword et contributeurs) | SHA-256 d'environ 1 900 pilotes noyau vulnérables et 300 malveillants | public, Apache-2.0 (`Signatures\loldrivers-LICENCE.txt`) |
+| Catalogues [Scoop](https://scoop.sh) (Main et Extras) | ~5 200 empreintes SHA-256 publiées de programmes officiels, seulement pour leur épargner le modèle d'apprentissage ; signatures, règles et comportement s'appliquent toujours | public, Unlicense |
 | [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | adresses IP de serveurs de commande actifs (bloquées par le pare-feu WFP ; adresses privées toujours ignorées) | public |
 | [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) (Robert J. Joyce et al.) | caractéristiques et étiquettes d'environ 2,9 millions de programmes Windows (aucun programme lui-même), qui ont servi à entraîner le modèle de détection par apprentissage automatique, livré dans Rempart et exécuté sur le PC | public, Apache-2.0 |
 | [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | centaines de milliers d'empreintes SHA-256 de malwares | clé gratuite (auth.abuse.ch), facultative |
@@ -134,11 +160,12 @@ l'événement, programme, famille de menace, certitude, action effectuée et bou
   comme une menace. Rien ne se décide tout seul, ni au bout d'un délai. Limites : le contrôle couvre les dossiers des
   utilisateurs du disque système et ProgramData, s'arrête après 60 minutes ou 60 000 fichiers (l'écran le dit) et
   utilise la sensibilité réglée à ce moment.
-* Les règles YARA sont stockées **chiffrées** (`signature-base.rybin`) : aucun texte de malware en clair sur le disque, ce qui
+* Les règles YARA sont stockées **chiffrées** (`signature-base.rybin`, `yara-forge.rybin`) : aucun texte de malware en clair sur le disque, ce qui
   évite que d'autres antivirus prennent la base de Rempart pour une menace.
-* Interpréteur YARA : chaînes texte (`ascii`, `wide`, `nocase`, `fullword`) et hexadécimales (jokers, sauts, alternatives),
-  conditions complètes (`and/or/not`, `N of`, `#`, `@`, `at`, `in`, `uintXX()`, `filesize`, références de règles). Les règles
-  qui utilisent des expressions régulières, des modules (`pe`, `math`…) ou `xor/base64` sont ignorées (~1 100 sur ~5 900).
+* Interpréteur YARA : chaînes texte (`ascii`, `wide`, `nocase`, `fullword`, `xor`, `base64`, `base64wide`), chaînes hexadécimales
+  (jokers, sauts, alternatives) et expressions régulières ; conditions complètes (`and/or/not`, `N of`, `#`, `@`, `at`, `in`,
+  `for … of`, `for … in`, `uintXX()`, `filesize`, références de règles…) ; modules `pe` et `hash`, `dotnet.is_dotnet`. Environ
+  2 % des règles restent ignorées (203 sur ~11 000 : expressions sans texte fixe, module `math`…).
 * Anti-faux positifs : un logiciel signé ne peut pas être mis en quarantaine par YARA seul ; plusieurs règles qui se recoupent
   ne s'additionnent pas (la plus forte + 10 points par règle supplémentaire, 20 au plus).
 
@@ -297,7 +324,9 @@ Voir la section « Limites connues » de [docs/ARCHITECTURE.md](docs/ARCHITECTUR
 * la base d'empreintes reste modeste sans clé abuse.ch (la détection repose surtout sur YARA, l'heuristique et le comportement) ;
 * les règles YARA proviennent de la recherche de menaces (THOR) : elles sont pondérées et ne déclenchent seules une quarantaine
   que sur des fichiers non signés ;
-* Rempart fonctionne en complément de Windows Defender (le remplacer officiellement exige une certification Microsoft).
+* Rempart fonctionne en complément de Windows Defender (le remplacer officiellement exige une certification Microsoft) ;
+* aucun laboratoire indépendant n'a testé Rempart : nous le testons nous-mêmes, sur des échantillons récents, dans notre propre
+  machine virtuelle isolée.
 
 ## Signature du code
 

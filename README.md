@@ -61,9 +61,13 @@ and installs nothing.
 
 ## Screenshots
 
-| Under attack | Blocked threats |
+| A bastion up close | Blocked threats |
 |---|---|
-| ![Rempart during an attack](docs/assets/under-attack.png) | ![Blocked threats page](docs/assets/blocked-threats.png) |
+| ![The process bastion, waiting for a decision](docs/assets/close-up.png) | ![Blocked threats page](docs/assets/blocked-threats.png) |
+
+| Live activity | The same dashboard, by day |
+|---|---|
+| ![Live activity page](docs/assets/live-activity.png) | ![Dashboard with the Day appearance](docs/assets/dashboard-day.png) |
 
 | Quarantine | Notifications |
 |---|---|
@@ -79,13 +83,29 @@ and installs nothing.
 | **Anti-spyware** | Only the browser that owns them may read its passwords and cookies; protects crypto wallets, Discord/Telegram tokens, SSH keys and DPAPI vaults; blocks LSASS memory theft (Mimikatz-style); cuts the network immediately (anti-exfiltration). |
 | **Script protection** | In-memory scanning of everything that goes through AMSI (PowerShell, VBScript, JScript, VBA macros, .NET assemblies loaded in memory) and of deobfuscated PowerShell blocks. |
 | **Smart firewall** | Decides who may leave and enter the PC: modes, per-app rights, ordered rules, ready-made protections, address lists, sites, schedules and data volumes (**Firewall** page). |
+| **Automatic startup** | Watches everything that starts with Windows (Run keys, Winlogon, Startup folder, scheduled tasks, services…) and undoes malicious entries. |
 
-**Engine:** 48 built-in rules (Aho-Corasick, ASCII and UTF-16) **plus ~10,800 YARA rules** after an update (built-in YARA
+**Engine:** 84 built-in rules (Aho-Corasick, ASCII and UTF-16) **plus ~10,800 YARA rules** after an update (built-in YARA
 interpreter, no external library), a list of ~2,200 vulnerable or malicious kernel drivers (LOLDrivers), PE analysis (packers, entropy, injection, keylogger and ransomware imports…), script obfuscation
 analysis and **script unfolding** (disguised JScript, VBScript, PowerShell and Batch scripts are taken apart as soon as they
 arrive — text split into pieces, Base64, character codes, variable fragments — then judged on what they would do, with the
-hidden commands shown in the alert), ZIP archives and Office documents (macros, remote templates, Follina), name heuristics (double extension,
+hidden commands shown in the alert), ZIP and CAB archives, disk images (ISO, IMG), MSI installers, shortcuts and Office documents (macros, remote templates, Follina), name heuristics (double extension,
 RTLO), Mark of the Web, and offline Authenticode verification (embedded signatures and Windows catalogs).
+
+### The brains: seven ways to reach a decision
+
+Each one runs on your PC, without Internet, and has its own switch in *Settings*. They feed a single decision center, which
+opens one case file per launch, groups clues that say the same thing, checks alibis, and then allows, pauses or stops.
+
+| Brain | What it does |
+|---|---|
+| **Machine-learning detection** | Judges each program by its structure and explains its reasons. On its own, it only quarantines when it is almost certain. |
+| **Script reading** | Takes disguised scripts apart (JScript, VBScript, PowerShell, Batch) and runs JavaScript files in a closed sandbox, with no Internet and no access to the PC, to see what they really try to do. |
+| **Attack chain** | Links the steps of a program and of everything it launches: discovery, download, startup entry, password access… |
+| **Discernment** | Judges what programs do to each other while they run (below). |
+| **PC memory** | Remembers which programs you use every day and what launches them, on this PC only. Something never seen here weighs a little more, never enough to act alone. |
+| **Vigilance** | Pays extra attention at risky moments (opening a downloaded archive, running a downloaded installer or script) and keeps the origin of every file they drop for 7 days. |
+| **Adaptation** | Matches Rempart's effort to the PC: sentinels and full scans step back during a full-screen game or movie, on battery or when memory runs low. Real-time protection and detection do not change. |
 
 ### Discernment: an analyst's judgment
 
@@ -151,10 +171,14 @@ by the immune system and animal societies: a threat draws them to its folder, a 
 threat is searched for everywhere else, and the effort adapts to the PC. A mere suspicion never raises an alert: it waits
 in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 
-### Appearance, notifications and sounds
+### The citadel, appearance, notifications and sounds
 
-* **Themes** (*Settings > Appearance*): Emerald, Ocean, Amethyst, Aurora, Royal gold, Neon, Platinum, or any color (hue,
-  intensity or hex code), applied instantly; alert colors stay fixed.
+* **The dashboard is a citadel** drawn after Vauban's star forts. Each bastion is a shield: it goes dark when its shield is
+  off and turns orange when a decision is waiting. Click one to fly to it and see what it guards.
+* **Day, Night or Automatic** (*Settings > Appearance*): two complete palettes, or one that follows sunrise and sunset, plus an
+  accent color of your choice. Alert colors stay fixed.
+* **Citadel quality** (*Settings > Appearance*): Automatic picks High, Balanced or Light according to your PC. The pictures are
+  rendered in advance, so no 3D engine runs on your PC, and the animation stops when the window is not in front.
 * **Desktop notifications**: Rempart-styled cards in the bottom-right corner that never steal focus: what happened, which
   program, threat family, confidence, action taken and a **View details** button.
 * **Alert sounds** (*Settings > Interface*): four short original sounds (threat blocked, attack in progress, decision
@@ -171,6 +195,7 @@ in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 | [LOLDrivers](https://www.loldrivers.io) (Magic Sword and contributors) | SHA-256 of ~1,900 vulnerable and ~300 malicious kernel drivers ("bring your own vulnerable driver" attacks that switch antivirus software off) | public, Apache-2.0 (`Signatures\loldrivers-LICENCE.txt`) |
 | [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | IP addresses of active command-and-control servers (blocked by the WFP firewall; private addresses always ignored) | public |
 | [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) (Robert J. Joyce et al.) | features and labels of ~2.9 million Windows programs (no programs themselves), used to train Rempart's machine-learning detection model, which ships inside Rempart and runs locally | public, Apache-2.0 |
+| [Scoop](https://scoop.sh) catalogs (Main and Extras) | ~5,200 published SHA-256 hashes of official programs, used only to spare them the machine-learning model; signatures, rules and behavior checks still apply | public, Unlicense |
 | [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | hundreds of thousands of malware SHA-256 hashes | free key (auth.abuse.ch), optional |
 
 * **No automatic connection:** the bundled rules work offline. The network is used only when you click
@@ -350,7 +375,7 @@ See "Limites connues" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French
 * the hash database stays small without an abuse.ch key (detection relies mostly on YARA, heuristics and behavior);
 * the YARA rules come from threat hunting (THOR): they are weighted, and on their own they only quarantine unsigned files;
 * Rempart runs alongside Windows Defender (officially replacing it requires Microsoft certification);
-* detection on real-world malware samples has not been measured yet, and no independent lab has tested Rempart.
+* no independent lab has tested Rempart: we test it ourselves, on recent malware samples, in our own isolated virtual machine.
 
 ## Code signing
 
