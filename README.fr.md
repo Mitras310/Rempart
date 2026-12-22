@@ -18,9 +18,11 @@ avec une interface claire et complète, de jour comme de nuit.
 réparer ou de désinstaller. Le zip contient `Apercu-sans-installer.cmd` pour voir l'interface avec des données de
 démonstration, sans rien installer.
 
-![Tableau de bord de Rempart](docs/captures/tableau-de-bord.png)
+![Tableau de bord de Rempart](docs/captures/tableau-de-bord.webp)
 
-![Pare-feu de Rempart](docs/captures/pare-feu.png)
+![Rempart pendant une attaque : les bastions touchés passent au rouge](docs/captures/attaque.webp)
+
+![Pare-feu de Rempart](docs/captures/pare-feu.webp)
 
 ## Fonctionnalités
 
@@ -317,6 +319,40 @@ scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, pack
 tools/make-icon.ps1   génération de l'icône (aucun binaire versionné)
 ```
 
+## Résultats des tests
+
+Aucun laboratoire indépendant n'a testé Rempart. Ce sont nos propres tests, sur des échantillons Windows récents de
+MalwareBazaar choisis par une règle fixée avant chaque test, dans notre propre machine virtuelle sans réseau. Ils sont petits :
+ce n'est pas un taux de détection général.
+
+### Version 0.7.0 (22 décembre 2026)
+
+Rempart a affronté 60 échantillons, avec Defender coupé. Il en a arrêté **55** : 48 bloqués ou mis en quarantaine, 7 mis en
+pause en attendant la décision de l'utilisateur. Deux avaient déjà fini de s'exécuter. Il n'a donné aucune alerte pour les
+5 autres.
+
+### Rempart et Microsoft Defender sur les mêmes 60 fichiers (17 décembre 2026)
+
+Un lot précédent de 60 échantillons a été lancé deux fois : une fois avec Rempart seul (une version d'essai de la 0.6.0), une
+fois avec Microsoft Defender seul.
+
+| | Arrêtés |
+|---|---|
+| Rempart, version d'essai de la 0.6.0 | **40 sur 60** |
+| Microsoft Defender, sans réseau | **30 sur 60** |
+| Au moins l'un des deux, en additionnant les deux passages | **50 sur 60** |
+
+Les deux ont arrêté 20 des fichiers, Rempart seul 20 autres, Defender seul 10 autres, et aucun des deux les 10 derniers. Chacun
+a vu des fichiers que l'autre a ratés : c'est pour cela que Rempart est fait pour fonctionner à côté de Defender.
+
+Avant de citer ces chiffres :
+
+* Defender n'avait pas Internet, donc pas sa protection par le cloud, et ses signatures avaient 18 jours. En ligne et à jour,
+  il faut s'attendre à ce qu'il fasse mieux ;
+* « arrêtés » compte trois programmes que Rempart a mis en pause en attendant la décision de l'utilisateur ;
+* la dernière ligne additionne deux passages séparés : les deux antivirus ne tournaient pas ensemble ;
+* les 55 de la version 0.7.0 viennent d'un autre lot : on ne peut pas les comparer aux 30 de Defender.
+
 ## Limites actuelles
 
 Voir la section « Limites connues » de [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). En résumé :
@@ -326,11 +362,7 @@ Voir la section « Limites connues » de [docs/ARCHITECTURE.md](docs/ARCHITECTUR
 * les règles YARA proviennent de la recherche de menaces (THOR) : elles sont pondérées et ne déclenchent seules une quarantaine
   que sur des fichiers non signés ;
 * Rempart fonctionne en complément de Windows Defender (le remplacer officiellement exige une certification Microsoft) ;
-* aucun laboratoire indépendant n'a testé Rempart : nous le testons nous-mêmes. Le 22 décembre 2026, la version 0.7.0 a affronté
-  60 échantillons Windows récents de MalwareBazaar, choisis par une règle fixée avant le test, dans notre propre machine
-  virtuelle sans réseau, avec Defender coupé. Elle en a arrêté 55 : 48 bloqués ou mis en quarantaine, 7 mis en pause en
-  attendant la décision de l'utilisateur. Deux avaient déjà fini de s'exécuter. Elle n'a donné aucune alerte pour les 5 autres.
-  C'est un seul petit test, pas un taux de détection général.
+* aucun laboratoire indépendant n'a testé Rempart : nous le testons nous-mêmes, voir [Résultats des tests](#résultats-des-tests).
 
 ## Signature du code
 

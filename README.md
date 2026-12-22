@@ -24,7 +24,7 @@
   <a href="README.fr.md">Français</a>
 </p>
 
-![Rempart dashboard](docs/assets/dashboard.png)
+![Rempart dashboard](docs/assets/shots/dashboard@2x.webp)
 
 > [!IMPORTANT]
 > **Rempart is a preview, still being tested.** Releases are not code-signed yet, so Windows SmartScreen shows a warning
@@ -61,17 +61,21 @@ and installs nothing.
 
 ## Screenshots
 
-| A bastion up close | Blocked threats |
+| Under attack | Blocked threats |
 |---|---|
-| ![The process bastion, waiting for a decision](docs/assets/close-up.png) | ![Blocked threats page](docs/assets/blocked-threats.png) |
+| ![Dashboard while threats are being stopped: the bastions concerned turn red](docs/assets/shots/under-attack@2x.webp) | ![Blocked threats page](docs/assets/shots/threats@2x.webp) |
+
+| Quarantine | Firewall |
+|---|---|
+| ![Quarantine page](docs/assets/shots/quarantine@2x.webp) | ![Firewall page](docs/assets/shots/firewall@2x.webp) |
 
 | Live activity | The same dashboard, by day |
 |---|---|
-| ![Live activity page](docs/assets/live-activity.png) | ![Dashboard with the Day appearance](docs/assets/dashboard-day.png) |
+| ![Live activity page](docs/assets/shots/activity@2x.webp) | ![Dashboard with the Day appearance](docs/assets/shots/dashboard-day@2x.webp) |
 
-| Quarantine | Notifications |
+| A threat was blocked | A program asks to connect |
 |---|---|
-| ![Quarantine page](docs/assets/quarantine.png) | ![Threat blocked notification](docs/assets/notification-blocked.png)<br>![Firewall question](docs/assets/notification-firewall.png) |
+| ![Threat blocked notification](docs/assets/notification-blocked.png) | ![Firewall question](docs/assets/notification-firewall.png) |
 
 ## Features
 
@@ -366,6 +370,38 @@ scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, pack
 tools/make-icon.ps1   icon generation (no binary in the repository)
 ```
 
+## Test results
+
+No independent lab has tested Rempart. These are our own tests, on recent Windows samples from MalwareBazaar picked by a rule
+set before each test, in our own offline virtual machine. They are small: not a general detection rate.
+
+### Version 0.7.0 (December 22, 2026)
+
+Rempart faced 60 samples with Defender turned off. It stopped **55**: 48 blocked or quarantined, 7 paused until the user
+decides. Two of them had already finished running. It raised no alert for the other 5.
+
+### Rempart and Microsoft Defender on the same 60 files (December 17, 2026)
+
+An earlier batch of 60 samples was run twice: once with Rempart alone (a test build of version 0.6.0), once with Microsoft
+Defender alone.
+
+| | Stopped |
+|---|---|
+| Rempart, test build of 0.6.0 | **40 of 60** |
+| Microsoft Defender, offline | **30 of 60** |
+| At least one of them, both runs combined | **50 of 60** |
+
+Both stopped 20 of the files, only Rempart stopped 20 others, only Defender stopped 10 others, and neither stopped the last 10.
+Each one caught files the other missed, which is why Rempart is made to run alongside Defender.
+
+Before you quote these numbers:
+
+* Defender had no Internet, so none of its cloud protection, and its signatures were 18 days old. Online and up to date,
+  expect it to do better than this;
+* "stopped" includes three programs that Rempart paused until the user decides;
+* the last row adds up two separate runs: the two antiviruses were not running together;
+* the 55 of version 0.7.0 come from a different batch, so they cannot be compared with Defender's 30.
+
 ## Known limitations
 
 See "Limites connues" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French). In short:
@@ -375,10 +411,7 @@ See "Limites connues" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French
 * the hash database stays small without an abuse.ch key (detection relies mostly on YARA, heuristics and behavior);
 * the YARA rules come from threat hunting (THOR): they are weighted, and on their own they only quarantine unsigned files;
 * Rempart runs alongside Windows Defender (officially replacing it requires Microsoft certification);
-* no independent lab has tested Rempart: we test it ourselves. On December 22, 2026, version 0.7.0 faced 60 recent Windows samples
-  from MalwareBazaar, picked by a rule set before the test, in our own offline virtual machine with Defender turned off. It
-  stopped 55: 48 blocked or quarantined, 7 paused until the user decides. Two of them had already finished running. It raised
-  no alert for the other 5. This is one small test, not a general detection rate.
+* no independent lab has tested Rempart: we test it ourselves, see [Test results](#test-results).
 
 ## Code signing
 
