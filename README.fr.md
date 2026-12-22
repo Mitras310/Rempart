@@ -172,9 +172,10 @@ l'événement, programme, famille de menace, certitude, action effectuée et bou
 **Zéro faux positif gênant** : un logiciel signé par un éditeur de confiance n'est jamais mis en quarantaine sur simple
 soupçon ; quarantaine chiffrée et restaurable en un clic (avec ajout automatique aux fichiers de confiance) ; exclusions par
 dossier, fichier, processus ou empreinte ; mode « surveillance seule » pour valider avant de bloquer.
-Vérifié avec les règles YARA : **0 faux positif** sur 20 172 fichiers de `C:\Program Files` (aussi en sensibilité maximale),
-8 883 de `C:\Program Files (x86)`, 13 158 de `AppData\Local\Programs` (VS Code, Cursor…) et 3 552 de Téléchargements
-(après correction des cas trouvés).
+Version 0.7.0, avec toutes les règles et la sensibilité maximale, sur notre PC de développement : **0 fausse alerte** sur
+24 486 fichiers de `C:\Program Files`, 12 178 de `C:\Program Files (x86)`, 11 846 de `AppData\Local\Programs` (VS Code,
+Cursor…) et 8 544 de `C:\Windows\System32`, après correction des cas trouvés sur ce même PC. La seule alerte était justifiée :
+un pilote noyau vulnérable connu (liste LOLDrivers), livré avec un outil de carte graphique.
 
 Architecture détaillée : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

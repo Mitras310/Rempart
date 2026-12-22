@@ -223,11 +223,11 @@ in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 
 **Built to avoid false alarms:** software signed by a trusted publisher is never quarantined on suspicion alone;
 quarantine is encrypted and restorable in one click (the file is then trusted automatically); exclusions by folder, file,
-process or hash; a "monitor only" mode to validate before blocking. Checked with the ~10,800 YARA rules on a real PC:
-**0 false positives** across 24,482 files in `C:\Program Files`, 12,090 in `C:\Program Files (x86)`, 10,372 in
-`AppData\Local\Programs` (VS Code, Cursor…) and 8,535 in `C:\Windows\System32`, after fixing the cases we found. The
-only alert was a real finding: a known-vulnerable kernel driver from the LOLDrivers list, left behind by an old program,
-flagged as suspicious.
+process or hash; a "monitor only" mode to validate before blocking. Version 0.7.0, with every rule and maximum
+sensitivity, on our development PC: **0 false alarms** across 24,486 files in `C:\Program Files`, 12,178 in
+`C:\Program Files (x86)`, 11,846 in `AppData\Local\Programs` (VS Code, Cursor…) and 8,544 in `C:\Windows\System32`, after
+fixing the cases we found on this same PC. The only alert was a real finding: a known-vulnerable kernel driver from the
+LOLDrivers list, shipped with a graphics card tool.
 
 Detailed architecture (in French): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
