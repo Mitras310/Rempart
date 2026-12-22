@@ -375,7 +375,10 @@ See "Limites connues" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French
 * the hash database stays small without an abuse.ch key (detection relies mostly on YARA, heuristics and behavior);
 * the YARA rules come from threat hunting (THOR): they are weighted, and on their own they only quarantine unsigned files;
 * Rempart runs alongside Windows Defender (officially replacing it requires Microsoft certification);
-* no independent lab has tested Rempart: we test it ourselves, on recent malware samples, in our own isolated virtual machine.
+* no independent lab has tested Rempart: we test it ourselves. On December 22, 2026, version 0.7.0 faced 60 recent Windows samples
+  from MalwareBazaar, picked by a rule set before the test, in our own offline virtual machine with Defender turned off. It
+  stopped 55: 48 blocked or quarantined, 7 paused until the user decides. Two of them had already finished running. It raised
+  no alert for the other 5. This is one small test, not a general detection rate.
 
 ## Code signing
 

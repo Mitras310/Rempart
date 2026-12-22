@@ -326,8 +326,11 @@ Voir la section « Limites connues » de [docs/ARCHITECTURE.md](docs/ARCHITECTUR
 * les règles YARA proviennent de la recherche de menaces (THOR) : elles sont pondérées et ne déclenchent seules une quarantaine
   que sur des fichiers non signés ;
 * Rempart fonctionne en complément de Windows Defender (le remplacer officiellement exige une certification Microsoft) ;
-* aucun laboratoire indépendant n'a testé Rempart : nous le testons nous-mêmes, sur des échantillons récents, dans notre propre
-  machine virtuelle isolée.
+* aucun laboratoire indépendant n'a testé Rempart : nous le testons nous-mêmes. Le 22 décembre 2026, la version 0.7.0 a affronté
+  60 échantillons Windows récents de MalwareBazaar, choisis par une règle fixée avant le test, dans notre propre machine
+  virtuelle sans réseau, avec Defender coupé. Elle en a arrêté 55 : 48 bloqués ou mis en quarantaine, 7 mis en pause en
+  attendant la décision de l'utilisateur. Deux avaient déjà fini de s'exécuter. Elle n'a donné aucune alerte pour les 5 autres.
+  C'est un seul petit test, pas un taux de détection général.
 
 ## Signature du code
 
