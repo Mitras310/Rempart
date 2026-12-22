@@ -66,6 +66,8 @@ public sealed class FileSystemShield : ShieldBase
     public override string Name => "Protection des fichiers";
     public override string Description => "Analyse chaque fichier téléchargé, copié ou créé avant qu'il ne puisse être ouvert.";
 
+    protected override void AddFacts(Dictionary<string, long> facts) => facts[ShieldFacts.Drives] = _watchers.Count;
+
     protected override void OnStart()
     {
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);

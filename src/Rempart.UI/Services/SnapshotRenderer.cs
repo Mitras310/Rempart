@@ -663,6 +663,108 @@ public static class SnapshotRenderer
             vm.CurrentPageKey = "dashboard";
         }
 
+        // Les bastions vus de près : chacun, une chose de tout près, éteint, en surveillance seule, et dans la plus petite fenêtre.
+        if (Wanted("bastions"))
+        {
+            vm.CurrentPageKey = "dashboard";
+            Pump();
+            var closeUp = Descendants(window).OfType<Views.CitadelCloseUp>().First();
+            void Shoot(string name)
+            {
+                Pump();
+                Render(window, Path.Combine(directory, $"bastions-{name}.png"));
+            }
+
+            // La souris sur un bastion, puis sur le donjon : ils s'éclairent, leur étiquette répond.
+            var labels = Descendants(window).OfType<System.Windows.Controls.Button>().Where(b => b.DataContext is BastionViewModel).ToList();
+            foreach (int i in new[] { 0, Infrastructure.Relief.Keep })
+            {
+                void Mouse(RoutedEvent what) => labels[i].RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = what });
+                Mouse(System.Windows.Input.Mouse.MouseEnterEvent);
+                Shoot($"survol-{i}");
+                Mouse(System.Windows.Input.Mouse.MouseLeaveEvent);
+            }
+
+            for (int i = 0; i < Infrastructure.Relief.Count; i++)
+            {
+                closeUp.Open(i);
+                Shoot(i.ToString());
+                for (int k = 0; k < 3; k++)
+                {
+                    vm.Dashboard.CloseUp.Focus = k;
+                    Shoot($"{i}-{k}");
+                }
+            }
+
+            void Change(Action<Rempart.Core.Models.StatusSnapshot> change)
+            {
+                var status = System.Text.Json.JsonSerializer.Deserialize<Rempart.Core.Models.StatusSnapshot>(System.Text.Json.JsonSerializer.Serialize(vm.Status))!;
+                change(status);
+                vm.ApplyStatus(status);
+            }
+
+            // Jour et nuit, puis la langue, changés pendant une vue rapprochée : la page se reconstruit et y reste.
+            var mode = ThemeManager.Mode;
+            string language = Loc.Language;
+            vm.Dashboard.CloseUp.Focus = -1;
+            ThemeManager.SetMode(mode == ThemeMode.Day ? ThemeMode.Night : ThemeMode.Day, save: false);
+            Shoot("bascule");
+            ThemeManager.SetMode(mode, save: false);
+            Loc.SetLanguage(language == "en" ? "fr" : "en", save: false);
+            Shoot("langue");
+            Loc.SetLanguage(language, save: false);
+            Pump();
+            closeUp = Descendants(window).OfType<Views.CitadelCloseUp>().First();
+
+            // Le programme en pause est arrêté depuis la fiche : le bastion redevient calme.
+            closeUp.Open(3);
+            vm.Dashboard.CloseUp.Focus = 1;
+            Pump();
+            if (vm.Dashboard.CloseUp.Focused?.Decision is { } decision)
+            {
+                decision.Primary.Execute(decision.Alert);
+                Live(600);
+            }
+
+            Shoot("decide");
+            closeUp.Open(4);
+            Change(s =>
+            {
+                var shield = s.Shields.First(x => x.Id == Rempart.Core.Models.ShieldIds.Ransomware);
+                shield.Enabled = false;
+                shield.Status = Rempart.Core.Models.ShieldStatus.Disabled;
+            });
+            Shoot("eteint");
+            closeUp.Open(6);
+            Change(s => s.ResponseMode = Rempart.Core.Models.ResponseMode.AuditOnly);
+            Shoot("surveillance");
+            (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
+            for (int i = 0; i < Infrastructure.Relief.Count; i++)
+            {
+                closeUp.Open(i);
+                Shoot($"petite-{i}");
+            }
+
+            (window.Width, window.Height) = (2300, 1000);
+            closeUp.Open(3);
+            Shoot("large");
+            (window.Width, window.Height) = (1360, 900);
+            closeUp.Back(all: true);
+            Shoot("retour");
+        }
+
+        // Le voyage de la caméra, animations allumées : régularité des images, coût de la garnison, et quelques instants du vol.
+        // Seulement sur demande (REMPART_SNAPSHOT_ONLY=vol) : il dure une trentaine de secondes.
+        if (Environment.GetEnvironmentVariable("REMPART_SNAPSHOT_ONLY")?.Contains("vol", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            vm.CurrentPageKey = "dashboard";
+            MainWindow.DisableAnimations = false;
+            Views.CitadelLife.AlwaysLive = true;
+            MeasureFlights(window, directory);
+            Views.CitadelLife.AlwaysLive = false;
+            MainWindow.DisableAnimations = true;
+        }
+
         if (Loc.MissingLog is { Count: > 0 } missing)
         {
             File.WriteAllLines(Path.Combine(directory, "missing-en.txt"), missing.OrderBy(s => s));
@@ -720,6 +822,132 @@ public static class SnapshotRenderer
                 yield return grand;
             }
         }
+    }
+
+    /// <summary>Laisse l'interface vivre pendant ce temps ; appelle « frame » à chaque image de l'écran.</summary>
+    private static void Live(double milliseconds, Action<double>? frame = null)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var wait = new DispatcherFrame();
+        void Tick(object? sender, EventArgs e) => frame?.Invoke(clock.Elapsed.TotalMilliseconds);
+        if (frame is not null)
+        {
+            CompositionTarget.Rendering += Tick;
+        }
+
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(milliseconds) };
+        timer.Tick += (_, _) => wait.Continue = false;
+        timer.Start();
+        Dispatcher.PushFrame(wait);
+        timer.Stop();
+        CompositionTarget.Rendering -= Tick;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+
+    private static void MeasureFlights(Window window, string directory)
+    {
+        var report = new List<string>();
+        var me = System.Diagnostics.Process.GetCurrentProcess();
+        // En cycles du processeur : le temps donné par Windows ignore les petits travaux calés sur son horloge, comme ceux-ci.
+        QueryProcessCycleTime(me.Handle, out ulong idle);
+        var spin = System.Diagnostics.Stopwatch.StartNew();
+        while (spin.ElapsedMilliseconds < 300)
+        {
+        }
+
+        QueryProcessCycleTime(me.Handle, out ulong busy);
+        double perMillisecond = (busy - idle) / spin.Elapsed.TotalMilliseconds;
+        double Cost(double milliseconds, Action<double>? frame = null)
+        {
+            QueryProcessCycleTime(me.Handle, out ulong before);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Live(milliseconds, frame);
+            QueryProcessCycleTime(me.Handle, out ulong after);
+            return (after - before) / clock.Elapsed.TotalMilliseconds / perMillisecond * 100;
+        }
+
+        double Megabytes()
+        {
+            me.Refresh();
+            return me.PrivateMemorySize64 / 1048576.0;
+        }
+
+        Live(2500);
+        Views.CitadelLife.AlwaysLive = false;
+        CitadelMotion.Pause(true);
+        double still = Cost(5000);
+        CitadelMotion.Pause(false);
+        Views.CitadelLife.AlwaysLive = true;
+        CitadelMotion.Pause(false);
+        // Les premières secondes d'un programme coûtent dix fois plus (code compilé à la volée) : la mesure juste est la dernière ligne.
+        report.Add($"Accueil immobile : {still:F1} % d'un coeur ; garnison animée : {Cost(5000):F1} % ; mémoire {Megabytes():F0} Mo");
+        var closeUp = Descendants(window).OfType<Views.CitadelCloseUp>().First();
+        void Watch(string name, Action start, double milliseconds)
+        {
+            var times = new List<double>();
+            double peak = 0;
+            int missed = Views.CitadelCloseUp.Missed;
+            start();
+            double cost = Cost(milliseconds, t =>
+            {
+                if (times.Count == 0 || t > times[^1])
+                {
+                    times.Add(t);
+                }
+
+                peak = Math.Max(peak, times.Count % 20 == 0 ? Megabytes() : 0);
+            });
+            var gaps = times.Zip(times.Skip(1), (a, b) => b - a).OrderBy(g => g).ToList();
+            report.Add($"{name} : {Views.CitadelCloseUp.Missed - missed} en retard, {times.Count * 1000 / milliseconds:F0} images/s, médiane {gaps[gaps.Count / 2]:F1} ms, 99 % sous {gaps[(int)(gaps.Count * 0.99)]:F1} ms, pire {gaps[^1]:F1} ms, {cost:F0} % d'un coeur, mémoire {peak:F0} Mo");
+        }
+
+        for (int round = 0; round < 2; round++)
+        {
+            Watch($"Vers la forge ({round + 1})", () => closeUp.Open(3), 1700);
+            Live(400);
+            Watch("Vers la poudrière", () => closeUp.Open(4), 2300);
+            Live(400);
+            Watch("Retour", () => closeUp.Back(all: true), 1500);
+            Live(400);
+        }
+
+        closeUp.Open(6);
+        Live(2500);
+        string lives = string.Join(", ", Descendants(window).OfType<Views.CitadelLife>().Select(l => $"{(l.IsVisible ? "visible" : "cachée")}/{(l.IsLive ? "vivante" : "immobile")}"));
+        report.Add($"Devant le donjon ({lives}), garnison animée : {Cost(4000):F1} % d'un coeur ; mémoire {Megabytes():F0} Mo");
+        for (int i = 0; i < 3; i++)
+        {
+            Render(window, Path.Combine(directory, $"vol-donjon-{i}.png"));
+            Live(700);
+        }
+        closeUp.Back(all: true);
+        Live(2000);
+        GC.Collect();
+        report.Add($"De retour sur l'accueil : garnison animée {Cost(4000):F1} % d'un coeur, mémoire {Megabytes():F0} Mo");
+        File.WriteAllLines(Path.Combine(directory, "vol.txt"), report);
+
+        // Quelques instants, figés en image (la capture ralentit le vol : elle ne compte pas dans les mesures).
+        int shot = 0;
+        double next = 0;
+        void Film(string name, Action start)
+        {
+            (shot, next) = (0, 0);
+            start();
+            Live(2300, t =>
+            {
+                if (t >= next && shot < 12)
+                {
+                    next = t + 110;
+                    Render(window, Path.Combine(directory, $"vol-{name}-{shot++:00}.png"));
+                }
+            });
+        }
+
+        Film("aller", () => closeUp.Open(3));
+        Film("retour", () => closeUp.Back(all: true));
+        Live(800);
     }
 
     private static void Pump()

@@ -6,3 +6,5 @@
 *.slnx text eol=crlf
 *.ico binary
 *.png binary
+*.jpg binary
+*.vol binary

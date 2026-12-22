@@ -196,7 +196,8 @@ $lnk = $shell.CreateShortcut($shortcut)
 $lnk.TargetPath = $ui
 $lnk.WorkingDirectory = $InstallDir
 $lnk.Description = 'Rempart - antivirus local et souverain'
-$lnk.IconLocation = "$ui,0"
+$logo = Join-Path $InstallDir 'Rempart-citadelle.ico'
+$lnk.IconLocation = if (Test-Path $logo) { "$logo,0" } else { "$ui,0" }
 $lnk.Save()
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Rempart' -Value "`"$ui`" --tray"
 

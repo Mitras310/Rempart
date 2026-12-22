@@ -116,17 +116,38 @@ public abstract class ShieldBase : IDisposable
         Engine.NotifyStatusChanged();
     }
 
-    public ShieldInfo GetInfo() => new()
+    public ShieldInfo GetInfo()
     {
-        Id = Id,
-        Name = Name,
-        Description = Description,
-        Enabled = Engine.Settings.IsShieldEnabled(Id),
-        Status = Status,
-        StatusText = StatusText,
-        EventsProcessed = EventsProcessed,
-        ThreatsBlocked = ThreatsBlocked
-    };
+        var info = new ShieldInfo
+        {
+            Id = Id,
+            Name = Name,
+            Description = Description,
+            Enabled = Engine.Settings.IsShieldEnabled(Id),
+            Status = Status,
+            StatusText = StatusText,
+            EventsProcessed = EventsProcessed,
+            ThreatsBlocked = ThreatsBlocked
+        };
+        if (_running)
+        {
+            try
+            {
+                AddFacts(info.Facts);
+            }
+            catch (Exception ex)
+            {
+                Log.LogDebug(ex, "Chiffres du bouclier {Shield} indisponibles", Id); // jamais au prix de l'état lui-même
+            }
+        }
+
+        return info;
+    }
+
+    /// <summary>Ce que le bouclier garde en ce moment (leurres, lecteurs, inscriptions…), pour l'interface.</summary>
+    protected virtual void AddFacts(Dictionary<string, long> facts)
+    {
+    }
 
     public void Dispose() => Shutdown();
 }

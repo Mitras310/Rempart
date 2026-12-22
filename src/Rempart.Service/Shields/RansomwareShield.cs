@@ -126,6 +126,8 @@ public sealed class RansomwareShield : ShieldBase
     public override string Name => "Anti-ransomware";
     public override string Description => "Fichiers leurres et analyse comportementale : arrête un chiffrement en cours en quelques fichiers.";
 
+    protected override void AddFacts(Dictionary<string, long> facts) => facts[ShieldFacts.Decoys] = _canariesByDos.Count;
+
     protected override void OnStart()
     {
         _cts = new CancellationTokenSource();

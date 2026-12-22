@@ -40,11 +40,12 @@
         </DataTemplate>
     </UserControl.Resources>
 
+    <Grid>
     <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
             <!-- ============================================== Premier écran : la citadelle, ce qui attend, ce qui s'est passé -->
             <Grid Height="{Binding ViewportHeight, ElementName=Scroller}" MinHeight="720">
-                <views:CitadelScene TopInset="118" BottomInset="220" HeaderRight="{Binding ActualWidth, ElementName=HeaderLine}" />
+                <views:CitadelScene x:Name="Scene" TopInset="118" BottomInset="220" HeaderRight="{Binding ActualWidth, ElementName=HeaderLine}" />
 
                 <DockPanel VerticalAlignment="Top" Margin="32,40,24,0">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,12,0,0">
@@ -194,4 +195,8 @@
             </StackPanel>
         </StackPanel>
     </ScrollViewer>
+
+    <!-- Un bastion vu de près, par-dessus toute la page -->
+    <views:CitadelCloseUp x:Name="CloseUp" />
+    </Grid>
 </UserControl>

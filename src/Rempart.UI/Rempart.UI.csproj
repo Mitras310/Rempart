@@ -15,8 +15,14 @@
 
   <ItemGroup>
     <Resource Include="$(RempartIcon)" Link="Assets\rempart.ico" />
-    <!-- La citadelle, de jour et de nuit : tout va bien (o), attaque (r), à décider (a), éteint (x), et le mur d'enceinte. -->
+    <!-- Le même logo, à côté du programme : les raccourcis le montrent sous ce nom (voir InstalledProduct.LogoFile dans l'installateur). -->
+    <Content Include="$(RempartIcon)" Link="Rempart-citadelle.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- La citadelle, de jour et de nuit : tout va bien (o), attaque (r), à décider (a), éteint (x), survolé (s), et le mur d'enceinte. -->
     <Resource Include="Assets\Citadelle\*.jpg" />
+    <Resource Include="Assets\Citadelle\relief.json" />
+    <!-- Les sept bastions de près et les vols de la caméra : des fichiers posés à côté du programme, lus seulement quand on s'en approche.
+         Dans le programme lui-même, leurs 42 Mo seraient chargés en mémoire à chaque démarrage. -->
+    <Content Include="Assets\Citadelle\Vues\*" Link="Citadelle\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Traductions : le texte français est la clé (voir Infrastructure\Loc.cs) -->

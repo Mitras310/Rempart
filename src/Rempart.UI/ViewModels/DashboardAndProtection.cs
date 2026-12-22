@@ -32,6 +32,7 @@ public sealed class DashboardViewModel : ObservableObject
             new BastionViewModel(5, ShieldIds.Network, "Pare-feu"),
             new BastionViewModel(6, ShieldIds.Persistence, "Démarrage")
         };
+        CloseUp = new CloseUpViewModel(this);
         shell.PropertyChanged += OnShellChanged;
         shell.Shields.CollectionChanged += (_, e) =>
         {
@@ -51,6 +52,9 @@ public sealed class DashboardViewModel : ObservableObject
     public ICommand FullScanCommand { get; }
     public ICommand OpenCommand { get; }
 
+    /// <summary>Le bastion regardé de près, après un clic sur la citadelle.</summary>
+    public CloseUpViewModel CloseUp { get; }
+
     private void OnShellChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
@@ -69,6 +73,13 @@ public sealed class DashboardViewModel : ObservableObject
                 break;
             case nameof(MainViewModel.StateMessage):
                 OnPropertyChanged(nameof(Subtitle));
+                break;
+            case nameof(MainViewModel.CurrentPage):
+                if (Shell.CurrentPage is { } page && page != this)
+                {
+                    CloseUp.Close(); // revenir au tableau de bord, c'est revoir toute la citadelle
+                }
+
                 break;
             case "" or null:
                 UpdateScene();
@@ -107,10 +118,11 @@ public sealed class DashboardViewModel : ObservableObject
 
         bool watchOnly = Shell.IsOnline && Shell.Status.ResponseMode == ResponseMode.AuditOnly;
         Scene = new string(Bastions.Select(b => b.Letter).ToArray()) + (watchOnly ? "-" : "");
+        CloseUp.Refresh();
     }
 
     /// <summary>Bouclier d'une alerte ; à défaut d'indication, d'après sa nature.</summary>
-    private static string ShieldOf(PendingAlert alert) => alert.ShieldId is { Length: > 0 } id && ShieldIds.All.Contains(id) ? id
+    internal static string ShieldOf(PendingAlert alert) => alert.ShieldId is { Length: > 0 } id && ShieldIds.All.Contains(id) ? id
         : alert.Kind == AlertKind.SuspiciousFile ? ShieldIds.FileSystem : ShieldIds.Process;
 
     /// <summary>Seul le mode abaisse la protection : le dire d'un mot, et comment revenir en arrière dans la phrase d'en dessous.</summary>

@@ -20,6 +20,7 @@ public sealed class BastionViewModel : ObservableObject
     private double _left, _top;
     private Geometry? _lead;
     private System.Windows.HorizontalAlignment _align;
+    private bool _hover;
 
     public BastionViewModel(int index, string shieldId, string name)
     {
@@ -51,6 +52,9 @@ public sealed class BastionViewModel : ObservableObject
     /// <summary>« ask » (à décider), « danger » (attaque, panne), « off » (éteint), vide sinon.</summary>
     public string Tone { get => _tone; private set => Set(ref _tone, value); }
     public char Letter => _letter;
+
+    /// <summary>La souris est sur le bastion ou sur son étiquette : les deux répondent ensemble.</summary>
+    public bool Hover { get => _hover; set => Set(ref _hover, value); }
 
     /// <summary>Place de l'étiquette et de son trait de rappel, posées par la vue.</summary>
     public double Left { get => _left; set => Set(ref _left, value); }

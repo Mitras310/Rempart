@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -32,13 +33,85 @@ internal static class WindowsIntegration
             link.SetPath(target);
             link.SetWorkingDirectory(Path.GetDirectoryName(target)!);
             link.SetDescription(description);
-            link.SetIconLocation(target, 0);
+            link.SetIconLocation(LogoOf(target), 0);
             ((IPersistFile)link).Save(path, true);
         }
         finally
         {
             Marshal.FinalReleaseComObject(link);
         }
+    }
+
+    /// <summary>Le fichier du logo posé à côté du programme ; à défaut, le programme lui-même.</summary>
+    public static string LogoOf(string target) =>
+        Path.Combine(Path.GetDirectoryName(target)!, InstalledProduct.LogoFile) is var logo && File.Exists(logo) ? logo : target;
+
+    /// <summary>Raccourcis que l'utilisateur a épinglés à sa barre des tâches.</summary>
+    public static string PinnedFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+
+    /// <summary>
+    /// Donne le logo actuel aux raccourcis de Rempart déjà épinglés (copies faites par Windows le jour où on les a épinglés).
+    /// Les raccourcis des autres programmes sont lus, jamais modifiés.
+    /// </summary>
+    /// <returns>Les raccourcis mis à jour.</returns>
+    public static List<string> RefreshPinned(string folder, string target)
+    {
+        var updated = new List<string>();
+        if (!Directory.Exists(folder))
+        {
+            return updated;
+        }
+
+        string logo = LogoOf(target);
+        foreach (string path in Directory.GetFiles(folder, "*.lnk"))
+        {
+            var link = (Native.IShellLinkW)new Native.ShellLink();
+            try
+            {
+                const int stgmReadWrite = 2;
+                ((IPersistFile)link).Load(path, stgmReadWrite);
+                var text = new StringBuilder(1024);
+                link.GetPath(text, text.Capacity, IntPtr.Zero, 0);
+                if (!string.Equals(text.ToString(), target, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                text.Clear();
+                link.GetIconLocation(text, text.Capacity, out _);
+                if (!string.Equals(text.ToString(), logo, StringComparison.OrdinalIgnoreCase))
+                {
+                    link.SetIconLocation(logo, 0);
+                    ((IPersistFile)link).Save(path, true);
+                }
+
+                updated.Add(path);
+            }
+            catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
+            {
+                // raccourci illisible ou protégé : il garde son ancienne image
+            }
+            finally
+            {
+                Marshal.FinalReleaseComObject(link);
+            }
+        }
+
+        return updated;
+    }
+
+    /// <summary>Dit à Windows que ces fichiers ont changé d'image, puis que les icônes en général sont à relire.</summary>
+    public static void AnnounceLogo(IEnumerable<string> paths)
+    {
+        const int updateItem = 0x2000, associationsChanged = 0x08000000;
+        const uint asPath = 0x0005, flush = 0x1000;
+        foreach (string path in paths.Where(File.Exists))
+        {
+            Native.SHChangeNotify(updateItem, asPath | flush, path, IntPtr.Zero);
+        }
+
+        Native.SHChangeNotify(associationsChanged, flush, IntPtr.Zero, IntPtr.Zero);
     }
 
     // ---------------------------------------------------------------- Icône de notification à l'ouverture de session
@@ -83,7 +156,7 @@ internal static class WindowsIntegration
         key.SetValue("DisplayName", "Rempart");
         key.SetValue("DisplayVersion", version);
         key.SetValue("Publisher", "Rempart");
-        key.SetValue("DisplayIcon", Path.Combine(installDir, "Rempart.exe") + ",0");
+        key.SetValue("DisplayIcon", LogoOf(Path.Combine(installDir, "Rempart.exe")) + ",0");
         key.SetValue("InstallLocation", installDir);
         key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
         key.SetValue("UninstallString", command);

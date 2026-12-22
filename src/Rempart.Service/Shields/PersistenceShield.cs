@@ -174,6 +174,23 @@ public sealed partial class PersistenceShield : ShieldBase
     public override string Name => "Démarrage automatique";
     public override string Description => "Surveille les clés Run, Winlogon, le dossier Démarrage et les autres emplacements de démarrage : annule les inscriptions malveillantes.";
 
+    protected override void AddFacts(Dictionary<string, long> facts)
+    {
+        // Les photographies sont remplacées d'un bloc, jamais modifiées sur place : les lire ici est sans danger.
+        (facts[ShieldFacts.StartupEntries], facts[ShieldFacts.TasksAndServices]) = CountFacts(_snapshot.Values, _deepSnapshot.Values);
+    }
+
+    /// <summary>
+    /// Ce qui se lance vraiment avec Windows (clés Run, dossiers Démarrage), puis les tâches planifiées et les services. Les autres
+    /// emplacements surveillés (Winlogon, menus, bibliothèques…) ne sont pas comptés : la plupart ne lancent rien.
+    /// </summary>
+    private static (long Startup, long TasksAndServices) CountFacts(IReadOnlyCollection<Entry> entries, IReadOnlyCollection<Entry> deep) =>
+        (entries.Count(e => e.Key.StartsWith("FILE|", StringComparison.Ordinal) || e.Location?.Kind == PersistenceKind.CommandList && !string.IsNullOrWhiteSpace(e.Data)),
+         entries.Count(e => e.Task is not null) + deep.Count(e => e.Deep is { Kind: PersistenceKind.Service } && e.ValueName == "ImagePath"));
+
+    /// <summary>Les mêmes chiffres, lus maintenant sur ce PC (audit en ligne de commande).</summary>
+    public static (long Startup, long TasksAndServices) CurrentFacts() => CountFacts(CaptureAll(null).Values, CaptureDeep(null).Values);
+
     protected override void OnStart()
     {
         if (Engine.Etw.IsRunning)

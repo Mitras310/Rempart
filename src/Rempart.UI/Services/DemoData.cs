@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Rempart.Core.Models;
 using Rempart.UI.ViewModels;
 
@@ -76,13 +77,13 @@ public static class DemoData
             },
             Shields = new List<ShieldInfo>
             {
-                Shield(ShieldIds.FileSystem, "Protection des fichiers", "Analyse chaque fichier téléchargé, copié ou créé avant qu'il ne puisse être ouvert.", "Actif — 3 lecteur(s) surveillé(s)", 52_311, 3),
+                Shield(ShieldIds.FileSystem, "Protection des fichiers", "Analyse chaque fichier téléchargé, copié ou créé avant qu'il ne puisse être ouvert.", "Actif — 3 lecteur(s) surveillé(s)", 52_311, 3, (ShieldFacts.Drives, 3)),
                 Shield(ShieldIds.Process, "Contrôle des processus", "Met en pause chaque programme inconnu au lancement, le temps de l'analyser. Bloque injections et usurpations.", "Actif — blocage au lancement (ETW noyau)", 12_890, 2),
-                Shield(ShieldIds.Ransomware, "Anti-ransomware", "Fichiers leurres et analyse comportementale : arrête un chiffrement en cours en quelques fichiers.", "Actif — 6 leurres, comportement noyau surveillé", 418, 1),
+                Shield(ShieldIds.Ransomware, "Anti-ransomware", "Fichiers leurres et analyse comportementale : arrête un chiffrement en cours en quelques fichiers.", "Actif — 6 leurres, comportement noyau surveillé", 418, 1, (ShieldFacts.Decoys, 6)),
                 Shield(ShieldIds.Spyware, "Anti-espion", "Protège mots de passe, cookies, portefeuilles et mémoire de Windows contre les voleurs d'identifiants.", "Actif — identifiants, cookies, portefeuilles et LSASS protégés", 1_204, 1),
                 Shield(ShieldIds.Script, "Protection des scripts", "Analyse en mémoire PowerShell, VBScript, JScript, macros et code .NET : bloque les attaques sans fichier.", "Actif — AMSI et PowerShell analysés en mémoire", 3_021, 0),
-                Shield(ShieldIds.Network, "Pare-feu intelligent", "Surveille chaque connexion, bloque les applications et adresses dangereuses et empêche l'exfiltration.", "Actif — pare-feu WFP, 1 app(s) et 2 IP bloquée(s)", 45_120, 0),
-                Shield(ShieldIds.Persistence, "Démarrage automatique", "Surveille les clés Run, Winlogon, le dossier Démarrage et les autres emplacements de démarrage : annule les inscriptions malveillantes.", "Actif", 214, 0),
+                Shield(ShieldIds.Network, "Pare-feu intelligent", "Surveille chaque connexion, bloque les applications et adresses dangereuses et empêche l'exfiltration.", "Actif — pare-feu WFP, 1 app(s) et 2 IP bloquée(s)", 45_120, 0, (ShieldFacts.BlockedApps, 1), (ShieldFacts.BlockedAddresses, 2)),
+                Shield(ShieldIds.Persistence, "Démarrage automatique", "Surveille les clés Run, Winlogon, le dossier Démarrage et les autres emplacements de démarrage : annule les inscriptions malveillantes.", "Actif", 4, 0, (ShieldFacts.StartupEntries, 14), (ShieldFacts.TasksAndServices, 486)),
             },
             Alerts = new List<PendingAlert>
             {
@@ -193,7 +194,8 @@ public static class DemoData
         });
     }
 
-    private static ShieldInfo Shield(string id, string name, string description, string text, long events, long threats) => new()
+    private static ShieldInfo Shield(string id, string name, string description, string text, long events, long threats,
+        params (string Name, long Value)[] facts) => new()
     {
         Id = id,
         Name = name,
@@ -202,7 +204,8 @@ public static class DemoData
         Status = ShieldStatus.Active,
         StatusText = text,
         EventsProcessed = events,
-        ThreatsBlocked = threats
+        ThreatsBlocked = threats,
+        Facts = facts.ToDictionary(f => f.Name, f => f.Value)
     };
 
     /// <summary>Récit d'un fil d'attaque, composé par le vrai moteur (même format que dans le service).</summary>

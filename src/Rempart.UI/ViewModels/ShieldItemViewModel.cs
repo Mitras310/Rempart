@@ -79,11 +79,15 @@ public sealed class ShieldItemViewModel : ObservableObject
         private set => Set(ref _threats, value);
     }
 
+    /// <summary>Chiffres propres au bouclier (voir <see cref="ShieldFacts"/>) ; vide si le service n'en donne pas.</summary>
+    public System.Collections.Generic.IReadOnlyDictionary<string, long> Facts { get; private set; } = new System.Collections.Generic.Dictionary<string, long>();
+
     public void Update(ShieldInfo info)
     {
         _updating = true;
         try
         {
+            Facts = info.Facts ?? Facts;
             Enabled = info.Enabled;
             Status = info.Status;
             StatusText = info.StatusText;

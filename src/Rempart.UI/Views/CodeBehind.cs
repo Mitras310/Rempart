@@ -4,7 +4,21 @@ namespace Rempart.UI.Views;
 
 public partial class DashboardView : UserControl
 {
-    public DashboardView() => InitializeComponent();
+    public DashboardView()
+    {
+        InitializeComponent();
+        Scene.Approach += CloseUp.Open;
+        CloseUp.HomeFrame = () =>
+        {
+            var frame = Scene.Frame;
+            var origin = Scene.TranslatePoint(new System.Windows.Point(), CloseUp);
+            frame.Translate(origin.X, origin.Y);
+            return frame;
+        };
+        // Cachée derrière la vue rapprochée, la page garde sa place et son défilement, mais n'est plus dessinée.
+        CloseUp.Covering += covering => Scroller.Visibility = covering ? System.Windows.Visibility.Hidden : System.Windows.Visibility.Visible;
+        CloseUp.Returned += Scene.FocusLabel;
+    }
 }
 
 public partial class ProtectionView : UserControl

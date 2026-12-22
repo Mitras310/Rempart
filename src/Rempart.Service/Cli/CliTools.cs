@@ -576,6 +576,8 @@ public static class CliTools
             .Where(c => !(c.Kind == Rempart.Service.Shields.PersistenceKind.SensitiveValue && string.IsNullOrEmpty(c.NewData)))
             .ToList();
         Console.WriteLine($"{entries.Count} inscription(s) de démarrage automatique sur ce PC :");
+        var (startup, tasksAndServices) = Rempart.Service.Shields.PersistenceShield.CurrentFacts();
+        Console.WriteLine($"Dans l'interface : {startup} lancée(s) avec Windows, {tasksAndServices} tâches et services.");
         Console.WriteLine();
         int suspicious = 0, malicious = 0;
         foreach (var change in entries.OrderBy(c => c.Label))

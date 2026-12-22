@@ -194,6 +194,23 @@
 
                         <Border Style="{StaticResource Separator}" Margin="0,20" />
 
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="24,0,0,0">
+                                <RadioButton Style="{StaticResource Segment}" GroupName="CitadelMotion" Content="Animée" Padding="12,7" Margin="0,0,4,0"
+                                             IsChecked="{Binding Motion, Converter={StaticResource EqBool}, ConverterParameter=Animated, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Segment}" GroupName="CitadelMotion" Content="Sans mouvement" Padding="12,7" Margin="0,0,4,0"
+                                             IsChecked="{Binding Motion, Converter={StaticResource EqBool}, ConverterParameter=Still, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Segment}" GroupName="CitadelMotion" Content="Comme Windows" Padding="12,7"
+                                             IsChecked="{Binding Motion, Converter={StaticResource EqBool}, ConverterParameter=Windows, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Animations de la citadelle" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Text="{Binding MotionText}" Style="{StaticResource Body}" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Border Style="{StaticResource Separator}" Margin="0,20" />
+
                         <!-- Couleur d'accent : boutons, sélection, liens. Les couleurs qui ont un sens ne changent pas. -->
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

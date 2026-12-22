@@ -117,7 +117,7 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                     <StackPanel Margin="12,0,12,0">
                             <StackPanel Margin="0,0,0,16">
-                                <RadioButton Style="{StaticResource NavButton}" Tag="&#xE80F;" Content="Tableau de bord"
+                                <RadioButton Style="{StaticResource NavButton}" Tag="&#xE80F;" Content="Tableau de bord" Click="Dashboard_Click"
                                          IsChecked="{Binding CurrentPageKey, Converter={StaticResource EqBool}, ConverterParameter=dashboard, Mode=TwoWay}" />
                             </StackPanel>
                             <StackPanel Margin="0,0,0,16">
@@ -189,10 +189,23 @@
             </DockPanel>
 
             <!-- ======================================================== Boutons de la fenêtre -->
-            <!-- Sur « Menaces bloquées », l'image passe derrière eux : un fond les garde lisibles sur un mur éclairé -->
+            <!-- Sur « Menaces bloquées » et devant un bastion vu de près, l'image passe derrière eux : un fond les garde lisibles sur un mur éclairé -->
             <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top" Width="{Binding ActualWidth, ElementName=CaptionButtons}" Height="{Binding ActualHeight, ElementName=CaptionButtons}"
-                    Background="{DynamicResource Bg0Brush}" CornerRadius="0,0,0,6" Opacity="0.8" IsHitTestVisible="False"
-                    Visibility="{Binding CurrentPageKey, Converter={StaticResource EqVis}, ConverterParameter=threats}" />
+                    Background="{DynamicResource Bg0Brush}" CornerRadius="0,0,0,6" Opacity="0.8" IsHitTestVisible="False">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentPageKey}" Value="threats">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Dashboard.CloseUp.IsOpen}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+            </Border>
             <StackPanel x:Name="CaptionButtons" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
                 <Button Style="{StaticResource TitleBarButton}" Content="&#xE921;" Click="Minimize_Click" ToolTip="Réduire"
                         WindowChrome.IsHitTestVisibleInChrome="True" />

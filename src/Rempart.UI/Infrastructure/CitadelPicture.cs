@@ -10,17 +10,21 @@ using System.Windows.Media.Imaging;
 namespace Rempart.UI.Infrastructure;
 
 /// <summary>
-/// La citadelle de l'accueil. Quatre vues du même modèle existent (Assets\Citadelle) : tout va bien, à décider, attaque, éteint.
+/// La citadelle de l'accueil. Quatre vues du même modèle existent (Assets\Citadelle) : tout va bien, à décider, attaque, éteint
+/// (et une cinquième, plus claire, pour le bastion survolé).
 /// Une vue unique est composée ici en prenant pour chaque bastion celle de son état : la lumière de chaque bastion dit
 /// vraiment ce que fait son bouclier. Le point de vue est celui du rendu, ce qui permet aussi de placer les étiquettes.
 /// </summary>
 public static class CitadelPicture
 {
     /// <summary>Cadre logique des images (elles ont le double de pixels) et pied du donjon dans ce cadre.</summary>
-    public const double FrameWidth = 1200, FrameHeight = 640, CenterX = 600, CenterY = 252;
+    public const double FrameWidth = 1200, FrameHeight = 702, CenterX = 600, CenterY = 372;
 
     /// <summary>États possibles, dans l'ordre des lettres d'une composition : six bastions, puis le donjon.</summary>
-    public const char On = 'o', Ask = 'a', Attack = 'r', Off = 'x';
+    public const char On = 'o', Ask = 'a', Attack = 'r', Off = 'x', Bright = 's';
+
+    /// <summary>Place du donjon dans le cadre : une ellipse, pleine jusqu'à <see cref="KeepCore"/>, fondue ensuite.</summary>
+    public const double KeepY = 346, KeepWidth = 66, KeepHeight = 74, KeepCore = 0.62;
 
     private const int Bastions = 6;
     private const double Distance = 5.9;
@@ -116,8 +120,8 @@ public static class CitadelPicture
                         b += (b2 - b) * other;
                     }
 
-                    double ex = (fx - CenterX) / 46, ey = (fy - 225) / 48;
-                    double keep = 1 - Smooth((Math.Sqrt(ex * ex + ey * ey) - 0.88) / 0.2);
+                    double ex = (fx - CenterX) / KeepWidth, ey = (fy - KeepY) / KeepHeight;
+                    double keep = 1 - Smooth((Math.Sqrt(ex * ex + ey * ey) - KeepCore) / (1 - KeepCore));
                     if (keep > 0)
                     {
                         Split(views[Bastions][at], out double r3, out double g3, out double b3);

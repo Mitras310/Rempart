@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.ServiceProcess;
 using System.Threading;
 
@@ -215,6 +216,18 @@ internal sealed class SetupEngine
         string description = Ui.Loc.Get("shortcut.description");
         WindowsIntegration.SetShortcut(InstalledProduct.StartMenuShortcut, options.StartMenu, ui, description);
         WindowsIntegration.SetShortcut(InstalledProduct.DesktopShortcut, options.Desktop, ui, description);
+        try
+        {
+            // Logo : le raccourci épinglé à la barre des tâches est une copie, que les deux lignes ci-dessus ne changent pas.
+            var pinned = WindowsIntegration.RefreshPinned(WindowsIntegration.PinnedFolder, ui);
+            WindowsIntegration.AnnounceLogo(pinned.Concat(new[] { InstalledProduct.StartMenuShortcut, InstalledProduct.DesktopShortcut, ui }));
+            _log.Info($"Logo : {pinned.Count} raccourci(s) épinglé(s) à jour, Windows prévenu.");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Logo des raccourcis non rafraîchi : {ex.Message}"); // affaire d'apparence : jamais un échec d'installation
+        }
+
         WindowsIntegration.SetTrayAtLogon(options.TrayAtLogon, ui);
         WindowsIntegration.WriteUninstallEntry(InstalledProduct.InstallDir, version, size);
         WindowsIntegration.SetDefaultLanguage(Ui.Loc.Language);

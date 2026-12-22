@@ -107,6 +107,26 @@ public sealed class AppearanceViewModel : ObservableObject
         }
     }
 
+    /// <summary>Animations de la citadelle : toujours, jamais, ou comme dans le reste de Windows.</summary>
+    public CitadelMotionMode Motion
+    {
+        get => CitadelMotion.Mode;
+        set
+        {
+            CitadelMotion.Mode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(MotionText));
+        }
+    }
+
+    public string MotionText => Loc.T(Motion switch
+    {
+        CitadelMotionMode.Still => "La citadelle ne bouge pas. Un clic sur un bastion change de vue d'un coup.",
+        CitadelMotionMode.Windows when System.Windows.SystemParameters.ClientAreaAnimation => "Comme dans Windows : les animations y sont activées.",
+        CitadelMotionMode.Windows => "Comme dans Windows : les animations y sont coupées, la citadelle ne bouge donc pas.",
+        _ => "La caméra vole jusqu'aux bastions et la garnison fait sa ronde. Tout s'arrête quand la fenêtre n'est pas au premier plan."
+    });
+
     public string ModeText
     {
         get

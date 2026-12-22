@@ -99,6 +99,16 @@ public sealed class ShieldInfo
     public string StatusText { get; set; } = "";
     public long EventsProcessed { get; set; }
     public long ThreatsBlocked { get; set; }
+
+    /// <summary>Ce que ce bouclier garde en ce moment (voir <see cref="ShieldFacts"/>) : montré quand on s'approche de son bastion.</summary>
+    public Dictionary<string, long> Facts { get; set; } = new();
+}
+
+/// <summary>Chiffres propres à un bouclier.</summary>
+public static class ShieldFacts
+{
+    public const string Drives = "drives", Decoys = "decoys", BlockedApps = "blockedApps", BlockedAddresses = "blockedAddresses",
+        StartupEntries = "startupEntries", TasksAndServices = "tasksAndServices";
 }
 
 public sealed class Statistics

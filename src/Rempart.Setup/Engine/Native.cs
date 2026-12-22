@@ -132,6 +132,12 @@ internal static class Native
     public static extern bool SetForegroundWindow(IntPtr hwnd);
 
     // ---------------------------------------------------------------- Raccourcis (.lnk)
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern void SHChangeNotify(int change, uint flags, string item, IntPtr other);
+
+    [DllImport("shell32.dll")]
+    public static extern void SHChangeNotify(int change, uint flags, IntPtr item, IntPtr other);
+
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
     public class ShellLink
     {

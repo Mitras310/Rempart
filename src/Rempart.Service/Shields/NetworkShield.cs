@@ -41,6 +41,15 @@ public sealed class NetworkShield : ShieldBase
     public override string Name => "Pare-feu intelligent";
     public override string Description => "Surveille chaque connexion, bloque les applications et adresses dangereuses et empêche l'exfiltration.";
 
+    protected override void AddFacts(Dictionary<string, long> facts)
+    {
+        if (_firewall.IsAvailable)
+        {
+            facts[ShieldFacts.BlockedApps] = _firewall.BlockedApps.Count;
+            facts[ShieldFacts.BlockedAddresses] = _firewall.BlockedIps.Count;
+        }
+    }
+
     public bool FirewallAvailable => _firewall.IsAvailable;
     public string FirewallStatus => _firewall.Status;
 

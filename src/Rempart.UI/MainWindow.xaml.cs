@@ -128,6 +128,9 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>« Tableau de bord » montre toujours toute la citadelle, même si un bastion est ouvert de près.</summary>
+    private void Dashboard_Click(object sender, RoutedEventArgs e) => (DataContext as ViewModels.MainViewModel)?.Dashboard.CloseUp.RequestLeave();
+
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private void Maximize_Click(object sender, RoutedEventArgs e) =>

@@ -50,6 +50,12 @@ internal sealed class InstalledProduct
     public static string ServiceExe => Path.Combine(InstallDir, "Rempart.Service.exe");
     public static string UiExe => Path.Combine(InstallDir, "Rempart.exe");
 
+    /// <summary>
+    /// Le logo, dans un fichier à lui. Windows garde en mémoire l'icône d'un programme sous son chemin : « Rempart.exe » déjà épinglé
+    /// à la barre des tâches gardait l'ancien logo après une mise à jour. Le prochain changement de logo changera donc ce nom.
+    /// </summary>
+    public const string LogoFile = "Rempart-citadelle.ico";
+
     public bool FilesPresent { get; private set; }
     public bool ServicePresent { get; private set; }
     public bool ServiceRunning { get; private set; }

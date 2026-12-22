@@ -32,6 +32,7 @@ internal static class SelfTest
             Section("Textes", Texts);
             Section("Ligne de commande", Arguments);
             Section("État installé", States);
+            Section("Logo des raccourcis", () => Logo(work));
             Section("Service verrouillé", LockedService);
             Section("Paquet embarqué", Embedded);
         }
@@ -63,6 +64,45 @@ internal static class SelfTest
         }
 
         return _failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>Raccourcis épinglés : ceux de Rempart prennent le nouveau logo, les autres ne bougent pas.</summary>
+    private static void Logo(string work)
+    {
+        string product = Path.Combine(work, "produit"), pinned = Path.Combine(work, "epingles");
+        Directory.CreateDirectory(product);
+        Directory.CreateDirectory(pinned);
+        string target = Path.Combine(product, "Rempart.exe"), other = Path.Combine(product, "Autre.exe"), logo = Path.Combine(product, InstalledProduct.LogoFile);
+        Check(WindowsIntegration.LogoOf(target) == target, "sans fichier de logo : l'icône du programme");
+        string mine = Path.Combine(pinned, "Rempart.lnk"), foreign = Path.Combine(pinned, "Autre.lnk");
+        WindowsIntegration.SetShortcut(mine, true, target, "essai");
+        WindowsIntegration.SetShortcut(foreign, true, other, "essai");
+        Check(IconOf(mine) == target, "raccourci créé avec l'icône du programme");
+        File.WriteAllText(logo, "logo");
+        byte[] before = File.ReadAllBytes(foreign);
+        var updated = WindowsIntegration.RefreshPinned(pinned, target);
+        Check(updated.Count == 1 && updated[0] == mine, "le raccourci de Rempart est le seul mis à jour");
+        Check(IconOf(mine) == logo, "il montre le fichier du logo");
+        Check(before.SequenceEqual(File.ReadAllBytes(foreign)), "l'autre raccourci est intact");
+        WindowsIntegration.SetShortcut(mine, true, target, "essai");
+        Check(IconOf(mine) == logo, "un nouveau raccourci montre le fichier du logo");
+        Check(WindowsIntegration.RefreshPinned(Path.Combine(work, "absent"), target).Count == 0, "dossier absent : rien à faire");
+    }
+
+    private static string IconOf(string shortcut)
+    {
+        var link = (Native.IShellLinkW)new Native.ShellLink();
+        try
+        {
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(shortcut, 0);
+            var text = new StringBuilder(1024);
+            link.GetIconLocation(text, text.Capacity, out _);
+            return text.ToString();
+        }
+        finally
+        {
+            System.Runtime.InteropServices.Marshal.FinalReleaseComObject(link);
+        }
     }
 
     private static void Section(string name, Action body)
