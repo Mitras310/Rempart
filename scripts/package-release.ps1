@@ -92,6 +92,12 @@ if ($SelfTest) {
     Write-Host "==> Auto-test du moteur" -ForegroundColor Cyan
     & $service --selftest
     if ($LASTEXITCODE -ne 0) { throw "Auto-test en echec" }
+    if (Test-Path (Join-Path $sigCache 'signature-base.rybin')) {
+        # Deuxieme passage sans les regles publiques, comme sur une machine neuve (GitHub) : un test ne doit pas dependre d'elles.
+        Write-Host "==> Auto-test du moteur, sans les regles publiques" -ForegroundColor Cyan
+        & $service --selftest --no-yara
+        if ($LASTEXITCODE -ne 0) { throw "Auto-test en echec sans les regles publiques" }
+    }
     $code = Invoke-RempartTool (Join-Path $out 'Rempart.Setup.exe') @('--selftest') 120
     if ($code -ne 0) { throw "Auto-test de Rempart.Setup.exe en echec (rapport : $env:TEMP\Rempart-Setup-selftest.txt)" }
 }
