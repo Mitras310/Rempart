@@ -30,6 +30,31 @@ public static partial class CommandLineAnalyzer
         @"\b(?:npx|bunx|uvx|pipx|npm(?:\.cmd)?\s+(?:i|install|exec)|pnpm\s+(?:dlx|add)|yarn\s+(?:dlx|add)|pip3?(?:\.exe)?\s+install|(?:deno|bun)(?:\.exe)?\s+(?:run|x|install|eval)?)\b[^|&\r\n]{0,200}?https?://(?<host>\d{1,3}(?:\.\d{1,3}){3})(?=[:/\s""]|$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
+    /// <summary>Chiffrement de Windows lancé ou verrouillé par un script.</summary>
+    private static readonly Regex DiskLock = new(
+        U(@"\b(?:(?<on>enable-bit{~}locker\b(?=[^|;\r\n]{0,300}-(?:password|skiphard|pw)))|remove-bit{~}lockerkeyprotector\b)"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    /// <summary>Règle de Windows déposée à la main : elle s'applique au prochain démarrage et peut interdire tout antivirus.</summary>
+    private static readonly Regex CodePolicy = new(
+        U(@"(?:\b(?:copy|xcopy|robocopy|move|cp|mv|copy-item|move-item|cpi|mi)\b|>)[^|&;\r\n]{0,400}\\code{~}integrity\\(?:si{~}policy\.p7b|ci{~}policies)"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    /// <summary>Annuaire de Windows modifié par une commande.</summary>
+    private static readonly Regex HostsEdit = new(
+        U(@"(?:>>?\s*""?|\b(?:add-content|set-content|out-file|ac|sc)\b[^|;&\r\n]{0,200}?)[^\s""|&]{0,80}\\drivers\\etc\\ho{~}sts\b"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    /// <summary>Compte caché de l'écran de connexion.</summary>
+    private static readonly Regex HiddenAccount = new(
+        U(@"special{~}accounts\\user{~}list\b(?=.{0,200}(?:/d\s+""?(?:0x)?0\b|-value\s+0\b))"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    /// <summary>Extension imposée au navigateur, avec l'adresse d'où elle vient.</summary>
+    private static readonly Regex ForcedExtension = new(
+        U(@"extensioninstall{~}forcelist\b.{0,200}?;\s*(?<site>https?://[^\s""'/]+)"),
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
     /// <param name="shell">La commande est celle d'un terminal Windows (un texte cité par un autre programme n'est pas exécuté).</param>
     internal static IEnumerable<ThreatFinding> Chains(string cmd, bool shell)
     {
@@ -68,6 +93,40 @@ public static partial class CommandLineAnalyzer
             }
         }
 
+        if (shell && Safe(DiskLock, cmd) is { } locked)
+        {
+            yield return new ThreatFinding("CMD.DISKLOCK", "Rempart:Ransom/DiskLock", ThreatCategory.Ransomware, locked.Groups["on"].Success ? 60 : 65,
+                locked.Groups["on"].Success ? "Un script chiffre un disque entier avec BitLocker : certains rançongiciels font ainsi, sans aucun virus."
+                                            : "Un script retire les clés qui permettent d'ouvrir un disque chiffré : sans elles, les fichiers sont perdus.");
+        }
+
+        if (shell && Safe(CodePolicy, cmd) is not null)
+        {
+            yield return new ThreatFinding("CMD.CODEPOLICY", "Rempart:Evasion/CodePolicy", ThreatCategory.Evasion, 80,
+                "Une règle de Windows est déposée à la main dans le dossier qui décide quels programmes ont le droit de se lancer : elle peut interdire l'antivirus au prochain démarrage.");
+        }
+
+        if (shell && Safe(HostsEdit, cmd) is not null)
+        {
+            bool security = Util.HostsGuard.SecuritySites.Any(s => cmd.Contains(s, StringComparison.OrdinalIgnoreCase));
+            yield return new ThreatFinding("CMD.HOSTS", "Rempart:Network/HostsHijack", ThreatCategory.Trojan, security ? 85 : 30,
+                security ? "La commande coupe l'accès à un site de sécurité en modifiant l'annuaire de Windows (fichier hosts)."
+                         : "La commande modifie l'annuaire de Windows (fichier hosts), qui dit où mène chaque site.");
+        }
+
+        if (Safe(HiddenAccount, cmd) is not null)
+        {
+            yield return new ThreatFinding("CMD.HIDDENACCOUNT", "Rempart:Backdoor/HiddenAccount", ThreatCategory.Backdoor, 75,
+                "Un compte Windows est caché de l'écran de connexion : une porte d'entrée que personne ne voit.");
+        }
+
+        if (Safe(ForcedExtension, cmd) is { } forced && Uri.TryCreate(forced.Groups["site"].Value, UriKind.Absolute, out var shop))
+        {
+            bool store = shop.Host.EndsWith(".google.com", StringComparison.OrdinalIgnoreCase) || shop.Host.EndsWith(".microsoft.com", StringComparison.OrdinalIgnoreCase);
+            yield return new ThreatFinding("CMD.FORCEDEXT", "Rempart:Spyware/ForcedExtension", ThreatCategory.Spyware, store ? 55 : 80,
+                $"Une extension est imposée au navigateur, sans que l'utilisateur puisse la retirer (elle vient de « {Shown(shop.Host)} »).");
+        }
+
         if (Safe(PackageFromAddress, cmd) is { } package && IsPublicAddress(package.Groups["host"].Value))
         {
             yield return new ThreatFinding("CMD.PACKAGEIP", "Rempart:Trojan/PackageFromAddress", ThreatCategory.Trojan, 65,
@@ -94,7 +153,7 @@ public static partial class CommandLineAnalyzer
         : Uri.TryCreate(site, UriKind.Absolute, out var uri) ? uri.Host : null;
 
     /// <summary>Adresse chiffrée d'Internet (ni ce PC, ni le réseau de la maison ou du bureau).</summary>
-    private static bool IsPublicAddress(string host)
+    internal static bool IsPublicAddress(string host)
     {
         if (!IPAddress.TryParse(host, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
         {

@@ -15,13 +15,16 @@ namespace Rempart.Service.Shields;
 /// • l'écran de connexion (T1546.008) : ses outils d'accessibilité se lancent avec tous les droits, avant tout mot de passe. Remplacer l'un
 ///   d'eux par une invite de commandes ouvre le PC à qui s'assoit devant, ou au Bureau à distance ;
 /// • l'accès à Internet (T1090, T1557) : un « proxy » imposé fait passer tout ce que l'utilisateur lit par l'ordinateur d'un autre ;
+/// • l'annuaire de Windows (fichier « hosts », T1562, T1565) : une ligne suffit pour couper un antivirus de ses mises à jour, ou pour qu'un
+///   site connu mène à sa copie ;
 /// • les autorités de confiance (T1553.004) : une autorité ajoutée permet de lire les pages chiffrées et de signer des virus.
-/// Un logiciel honnête peut toucher aux deux dernières : Rempart prévient, il n'annule rien.
+/// Un logiciel honnête peut toucher aux trois dernières : Rempart prévient, il n'annule rien.
 /// </summary>
 public sealed partial class PersistenceShield
 {
     private const string LoginDoorThreat = "Rempart:Backdoor/LoginScreen";
     private const string ProxyThreat = "Rempart:Network/ProxyHijack";
+    private const string HostsThreat = "Rempart:Network/HostsHijack";
     private const string AuthorityThreat = "Rempart:Trojan/FakeAuthority";
     private const string InternetSettings = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
     private static readonly string RootAuthorities = Unmask(@"Software\Microsoft\System{~}Certificates\Root\Certificates");
@@ -38,6 +41,8 @@ public sealed partial class PersistenceShield
     private readonly Dictionary<string, FileStamp> _doors = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _authorities = new(StringComparer.OrdinalIgnoreCase);
     private bool _authoritiesReady;
+    private FileStamp _hosts;
+    private HashSet<string> _hijacks = new(StringComparer.OrdinalIgnoreCase);
 
     private void PollDoors()
     {
@@ -45,6 +50,7 @@ public sealed partial class PersistenceShield
         {
             PollLoginTools();
             PollAuthorities();
+            PollHosts();
         }
         catch (Exception ex)
         {
@@ -106,6 +112,35 @@ public sealed partial class PersistenceShield
         {
             return null;
         }
+    }
+
+    /// <summary>Annuaire de Windows : lu seulement quand il change, quel que soit le programme qui l'a écrit.</summary>
+    private void PollHosts()
+    {
+        string path = HostsGuard.DefaultPath;
+        if (!FileStamp.TryGet(path, out var stamp) || stamp == _hosts || new FileInfo(path).Length > 32 << 20)
+        {
+            return;
+        }
+
+        var wanted = Engine.Network.Firewall.Config.BlockedSites; // coupés par l'utilisateur lui-même, dans Rempart
+        var found = HostsGuard.Hijacks(File.ReadAllText(path)).Where(h => !wanted.Any(w => h.Site.Equals(w, StringComparison.OrdinalIgnoreCase) || h.Site.Equals("www." + w, StringComparison.OrdinalIgnoreCase))).ToList();
+        _hosts = stamp;
+        var fresh = found.Where(h => !_hijacks.Contains(h.Site + "|" + h.Address)).ToList();
+        _hijacks = found.Select(h => h.Site + "|" + h.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (fresh.Count == 0)
+        {
+            return;
+        }
+
+        CountEvent();
+        string sites = string.Join(", ", fresh.Select(h => h.Site).Distinct().Take(5)) + (fresh.Count > 5 ? "…" : "");
+        bool security = fresh.Any(h => h.Security);
+        string title = security ? $"Site de sécurité coupé sur ce PC : {sites}" : $"Site connu détourné sur ce PC : {sites}";
+        string detail = $"Une ligne du fichier « hosts » de Windows envoie ce site à l'adresse {fresh[0].Address}. " +
+                        (security ? "Un virus fait cela pour priver un antivirus de ses mises à jour." : "Ce que vous y tapez (mot de passe, carte) pourrait aller à un inconnu.") +
+                        $" Si ce n'est pas vous, retirez cette ligne du fichier {path} et lancez une analyse complète.";
+        Notify(title, detail, path, null, false, HostsThreat, 75);
     }
 
     private void PollAuthorities()

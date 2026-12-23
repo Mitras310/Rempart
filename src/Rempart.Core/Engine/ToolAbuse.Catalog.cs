@@ -317,14 +317,15 @@ public static partial class ToolAbuse
         "explorer", "conhost", "openconsole", "wsl", "bash", "code", "code-insiders", "code-tunnel", "mmc", "hh", "winget", "update", "squirrel", "outlook", "onenote"
     };
 
-    public static bool IsHeldTool(string imagePath) => ToolName(imagePath) is var n && (Tools.ContainsKey(n) || Catalog.ContainsKey(n) && !NotHeld.Contains(n));
+    public static bool IsHeldTool(string imagePath) => ToolName(imagePath) is var n && (Tools.ContainsKey(n) || Known(n) && !NotHeld.Contains(n));
 
     /// <summary>Jugement complet d'un outil : la règle principale et celle du catalogue, la plus sévère l'emporte.</summary>
     private static ToolHit? Judge(string name, Ctx ctx)
     {
         var first = Tools.TryGetValue(name, out var rule) ? rule(ctx) : null;
         var second = Catalog.TryGetValue(name, out var more) ? more(ctx) : null;
-        return second is null || first is not null && first.Score >= second.Score ? first : second;
+        var third = Impact.TryGetValue(name, out var last) ? last(ctx) : null;
+        return new[] { first, second, third }.MaxBy(h => h?.Score ?? -1);
     }
 
     // ------------------------------------------------------------------ Détail

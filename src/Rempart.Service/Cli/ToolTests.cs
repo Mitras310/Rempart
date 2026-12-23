@@ -230,6 +230,7 @@ internal static class ToolTests
         string share = S(@"\\127.0.0.1\", "c$");
 
         Catalog(engine, truth, Blocked, Noted, Legit);
+        ImpactTests.Run(truth, Blocked, Suspicious, Noted, Legit);
         Blocked("certutil (téléchargement)", Sys + "certutil.exe", S("certutil.exe -url", "cache -f ", web, "a.txt a.txt"), cmd);
         Blocked("certutil (variante -verifyctl)", Sys + "certutil.exe", S("certutil -verify", "ctl -split -f ", web, "a.txt"), cmd);
         Blocked("bitsadmin", Sys + "bitsadmin.exe", S("bitsadmin /trans", "fer n /priority foreground ", web, "a.txt C:\\Temp\\a.txt"), cmd);

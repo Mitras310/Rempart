@@ -950,7 +950,7 @@ public static partial class ToolAbuse
             }
         }
 
-        if (Tools.ContainsKey(name) || Catalog.ContainsKey(name))
+        if (Known(name))
         {
             if (Judge(name, ctx) is { } hit)
             {
@@ -963,6 +963,12 @@ public static partial class ToolAbuse
         if (SecurityKiller(name, ctx) is { } killer)
         {
             hits.Add(killer);
+            return hits;
+        }
+
+        if (Disguised(imagePath, name, ctx) is { } disguised)
+        {
+            hits.Add(disguised);
             return hits;
         }
 
@@ -1114,7 +1120,7 @@ public static partial class ToolAbuse
             for (int i = 0; i < tokens.Count; i++)
             {
                 string tool = ToolName(tokens[i].TrimStart('@', '(', '&'));
-                if (tool.Length < 2 || !Tools.ContainsKey(tool) && !Catalog.ContainsKey(tool) || verb is "echo" or "rem" or "where" or "help")
+                if (tool.Length < 2 || !Known(tool) || verb is "echo" or "rem" or "where" or "help")
                 {
                     continue;
                 }
@@ -1338,6 +1344,8 @@ public static partial class ToolAbuse
 
     private static ThreatCategory CategoryOf(string id) =>
         id.StartsWith("Persistence.", StringComparison.Ordinal) ? ThreatCategory.Persistence
+        : id.StartsWith("Ransom.", StringComparison.Ordinal) ? ThreatCategory.Ransomware
+        : id.StartsWith("Evasion.", StringComparison.Ordinal) ? ThreatCategory.Evasion
         : id.StartsWith("Security.", StringComparison.Ordinal) || id.StartsWith("Boot.", StringComparison.Ordinal) || id.Contains("Proxy", StringComparison.Ordinal) ||
           id.Contains("Disguised", StringComparison.Ordinal) ? ThreatCategory.Evasion
         // Outil de Windows qui exécute une bibliothèque désignée (exécution par procuration) : pas un téléchargeur.

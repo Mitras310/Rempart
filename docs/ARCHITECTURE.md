@@ -359,6 +359,12 @@ détection n'en dépend jamais.
     secret propre au PC. Le code étant public, un rançongiciel pouvait éviter les premiers par leur nom. Un document de l'utilisateur
     qui porterait ce nom n'est jamais touché.
   * *Exclusion par le nom seul* : ne vaut que pour un programme signé ou installé dans un dossier protégé.
+  * *Windows retourné contre l'utilisateur* (`ToolAbuse.Impact.cs`, `CommandLineAnalyzer.Chains.cs`) : disque verrouillé par BitLocker
+    depuis une commande, machine virtuelle cachée sous un autre nom, règle de Windows (WDAC) ou pare-feu qui interdit l'antivirus,
+    service rendu invisible, droits ouverts à tous, fichier « .rdp » reçu qui donne les disques, administrateur ou compte caché créé
+    par une commande, extension imposée au navigateur, rclone ou cloudflared renommés. Sur 40 commandes d'essai tirées des analyses
+    de 2024 à 2026, 29 n'étaient pas remarquées avant, 5 après (dont 3 vues par la surveillance du registre).
+  * *Annuaire de Windows* (`HostsGuard`) : site de sécurité coupé, ou site connu envoyé à une adresse d'Internet. Alerte seulement.
   * *Assistants de programmation* (`PersistenceShield.Assistants.cs`) : commandes ajoutées aux réglages de Claude, Cursor, Gemini,
     Copilot, Windsurf ou VS Code (vers des paquets de 2025-2026), jugées comme un démarrage automatique. Alerte seulement ; les
     réglages rangés dans un projet ne sont pas lus, leur commande est jugée quand elle se lance.
