@@ -1,4 +1,5 @@
 using System.Text;
+using Rempart.Core.Models;
 
 namespace Rempart.Core.Engine;
 
@@ -34,8 +35,18 @@ public static class EstablishedPublishers
         "The Wireshark Foundation", "Tor Project, Inc.", "The Tor Project, Inc.", "Trend Micro, Inc.", "Ubisoft Entertainment", "UBISOFT ENTERTAINMENT INC.", "Unity Technologies ApS",
         "Unity Technologies SF", "Valve", "Valve Corp.", "Valve Corporation", "Verisign, Inc.", "VideoLAN", "VMware, Inc.", "voidtools", "voidtools PTY LTD", "Wacom Co., Ltd.",
         "WARGAMING.NET LIMITED", "Western Digital Technologies, Inc.", "WhatsApp LLC", "win.rar GmbH", "WireGuard LLC", "Wizards of the Coast LLC", "XSplit", "Yubico AB",
-        "Zoom Communications, Inc.", "Zoom Video Communications, Inc.", ".NET Foundation"
+        "Zoom Communications, Inc.", "Zoom Video Communications, Inc.", ".NET Foundation",
+        "Vivaldi Technologies AS", "YANDEX LLC", "Duck Duck Go, Inc.", "Signal Messenger, LLC", "Overwolf Ltd", "Postman, Inc.", "Grammarly, Inc.", "Dynalist Inc.",
+        "Plex, Inc.", "Acronis International GmbH", "Mullvad VPN AB", "Exodus Movement, Inc.", "Ledger SAS", "TeamSpeak Systems GmbH", "TIDAL Music AS", "Binance Holdings Limited"
     }.Select(Key), StringComparer.Ordinal);
+
+    /// <summary>
+    /// Signature qui ne prouve pas grand-chose : éditeur que presque personne ne connaît, programme rangé dans un dossier de l'utilisateur et
+    /// pas encore habituel sur ce PC. Un certificat se vole, ou s'achète au nom d'une société écran : un tel programme n'est pas suspect pour
+    /// autant, mais ce qu'il fait est surveillé comme pour un programme sans signature.
+    /// </summary>
+    public static bool IsUnproven(TrustLevel level, string? signer, string path, bool habitual) =>
+        level == TrustLevel.Signed && !habitual && !Contains(signer) && ScanEngine.GetLocationTrust(path) == ScanEngine.LocationTrust.None;
 
     public static bool Contains(string? signer) =>
         signer is { Length: > 0 } && (Names.Contains(Key(signer)) || signer.EndsWith("(.NET Foundation)", StringComparison.Ordinal));

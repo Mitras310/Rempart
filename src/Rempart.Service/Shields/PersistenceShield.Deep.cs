@@ -41,7 +41,13 @@ public sealed partial class PersistenceShield
         {
             try
             {
-                _deepSnapshot = AdoptReference(CaptureDeep(m => Log.LogDebug("{Message}", m)), "deep");
+                var deep = AdoptReference(CaptureDeep(m => Log.LogDebug("{Message}", m)), "deep");
+                foreach (var (key, entry) in AdoptHidden(CaptureHidden(m => Log.LogDebug("{Message}", m))))
+                {
+                    deep[key] = entry;
+                }
+
+                _deepSnapshot = deep;
                 _deepReady = true;
                 SaveReference();
                 _deepTimer = new Timer(_ => PollDeep(), null, DeepMilliseconds, DeepMilliseconds);
@@ -77,6 +83,13 @@ public sealed partial class PersistenceShield
         try
         {
             var current = CaptureDeep(m => Log.LogDebug("{Message}", m));
+            var hidden = CaptureHidden(m => Log.LogDebug("{Message}", m));
+            _hiddenKeys = hidden.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, entry) in hidden)
+            {
+                current[key] = entry;
+            }
+
             var next = new Dictionary<string, Entry>(current, StringComparer.OrdinalIgnoreCase);
             bool changed = current.Count != _deepSnapshot.Count;
             foreach (var (key, entry) in current)
@@ -88,7 +101,9 @@ public sealed partial class PersistenceShield
                 }
 
                 changed = true;
-                if (Judge(entry, previous))
+                bool reverted = Judge(entry, previous);
+                DoubtSignatures(entry);
+                if (reverted)
                 {
                     if (entry.Deep?.Service is not null && previous is null)
                     {
@@ -178,6 +193,18 @@ public sealed partial class PersistenceShield
         return adopted;
     }
 
+    private static bool HasReference(string part)
+    {
+        try
+        {
+            return File.Exists(ReferencePath) && JsonFileStore.Load<ReferenceFile>(ReferencePath).Parts.TryGetValue(part, out var known) && known.Count > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void SaveReference()
     {
         if (!_deepReady || !Engine.Elevated)
@@ -194,7 +221,8 @@ public sealed partial class PersistenceShield
                     Parts = new Dictionary<string, Dictionary<string, string>>
                     {
                         ["base"] = _snapshot.Where(p => p.Value.Data.Length > 0).ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data)),
-                        ["deep"] = _deepSnapshot.ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data))
+                        ["deep"] = _deepSnapshot.Where(p => !_hiddenKeys.Contains(p.Key)).ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data)),
+                        ["hidden"] = _deepSnapshot.Where(p => _hiddenKeys.Contains(p.Key)).ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data))
                     }
                 });
             }

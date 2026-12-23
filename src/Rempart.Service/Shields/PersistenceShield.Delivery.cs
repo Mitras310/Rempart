@@ -74,7 +74,7 @@ public sealed partial class PersistenceShield
         {
             string? file = OwnRuntime(verdict.Exe, command, p => FileVersionInfo.GetVersionInfo(p).OriginalFilename) is { } own ? own.Script ?? own.Interpreter
                 : IsLoneScript(verdict.Target) ? verdict.Target : null;
-            return file is not null && now - File.GetCreationTimeUtc(file) <= RegisteredAtOnce;
+            return file is not null && now - Rempart.Core.Util.Arrival.Utc(file) <= RegisteredAtOnce;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -115,7 +115,7 @@ public sealed partial class PersistenceShield
             }
 
             return verdict.Target is { } script && IsLoneScript(script) && !exclusions.IsExcluded(script) &&
-                   now - File.GetCreationTimeUtc(script) <= RegisteredAtOnce && DeliveredBy([script], launches, now) is { } from
+                   now - Rempart.Core.Util.Arrival.Utc(script) <= RegisteredAtOnce && DeliveredBy([script], launches, now) is { } from
                 ? new Delivery(null, script, $"script arrivé juste après le lancement de « {from} », un programme venu d'Internet")
                 : null;
         }
@@ -181,7 +181,7 @@ public sealed partial class PersistenceShield
     /// <summary>Nom du dernier programme venu d'Internet lancé juste avant la naissance de ces fichiers (tous nés après lui), ou null.</summary>
     internal static string? DeliveredBy(IReadOnlyList<string> files, IEnumerable<InternetLaunch> launches, DateTime now)
     {
-        var births = files.Select(File.GetCreationTimeUtc).ToList();
+        var births = files.Select(Rempart.Core.Util.Arrival.Utc).ToList();
         var oldest = births.Min();
         if (now - oldest > DeliveryWindow)
         {

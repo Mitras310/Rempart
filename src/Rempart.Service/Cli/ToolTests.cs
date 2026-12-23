@@ -479,6 +479,17 @@ internal static class ToolTests
         Legit(Sys + "Robocopy.exe", @"robocopy C:\Projet \\NAS\Sauvegardes /MIR", cmd);
         Legit(Sys + "sc.exe", "sc query Rempart", cmd);
         Noted("arrêt d'un service", Sys + "sc.exe", "sc stop Spooler", cmd);
+
+        // « EDR killers » (ESET et Red Canary 2026) : tous les antivirus sont visés, pas seulement celui de Windows.
+        Suspicious("arrêt d'un autre antivirus (taskkill)", Sys + "taskkill.exe", S("taskkill /f /im ek", "rn.exe"), cmd);
+        Suspicious("arrêt d'un autre antivirus (sc)", Sys + "sc.exe", S("sc config MBAMSer", "vice start= disabled"), cmd);
+        Suspicious("arrêt d'un autre antivirus (net)", Sys + "net.exe", S("net stop \"avast! ", "Antivirus\""), cmd);
+        Suspicious("désinstallation d'un antivirus par WMI", Sys + @"wbem\WMIC.exe", S("wmic product where \"name like '%Kasp", "ersky%'\" call uninstall /nointeractive"), cmd);
+        Blocked("plusieurs antivirus arrêtés d'un coup", Sys + "taskkill.exe", S("taskkill /f /im ek", "rn.exe /im avp", ".exe /im mbamser", "vice.exe"), cmd);
+        Blocked("outil fait pour aveugler un antivirus", S(@"C:\Users\Bob\Downloads\EDRSil", "encer.exe"), S("EDRSil", "encer.exe blockedr"), cmd);
+        Suspicious("anti-rootkit lancé par une commande", S(@"C:\Temp\PCHun", "ter64.exe"), S("PCHun", "ter64.exe"), cmd);
+        Noted("anti-rootkit ouvert à la main", S(@"C:\Outils\gm", "er.exe"), S("gm", "er.exe"), @"C:\Windows\explorer.exe");
+        Legit(Sys + "taskkill.exe", "taskkill /f /im steam.exe /im discord.exe", cmd);
         Noted("arrêt forcé du spouleur d'impression", Sys + "taskkill.exe", "taskkill /f /im spoolsv.exe", cmd);
         Legit(Sys + "net.exe", "net use Z: \\\\NAS\\photos", cmd);
         Legit(Sys + "taskkill.exe", "taskkill /f /im notepad.exe", cmd);

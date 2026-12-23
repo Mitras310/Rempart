@@ -140,9 +140,29 @@ internal static class ProcessNative
             return null;
         }
 
+        // Windows accepte des chemins de 32 767 caractères : un virus rangé très profond ne doit pas devenir illisible.
         var sb = new StringBuilder(1024);
         int size = sb.Capacity;
-        return QueryFullProcessImageNameW(handle, 0, sb, ref size) ? sb.ToString(0, size) : null;
+        if (!QueryFullProcessImageNameW(handle, 0, sb, ref size))
+        {
+            sb = new StringBuilder(32768);
+            size = sb.Capacity;
+            if (!QueryFullProcessImageNameW(handle, 0, sb, ref size))
+            {
+                return null;
+            }
+        }
+
+        string path = sb.ToString(0, size);
+        if (path.Length > 2 && path[1] == ':')
+        {
+            return Rempart.Core.Util.LocalFile.Exact(path);
+        }
+
+        // Disque sans lettre ou autre ordinateur : même écriture que celle des événements du noyau.
+        sb = new StringBuilder(32768);
+        size = sb.Capacity;
+        return QueryFullProcessImageNameW(handle, 1, sb, ref size) ? Rempart.Core.Util.NtPathConverter.ToDosPath(sb.ToString(0, size)) : path;
     }
 
     public static DateTime? GetStartTime(int pid)

@@ -211,7 +211,7 @@ public sealed class BehaviorJudge : IDisposable
             d.Abusable = ProcessTracker.IsAbusable(rec.ImagePath);
             d.ImagePath = rec.ImagePath;
             var level = _engine.Processes.GetTrust(rec).Level;
-            if (!d.Abusable && (level is TrustLevel.Microsoft or TrustLevel.Signed || IsStoreApp(rec.ImagePath)))
+            if (!d.Abusable && (level == TrustLevel.Microsoft || level == TrustLevel.Signed && !_engine.Processes.IsUnprovenSigner(rec) || IsStoreApp(rec.ImagePath)))
             {
                 d.Reputation = Reputation.Trusted;
                 return;
@@ -249,8 +249,14 @@ public sealed class BehaviorJudge : IDisposable
             return (0.9, traits);
         }
 
-        double factor = 1.0;
-        traits.Add(level == TrustLevel.Unsigned ? "programme non signé" : "programme à la signature non reconnue");
+        // Signé par un inconnu : ses gestes comptent, mais sur eux seuls il n'est jamais arrêté d'office (pause et question).
+        double factor = level == TrustLevel.Signed ? 0.7 : 1.0;
+        traits.Add(level == TrustLevel.Signed ? "programme signé par un éditeur peu connu" : level == TrustLevel.Unsigned ? "programme non signé" : "programme à la signature non reconnue");
+        if (level == TrustLevel.Signed)
+        {
+            return (factor, traits);
+        }
+
         if (IsUnder(imagePath, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) ||
             IsUnder(imagePath, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)))
         {
@@ -265,7 +271,7 @@ public sealed class BehaviorJudge : IDisposable
 
         try
         {
-            if (DateTime.UtcNow - File.GetCreationTimeUtc(imagePath) < TimeSpan.FromMinutes(10))
+            if (DateTime.UtcNow - Rempart.Core.Util.Arrival.Utc(imagePath) < TimeSpan.FromMinutes(10))
             {
                 factor = Math.Min(1.2, factor + 0.1);
                 traits.Add("fichier apparu il y a quelques minutes");

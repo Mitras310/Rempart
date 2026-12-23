@@ -196,10 +196,16 @@ in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 |---|---|---|
 | [signature-base](https://github.com/Neo23x0/signature-base) (Florian Roth / Nextron Systems) | ~5,800 active YARA rules: malware families, offensive tools, webshells, ransomware, APT | public, **DRL 1.1** license (attribution kept in `Signatures\signature-base-LICENCE.txt`) |
 | [YARA Forge](https://github.com/YARAHQ/yara-forge) (YARA HQ), "core" package | ~5,000 active YARA rules gathered from dozens of public research repositories, quality-filtered for low false positives | public; each rule keeps its own author and license in its metadata (`Signatures\yara-forge-LICENCE.txt`) |
-| [LOLDrivers](https://www.loldrivers.io) (Magic Sword and contributors) | SHA-256 of ~1,900 vulnerable and ~300 malicious kernel drivers ("bring your own vulnerable driver" attacks that switch antivirus software off) | public, Apache-2.0 (`Signatures\loldrivers-LICENCE.txt`) |
+| [LOLDrivers](https://www.loldrivers.io) (Magic Sword and contributors) | hashes of ~1,900 vulnerable and ~300 malicious kernel drivers, whole file and signed part ("bring your own vulnerable driver" attacks that switch antivirus software off) | public, Apache-2.0 (`Signatures\loldrivers-LICENCE.txt`) |
 | [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | IP addresses of active command-and-control servers (blocked by the WFP firewall; private addresses always ignored) | public |
 | [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) (Robert J. Joyce et al.) | features and labels of ~2.9 million Windows programs (no programs themselves), used to train Rempart's machine-learning detection model, which ships inside Rempart and runs locally | public, Apache-2.0 |
 | [Scoop](https://scoop.sh) catalogs (Main and Extras) | ~5,200 published SHA-256 hashes of official programs, used only to spare them the machine-learning model; signatures, rules and behavior checks still apply | public, Unlicense |
+| [SigmaHQ](https://github.com/SigmaHQ/sigma) (Sigma HQ and 415 rule authors) | 1,428 detection rules that a command line is enough to judge; the alert names the rule and its author | public, **DRL 1.1** license |
+| [LOLBAS](https://lolbas-project.github.io) (LOLBAS project) | published ways of abusing Windows' own tools, used to check Rempart's catalog of abused tools | public, GPL-3.0 |
+| [HijackLibs](https://hijacklibs.net) (Wietze Beukema and contributors) | pairs of honest programs and the libraries attackers slip next to them | public, GPL-3.0 |
+| Certificate authorities ([CCADB](https://www.ccadb.org) and 61 official revocation lists) | public root authorities and ~50,900 revoked code-signing certificates | public |
+| [NDSS 2026 study](https://doi.org/10.5281/zenodo.17666996) of abused code-signing certificates | ~1,900 certificates known to have signed malware | public, MIT |
+| [CESNET-CC25](https://zenodo.org/records/16753890) (CESNET), [TQH-C2](https://zenodo.org/records/21523144), [UMUDGA](https://doi.org/10.17632/y8ph45msv8.1) (University of Murcia), [Selvi](https://zenodo.org/records/4643821), [Patsakis and Casino](https://zenodo.org/records/4010620) | recorded traffic of attack servers and site names made up by malware, used to tune and check the network guardian | public, CC BY 4.0 (UMUDGA: MIT) |
 | [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | SHA-256 hashes of recent malware (last 48 hours, added up at each update) | free key (auth.abuse.ch), optional |
 | [ThreatFox](https://threatfox.abuse.ch/) and [URLhaus](https://urlhaus.abuse.ch/) (abuse.ch) | servers that control or distribute malware, used by the network guardian to recognise them (never to train a model) | free key (auth.abuse.ch), optional |
 
@@ -464,6 +470,10 @@ Rempart (`Signatures\signature-base-LICENCE.txt`).
 
 The machine-learning detection model was trained by Rempart on the **EMBER2024** dataset (Apache License 2.0); its
 feature extraction reproduces the open-source `thrember` library (Apache License 2.0) in C#.
+
+The **SigmaHQ** rules built into Rempart are used under the **Detection Rule License (DRL) 1.1**: each rule keeps its author, shown
+with the alert. The other public sources (LOLBAS, HijackLibs, CCADB, NDSS 2026, CESNET-CC25…) are listed with their licenses in
+[Detection rules](#detection-rules) and in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 The script sandbox runs JavaScript with **Jint** (Sebastien Ros, BSD 2-Clause License) and its parser **Acornima** (Adam
 Simon, BSD 3-Clause License); their notices ship with Rempart ([THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)).

@@ -325,7 +325,7 @@ public sealed class KernelProcessTrace : IDisposable
 
             image = image.Length == 0 ? "" : Path.GetFileName(image.TrimEnd('\0', ' '));
             string path = kernelPath.Length == 0 ? "" : NtPathConverter.ToDosPath(kernelPath.TrimEnd('\0', ' '));
-            if (path.Length < 3 || path[1] != ':')
+            if (path.Length < 3 || path[1] != ':' && !path.StartsWith(@"\\", StringComparison.Ordinal))
             {
                 path = ""; // chemin du noyau non converti : inutilisable tel quel
             }

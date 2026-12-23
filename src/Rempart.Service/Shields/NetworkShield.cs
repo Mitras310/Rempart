@@ -497,7 +497,7 @@ public sealed class NetworkShield : ShieldBase
             });
         }
 
-        if (RemoteControlPorts.Contains(info.RemotePort) && !Engine.Processes.IsTrustedForBehavior(rec) &&
+        if (RemoteControlPorts.Contains(info.RemotePort) && !Engine.Processes.IsProven(rec) &&
             ScanEngine.IsHighRiskLocation(rec.ImagePath))
         {
             string alertKey = rec.ImagePath + "|" + info.RemotePort;
@@ -509,7 +509,7 @@ public sealed class NetworkShield : ShieldBase
             _alerted[alertKey] = DateTime.UtcNow;
             _alerted.ForgetOld(TimeSpan.FromHours(1));
             Engine.Response.HandleProcessThreat(rec, 55, "Rempart:Network/RemoteControlPort", ThreatCategory.Backdoor,
-                $"{rec.Name} (non signé, lancé depuis un dossier à risque) se connecte au port {info.RemotePort}, typique des outils de prise de contrôle à distance.",
+                $"{rec.Name} (éditeur inconnu, lancé depuis un dossier à risque) se connecte au port {info.RemotePort}, typique des outils de prise de contrôle à distance.",
                 this, quarantineImage: false, suspendOnSuspicious: false);
         }
     }

@@ -155,6 +155,30 @@ détection n'en dépend jamais.
   écran, économiseur, PC au calme. Le rythme ne tombe jamais à zéro de son fait. Les boucliers en temps réel, les règles et les
   seuils n'en dépendent pas (vérifié par l'auto-test : réglages de détection identiques, cerveau allumé ou éteint). Seul un
   oui/non « plein écran » vient de l'interface, jamais le nom de l'application ; aucune frappe, aucun délai d'inactivité.
+* **Programmes signés** (`Engine/Ml/ProgramBrain.cs`, `Engine/Trust/`) : une signature valide dit qui a signé, pas que le programme
+  est honnête. Un certificat se vole ou s'achète au nom d'une société écran. Cinq vérifications :
+  * un second modèle, entraîné uniquement sur des programmes signés (virus signés d'EMBER2024 contre programmes signés sains), donne
+    son avis et explique ses raisons. Il ne met rien en quarantaine seul. Mesure de la version 2026-12-23 sur 134 864 programmes
+    signés sains jamais vus : 78,5 % des virus signés au-dessus du palier « suspect » pour 0,03 % de fausses alertes, 69,7 % pour
+    0,01 %. Pour les grands éditeurs (`EstablishedPublishers`), il doit être quasi certain ;
+  * un livre des certificats (`CertificateBook`) : 50 851 certificats retirés par les autorités (61 listes officielles) et 1 917
+    certificats connus pour avoir signé des virus (étude NDSS 2026). La date de signature compte : ce qu'un éditeur a signé avant le
+    vol reste valable ;
+  * les autorités ajoutées à la main sur le PC (`SystemRoots`) : une signature qui remonte à une autorité absente de la liste publique
+    de Microsoft est traitée comme non signée ;
+  * ce qui est caché dans la zone de signature sans la casser (`HiddenPayload`), et les pilotes dangereux retouchés sans casser la
+    signature (`SignedHash`) ;
+  * **l'éditeur inconnu** : signé par quelqu'un que presque personne ne connaît, rangé chez l'utilisateur et pas encore habituel sur ce
+    PC, un programme n'est pas suspect pour autant, mais ses gestes sont surveillés presque comme ceux d'un programme sans
+    signature (comportement, rançongiciel, mots de passe, réseau, scripts).
+* **Bibliothèques piégées** (`Engine/Investigation/Companions.cs`) : un programme honnête et signé, déposé à côté d'une bibliothèque
+  qui ne l'est pas, est la ruse la plus courante pour passer sous une signature valide. La bibliothèque voisine est jugée au
+  lancement (signature différente de ses voisines, couple connu de la liste HijackLibs, arrivée récente).
+* **Outils de Windows détournés** (`Engine/ToolAbuse*.cs`, `Engine/Sigma/`) : catalogue maison relu face aux commandes publiées par
+  LOLBAS, et 1 428 règles SigmaHQ de 415 auteurs, réduites à celles qu'une ligne de commande suffit à juger. L'arrêt ou la
+  désinstallation d'un antivirus par un script, et les outils faits pour aveugler les antivirus, sont reconnus par leur nom.
+* **Date d'arrivée** (`Util/Arrival.cs`) : un virus peut se donner une vieille date. Rempart retient le moment où il a vu le fichier
+  arriver, et un fichier qui se prétend plus vieux devient un indice.
 * **Gardien du réseau** (cerveau 9, `Engine/Investigation/NetworkReasoning.cs`, `NetworkMemory.cs` et
   `Service/Network/NetworkGuardian.cs`, désactivable) : ce que les programmes INCONNUS font d'Internet et du réseau local. Ni les
   logiciels signés, ni les navigateurs, ni les dossiers protégés, ni les programmes approuvés ne sont suivis ; le contenu des
@@ -377,8 +401,8 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   déjà ouverte ne peut pas être coupée (elle ne peut plus se rouvrir) ; la colonne « Disque » compte toutes les lectures et
   écritures d'un programme, pas seulement celles du disque.
 
-* **Gardien du réseau** : il ne suit ni un logiciel signé, ni un programme installé dans un dossier protégé, même détourné. Un
-  virus qui parle rarement, à un site ordinaire, sans rythme et sans gros envoi lui échappe. Un programme qui fait lui-même
+* **Gardien du réseau** : il ne suit ni un logiciel signé par un éditeur connu, ni un programme installé dans un dossier protégé,
+  même détourné ; il prévient seulement si l'un d'eux appelle un serveur de virus de la liste d'abuse.ch. Un virus qui parle rarement, à un site ordinaire, sans rythme et sans gros envoi lui échappe. Un programme qui fait lui-même
   ses demandes de noms (DNS chiffré) paraît appeler ses serveurs par leur numéro ; un virus peut imiter un partage de fichiers
   entre particuliers pour cacher ses envois. Des rappels cachés dans une seule connexion restée ouverte, ou en HTTP/3 (UDP),
   n'ont pas de rythme visible. Au premier essai face à de vrais virus (VM du 23/12, faux Internet), neuf ont appelé un serveur
@@ -398,6 +422,9 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   ou un vrai chiffrement (AES), non.
 * **Scripts Node et web** : le faux Node et la fausse page imitent les modules et les objets courants, pas tous ; un script qui
   exige un module rare ou une vraie page peut ne rien montrer.
+* **Virus signés** : environ un virus signé sur cinq passe encore sous le palier « suspect » du modèle ; il reste jugé sur ce qu'il
+  fait. Les listes de certificats retirés datent du dernier téléchargement. Un certificat volé hier, chez un grand éditeur, à un
+  programme sans autre défaut, passe jusqu'à son premier geste.
 * **Outils de prise de contrôle à distance signés** : rien ne distingue, dans le fichier, l'installateur d'un vrai service de
   dépannage de celui d'un escroc (même outil, même signature). Rempart pose donc la question à l'utilisateur ; il ne tranche pas.
   Un outil dont les réglages ne sont pas écrits dans l'installateur passe pour un logiciel ordinaire.

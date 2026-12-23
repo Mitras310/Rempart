@@ -105,7 +105,7 @@ public sealed partial class ProcessShield
         if (companion is not null)
         {
             file.Add(Lens.Execution, companion.Weight, companion.Text);
-            if (DateTime.UtcNow - File.GetCreationTimeUtc(companion.Path) < TimeSpan.FromDays(1))
+            if (DateTime.UtcNow - Rempart.Core.Util.Arrival.Utc(companion.Path) < TimeSpan.FromDays(1))
             {
                 file.Add(Lens.Origin, 10, "posé à côté du programme il y a moins de 24 heures");
             }
@@ -203,7 +203,9 @@ public sealed partial class ProcessShield
         }
 
         // Une fausse bibliothèque signée l'est par le faussaire : ce n'est pas un alibi.
-        if (trust == TrustLevel.Signed && scan?.Findings.Any(f => f.RuleId == LibraryIdentity.RuleId) != true)
+        // Celle d'un inconnu, sur un programme tout nouveau ici, non plus : un certificat se vole ou s'achète.
+        if (trust == TrustLevel.Signed && scan?.Findings.Any(f => f.RuleId == LibraryIdentity.RuleId) != true &&
+            !EstablishedPublishers.IsUnproven(trust, signer, path, Engine.Settings.MemoryBrain && Engine.Memory.Recall(scan?.Sha256) is { IsHabitual: true }))
         {
             file.Excuse(AlibiStrength.Strong, string.IsNullOrEmpty(signer) ? "signé par un éditeur reconnu" : $"signé par un éditeur reconnu ({signer})");
         }
@@ -218,7 +220,8 @@ public sealed partial class ProcessShield
             var info = new FileInfo(path);
             if (info.Exists)
             {
-                DateTime since = info.CreationTimeUtc < info.LastWriteTimeUtc ? info.LastWriteTimeUtc : info.CreationTimeUtc;
+                DateTime arrived = Rempart.Core.Util.Arrival.Utc(path);
+                DateTime since = arrived < info.LastWriteTimeUtc ? info.LastWriteTimeUtc : arrived;
                 double days = (DateTime.UtcNow - since).TotalDays;
                 if (days >= Detective.SettledAge.TotalDays)
                 {
@@ -304,9 +307,13 @@ public sealed partial class ProcessShield
 
         try
         {
-            if ((internet || risky || lineage is not null || pathClue is not null) && now - File.GetCreationTimeUtc(path) < TimeSpan.FromDays(1))
+            if ((internet || risky || lineage is not null || pathClue is not null) && now - Rempart.Core.Util.Arrival.Utc(path) < TimeSpan.FromDays(1))
             {
                 file.Add(Lens.Origin, 5, "arrivé il y a moins de 24 heures");
+                if (Rempart.Core.Util.Arrival.ClaimsToBeOlder(path))
+                {
+                    file.Add(Lens.Origin, 5, "sa date affichée le vieillit de plusieurs jours");
+                }
             }
         }
         catch

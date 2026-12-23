@@ -31,6 +31,7 @@ public sealed class SettingsViewModel : ObservableObject
     private TransferPolicy _scriptDownloads;
     private bool _launchBlocking;
     private bool _canaryFiles;
+    private bool _confirmWeakening = true;
     private bool _scanArchives;
     private bool _programBrain = true;
     private bool _attackStory = true;
@@ -311,6 +312,19 @@ public sealed class SettingsViewModel : ObservableObject
         set
         {
             if (Set(ref _launchBlocking, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    /// <summary>Baisser la protection demande l'accord de Windows.</summary>
+    public bool ConfirmWeakening
+    {
+        get => _confirmWeakening;
+        set
+        {
+            if (Set(ref _confirmWeakening, value))
             {
                 MarkDirty();
             }
@@ -703,6 +717,7 @@ public sealed class SettingsViewModel : ObservableObject
             ScriptDownloads = settings.ScriptDownloads;
             LaunchBlocking = settings.LaunchBlocking;
             CanaryFiles = settings.CanaryFiles;
+            ConfirmWeakening = settings.ConfirmWeakening;
             ScanArchives = settings.ScanArchives;
             ProgramBrain = settings.ProgramBrain;
             AttackStory = settings.AttackStory;
@@ -734,6 +749,7 @@ public sealed class SettingsViewModel : ObservableObject
         settings.ScriptDownloads = ScriptDownloads;
         settings.LaunchBlocking = LaunchBlocking;
         settings.CanaryFiles = CanaryFiles;
+        settings.ConfirmWeakening = ConfirmWeakening;
         settings.ScanArchives = ScanArchives;
         settings.ProgramBrain = ProgramBrain;
         settings.AttackStory = AttackStory;

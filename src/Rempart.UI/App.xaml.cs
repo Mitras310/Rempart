@@ -22,6 +22,10 @@ public partial class App : Application
     private MainViewModel? _vm;
     private string? _snapshots;
 
+    /// <summary>Avant toute autre instruction : plus aucun programme du même utilisateur ne peut glisser son code dans cette fenêtre.</summary>
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Guard() => Rempart.Core.Native.InterfaceGuard.Apply();
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -45,6 +49,15 @@ public partial class App : Application
             Loc.Initialize();
             ThemeManager.ApplySaved();
             _ = Dispatcher.InvokeAsync(async () => Shutdown(await MaintenanceMode.RunAsync()));
+            return;
+        }
+
+        int approve = Array.FindIndex(e.Args, a => a.Equals(ConsentMode.Option, StringComparison.OrdinalIgnoreCase));
+        if (approve >= 0)
+        {
+            // Lancé en administrateur par l'interface déjà ouverte : Windows vient de recueillir l'accord de l'utilisateur.
+            int asker = approve + 1 < e.Args.Length && int.TryParse(e.Args[approve + 1], out int pid) ? pid : 0;
+            _ = Dispatcher.InvokeAsync(async () => Shutdown(await ConsentMode.RunAsync(asker)));
             return;
         }
 

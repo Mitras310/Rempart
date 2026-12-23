@@ -39,6 +39,11 @@ public sealed class ScanOptions
     public bool LaunchedByScriptHost { get; init; }
 
     /// <summary>
+    /// Programme que Windows vient de lancer : son contenu est déjà là, rien ne justifie de le sauter comme un fichier resté dans le nuage.
+    /// </summary>
+    public bool Launched { get; init; }
+
+    /// <summary>
     /// Contenu d'une archive ou d'un installateur officiel (empreinte publiée) : l'avis du modèle est laissé de côté, et les
     /// programmes trouvés sont retenus pour être reconnus une fois extraits.
     /// </summary>
@@ -76,6 +81,23 @@ public sealed class ScanOptions
         FromOfficial = FromOfficial
     };
 
+    /// <summary>Mêmes réglages, pour un programme que Windows vient de lancer.</summary>
+    public ScanOptions ForLaunch() => new()
+    {
+        MaliciousThreshold = MaliciousThreshold,
+        SuspiciousThreshold = SuspiciousThreshold,
+        ScanArchives = ScanArchives,
+        MaxFileSizeBytes = MaxFileSizeBytes,
+        UseCache = UseCache,
+        LowPriorityIo = LowPriorityIo,
+        UseBrain = UseBrain,
+        UseScriptBrain = UseScriptBrain,
+        OpenInstalledPackages = OpenInstalledPackages,
+        LaunchedByScriptHost = LaunchedByScriptHost,
+        Launched = true,
+        FromOfficial = FromOfficial
+    };
+
     /// <summary>Mêmes réglages, pour un script que Windows Script Host vient de lancer (sans le cache d'une analyse antérieure).</summary>
     public ScanOptions ForScriptHostLaunch() => new()
     {
@@ -89,6 +111,7 @@ public sealed class ScanOptions
         UseScriptBrain = UseScriptBrain,
         OpenInstalledPackages = OpenInstalledPackages,
         LaunchedByScriptHost = true,
+        Launched = true,
         FromOfficial = FromOfficial
     };
 
@@ -261,13 +284,23 @@ public sealed class ScanEngine
         }
     }
 
-    public ScanResult ScanFile(string path, ScanOptions options, CancellationToken ct = default)
+    public ScanResult ScanFile(string path, ScanOptions options, CancellationToken ct = default) => ScanFile(path, options, mapped: false, ct);
+
+    /// <summary>Constat : ce programme interdit sa lecture aux autres programmes.</summary>
+    private const string LockedFile = "FILE.LOCKED";
+
+    /// <param name="path">Le fichier.</param>
+    /// <param name="options">Réglages de l'analyse.</param>
+    /// <param name="mapped">Lu à travers la mémoire : un verrou posé sur son contenu (que le lancement ignore) n'y change rien.</param>
+    /// <param name="ct">Arrêt demandé.</param>
+    private ScanResult ScanFile(string path, ScanOptions options, bool mapped, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
         string full;
         try
         {
-            full = Path.GetFullPath(path);
+            string exact = Util.LocalFile.Exact(path);
+            full = Path.GetFullPath(exact);
         }
         catch (Exception ex)
         {
@@ -293,10 +326,11 @@ public sealed class ScanEngine
                 return new ScanResult { Path = full, Error = "Fichier introuvable" };
             }
 
-            // Fichiers « à la demande » (OneDrive...) : ne jamais forcer leur téléchargement.
+            // Fichiers « à la demande » (OneDrive...) : ne jamais forcer leur téléchargement. L'attribut « hors ligne » seul ne compte pas :
+            // n'importe quel programme peut le poser sur un virus (attrib +o), ces deux marques-ci non.
             const FileAttributes recallOnDataAccess = (FileAttributes)0x00400000;
             const FileAttributes recallOnOpen = (FileAttributes)0x00040000;
-            if ((fi.Attributes & (FileAttributes.Offline | recallOnDataAccess | recallOnOpen)) != 0)
+            if (!options.Launched && (fi.Attributes & (recallOnDataAccess | recallOnOpen)) != 0)
             {
                 return ScanResult.SkippedResult(full, "Fichier cloud non téléchargé");
             }
@@ -322,12 +356,16 @@ public sealed class ScanEngine
         byte[]? yaraBuffer = null;
         try
         {
-            using var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16,
+            using var file = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16,
                 FileOptions.SequentialScan);
             if (options.LowPriorityIo)
             {
-                FileIoPriority.SetLow(fs.SafeFileHandle);
+                FileIoPriority.SetLow(file.SafeFileHandle);
             }
+
+            using var map = mapped ? System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(file, null, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true) : null;
+            using Stream? view = map?.CreateViewStream(0, file.Length, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read);
+            Stream fs = view ?? file;
 
             byte[] head = new byte[(int)Math.Min(fs.Length, 0x8010)];
             fs.ReadExactly(head);
@@ -414,8 +452,15 @@ public sealed class ScanEngine
             findings.AddRange(Rules.Evaluate(state, kind, extension: ext));
             DropQuotedTestFile(findings, kind, fi.Length);
 
+            if (mapped && (kind & (FileKind.PE | FileKind.Script)) != 0)
+            {
+                findings.Add(new ThreatFinding(LockedFile, "Rempart:Heur/LockedAgainstAntivirus", ThreatCategory.Heuristic, 35,
+                    "Ce fichier interdit sa lecture aux autres programmes tout en restant lançable : une ruse contre les antivirus."));
+            }
+
             PeInfo? pe = null;
             ulong[]? sections = null;
+            long useful = fi.Length;
             string? scriptText = null;
             if ((kind & FileKind.PE) != 0)
             {
@@ -428,9 +473,23 @@ public sealed class ScanEngine
                     }
 
                     findings.AddRange(PeAnalyzer.Analyze(pe, fi.Length, IsHighRiskLocation(full)));
+                    useful = PaddedProgram.UsefulLength(fs);
+                    if (PaddedProgram.IsBloated(fi.Length, useful))
+                    {
+                        findings.Add(new ThreatFinding("PE.BLOATED", "Rempart:Heur/Program.Bloated", ThreatCategory.Trojan, 40,
+                            $"Programme gonflé avec du vide ({fi.Length >> 20} Mo, dont {Math.Max(1, useful >> 20)} utiles) : une ruse pour dépasser la taille que les antivirus étudient."));
+                    }
+
                     if (LibraryIdentity.Examine(pe, full) is { } imposter)
                     {
                         findings.Add(imposter);
+                    }
+
+                    // Pilote connu mais retouché : son empreinte ordinaire a changé, pas celle que sa signature protège.
+                    if ((pe.IsNativeDriver || ext == ".sys") && !findings.Any(f => f.RuleId is "HASH.KNOWN" or "HASH.VULNDRIVER") &&
+                        SignedHash.Compute(fs) is { } authentic && Signatures.TryLookup(authentic, out string driverName))
+                    {
+                        findings.Add(KnownHashFinding(driverName));
                     }
 
                     if (pe.IsNativeDriver && !IsUnder(full, Environment.GetFolderPath(Environment.SpecialFolder.Windows)))
@@ -510,6 +569,12 @@ public sealed class ScanEngine
                 findings.Add(new ThreatFinding(StolenSignature, "Rempart:Trojan/StolenSignature", ThreatCategory.Trojan, 45,
                     $"Signature volée ou cassée : elle appartient à « {trust.Signer} », mais cet éditeur n'a pas signé ce contenu."));
             }
+            else if (trust is { Hidden: { } hidden })
+            {
+                findings.Add(new ThreatFinding("TRUST.HIDDEN", "Rempart:Trojan/HiddenInSignature", ThreatCategory.Trojan, 70, hidden.Kind == HiddenKind.Script
+                    ? "Un script est caché dans la zone de signature : Windows ne vérifie pas cette zone, la signature reste « valable »."
+                    : "Un programme est caché dans la zone de signature : Windows ne vérifie pas cette zone, la signature reste « valable »."));
+            }
             else if (trust is not null && StandingFinding(trust) is { } withdrawn)
             {
                 findings.Add(withdrawn);
@@ -526,7 +591,11 @@ public sealed class ScanEngine
             var location = GetLocationTrust(full);
             bool readableText = kind == FileKind.Text && FileTypeDetector.IsReadableText(ext);
 
-            // Avis d'un cerveau sur le fichier entier (déjà lu : étudié là où il est, sans copie).
+            // Arrivé depuis peu dans Program Files : l'endroit ne rassure que pour ce qui y est installé depuis longtemps.
+            bool newcomer = location == LocationTrust.AdminProtected && stamped && !IsUnder(full, WindowsDir.TrimEnd('\\')) && stamp.Change > 0 &&
+                            DateTime.UtcNow - DateTime.FromFileTimeUtc(stamp.Change) < Newcomer;
+
+            // Avis d'un cerveau sur le fichier entier (déjà lu : étudié là où il est, sans copie). Trop gros : sur sa partie utile.
             Ml.BrainVerdict? AskBrain(Ml.ProgramBrain asked)
             {
                 ct.ThrowIfCancellationRequested();
@@ -536,7 +605,7 @@ public sealed class ScanEngine
                 }
 
                 fs.Position = 0;
-                int length = checked((int)fs.Length);
+                int length = checked((int)(fs.Length <= asked.MaxBytes ? fs.Length : Math.Min(useful, asked.MaxBytes)));
                 byte[] extra = ScanBuffers.Rent(length);
                 try
                 {
@@ -552,9 +621,9 @@ public sealed class ScanEngine
             // Programme signé, hors des dossiers protégés : une signature s'achète ou se vole, elle ne dispense pas d'être examiné. Si son
             // contenu ressemble à celui d'un virus signé, la signature cesse de rassurer, ici et pour tous les autres cerveaux.
             // Un fichier déjà mis en doute est questionné de nouveau à chaque analyse : le doute d'hier n'est pas un constat d'aujourd'hui.
-            bool questioned = trust is { Level: TrustLevel.Signed } or { Doubted: true } && location == LocationTrust.None && !KnownPrograms.IsOfficial(result.Sha256);
+            bool questioned = trust is { Level: TrustLevel.Signed } or { Doubted: true } && (location == LocationTrust.None || newcomer) && !KnownPrograms.IsOfficial(result.Sha256);
             bool stillDoubted = false;
-            if (questioned && (kind & FileKind.PE) != 0 && options.UseBrain && SignedBrain.IsLoaded && fi.Length <= SignedBrain.MaxBytes &&
+            if (questioned && (kind & FileKind.PE) != 0 && options.UseBrain && SignedBrain.IsLoaded &&
                 AskBrain(SignedBrain) is { } signedOpinion)
             {
                 if (Doubts(signedOpinion, trust!.Signer) && SignedBrain.ToFinding(signedOpinion) is { } doubt)
@@ -604,8 +673,8 @@ public sealed class ScanEngine
 
             // Cerveau « programmes » : mêmes garde-fous que YARA (inutile là où une heuristique ne peut pas changer le verdict).
             var brain = Brain;
-            if ((kind & FileKind.PE) != 0 && options.UseBrain && brain.IsLoaded && fi.Length <= brain.MaxBytes && !KnownPrograms.IsOfficial(result.Sha256) &&
-                YaraCanChangeVerdict(trust, location, options) && trust is not { Doubted: true } && AskBrain(brain) is { } opinion)
+            if ((kind & FileKind.PE) != 0 && options.UseBrain && brain.IsLoaded && !KnownPrograms.IsOfficial(result.Sha256) &&
+                (YaraCanChangeVerdict(trust, location, options) || newcomer && trust?.Level is TrustLevel.Unsigned or TrustLevel.UntrustedSignature) && trust is not { Doubted: true } && AskBrain(brain) is { } opinion)
             {
                 result.BrainProbability = opinion.Probability;
                 if (brain.ToFinding(opinion) is { } finding)
@@ -660,7 +729,7 @@ public sealed class ScanEngine
                 }
             }
 
-            Finalize(result, findings, options, trust, location);
+            Finalize(result, findings, options, trust, location, newcomer);
             immune.Report(result);
         }
         catch (OperationCanceledException)
@@ -670,6 +739,10 @@ public sealed class ScanEngine
         catch (UnauthorizedAccessException)
         {
             result.Error = "Accès refusé";
+        }
+        catch (IOException ex) when (!mapped && (ex.HResult & 0xFFFF) == 33)
+        {
+            return ScanFile(path, options, mapped: true, ct);
         }
         catch (IOException ex)
         {
@@ -1397,6 +1470,13 @@ public sealed class ScanEngine
                     continue;
                 }
 
+                if (interesting && entry.Length > MaxArchiveEntryBytes && entry.Packed > 0 && entry.Length / entry.Packed >= 40 &&
+                    FileTypeDetector.ExecutableExtensions.Contains(entryExt) && findings.All(f => f.RuleId != "ARCHIVE.BLOATED"))
+                {
+                    findings.Add(new ThreatFinding("ARCHIVE.BLOATED", "Rempart:Heur/Archive.BloatedProgram", ThreatCategory.Trojan, 50,
+                        $"L'archive contient « {entry.Name} », un programme de {entry.Length >> 20} Mo presque entièrement vide : une ruse pour dépasser la taille que les antivirus étudient."));
+                }
+
                 if (!interesting || entry.Length > MaxArchiveEntryBytes)
                 {
                     continue;
@@ -1626,6 +1706,9 @@ public sealed class ScanEngine
 
     private const int HeuristicCap = 45;
 
+    /// <summary>Durée pendant laquelle un programme de Program Files est encore considéré comme un nouveau venu.</summary>
+    private static readonly TimeSpan Newcomer = TimeSpan.FromDays(3);
+
     /// <summary>Part des indices gardée pour un fichier signé (plafonnée sous l'alerte, sauf programme suspect aussitôt lancé).</summary>
     public static int SignedScore(int heuristic, bool launchesSuspect) => launchesSuspect
         ? Math.Min(60, (int)Math.Round(heuristic * 0.75))
@@ -1674,7 +1757,7 @@ public sealed class ScanEngine
     /// <summary>Règle « installateur qui lance un programme au nom, ou vers une adresse, imitant Windows ou Microsoft ».</summary>
     private const string DisguisedByInstaller = "ARCHIVE.DISGUISED";
 
-    private void Finalize(ScanResult result, List<ThreatFinding> findings, ScanOptions options, TrustInfo? trust, LocationTrust location)
+    private void Finalize(ScanResult result, List<ThreatFinding> findings, ScanOptions options, TrustInfo? trust, LocationTrust location, bool newcomer = false)
     {
         result.Trust = trust?.Level ?? TrustLevel.Unknown;
         result.Signer = trust?.Signer;
@@ -1782,7 +1865,9 @@ public sealed class ScanEngine
             }
             else if (location == LocationTrust.AdminProtected)
             {
-                heuristic = Math.Min(45, (int)Math.Round(heuristic * 0.5));
+                // Programme tout juste arrivé, que le modèle tient pour malveillant sans hésiter : question posée, jamais de retrait.
+                bool damning = newcomer && findings.Any(f => f.RuleId == Ml.ProgramBrain.RuleId && !f.NeedsWitness || f.Name == Ml.ProgramBrain.SignedMalicious);
+                heuristic = damning ? DecisionCenter.CapBelowQuarantine(definitive, heuristic, options.MaliciousThreshold) : Math.Min(45, (int)Math.Round(heuristic * 0.5));
             }
         }
 

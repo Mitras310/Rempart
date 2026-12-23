@@ -169,7 +169,7 @@ internal static class ImmuneAgents
         var options = new EnumerationOptions
         {
             IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Offline | (FileAttributes)0x00400000 | (FileAttributes)0x00040000
+            AttributesToSkip = FileAttributes.ReparsePoint | (FileAttributes)0x00400000 | (FileAttributes)0x00040000
         };
         foreach (var (dir, recurse) in roots.DistinctBy(r => r.Dir.ToLowerInvariant()))
         {
@@ -398,7 +398,7 @@ internal static class ImmuneAgents
         {
             IgnoreInaccessible = true,
             RecurseSubdirectories = false,
-            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Offline | (FileAttributes)0x00400000 | (FileAttributes)0x00040000
+            AttributesToSkip = FileAttributes.ReparsePoint | (FileAttributes)0x00400000 | (FileAttributes)0x00040000
         };
         var stack = new Stack<string>(roots.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Reverse());
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

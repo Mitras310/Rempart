@@ -13,6 +13,9 @@ public sealed class ContainerEntry(string fullName, long length, Func<byte[]> re
 
     public long Length { get; } = length;
 
+    /// <summary>Place occupée dans la boîte (0 : inconnue). Un gros fichier presque sans place n'est que du vide.</summary>
+    public long Packed { get; init; }
+
     /// <summary>Contenu complet. Peut lever une exception (données abîmées, mot de passe, méthode inconnue).</summary>
     public byte[] Read() => read();
 }
@@ -210,7 +213,7 @@ internal sealed class ZipContainer(ZipArchive zip) : IContainer
                     es.CopyTo(ms);
                     // Tampon de taille exacte : pas de seconde copie (jusqu'à 64 Mo par entrée).
                     return ms.Length == ms.Capacity ? ms.GetBuffer() : ms.ToArray();
-                });
+                }) { Packed = entry.CompressedLength };
             }
         }
     }

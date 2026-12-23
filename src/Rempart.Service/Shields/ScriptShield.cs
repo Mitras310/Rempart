@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
+using Rempart.Core.Engine;
 using Rempart.Core.Models;
 using Rempart.Service.Etw;
 
@@ -116,7 +117,7 @@ public sealed class ScriptShield : ShieldBase
             return;
         }
         string virtualName = VirtualName(app, contentName);
-        _work.TryAdd((pid, content, virtualName, $"AMSI ({ShortApp(app)})", contentName));
+        Submit(pid, content, virtualName, $"AMSI ({ShortApp(app)})", contentName);
     }
 
     private void OnPowerShell(TraceEvent e)
@@ -134,7 +135,75 @@ public sealed class ScriptShield : ShieldBase
         }
 
         string path = EtwHub.GetString(e, "Path") ?? "";
-        _work.TryAdd((pid, Encoding.Unicode.GetBytes(text), string.IsNullOrEmpty(path) ? "scriptblock.ps1" : path, "Bloc de script PowerShell", path));
+        string name = string.IsNullOrEmpty(path) ? "scriptblock.ps1" : path;
+        Submit(pid, Encoding.Unicode.GetBytes(text), name, "Bloc de script PowerShell", path);
+
+        // Un long script arrive en morceaux : un piège coupé en deux à la bonne ligne ne se voit que dans le texte entier.
+        int total = EtwHub.GetInt(e, "MessageTotal"), number = EtwHub.GetInt(e, "MessageNumber");
+        if (total > 1 && EtwHub.GetString(e, "ScriptBlockId") is { Length: > 0 } block && _pieces.Rejoin($"{pid}|{block}", number, total, text, DateTime.UtcNow) is { } whole)
+        {
+            Submit(pid, Encoding.Unicode.GetBytes(whole), name, "Bloc de script PowerShell", path);
+        }
+    }
+
+    private readonly ScriptPieces _pieces = new();
+
+    private long _overflowUtc;
+
+    private void Submit(int pid, byte[] content, string name, string source, string? filePath)
+    {
+        if (_work.TryAdd((pid, content, name, source, filePath)))
+        {
+            return;
+        }
+
+        // File pleine : quelqu'un lance des milliers de scripts à la fois, peut-être pour en cacher un. Dit une fois toutes les dix minutes.
+        long now = DateTime.UtcNow.Ticks, last = Interlocked.Read(ref _overflowUtc);
+        if (now - last > TimeSpan.FromMinutes(10).Ticks && Interlocked.CompareExchange(ref _overflowUtc, now, last) == last)
+        {
+            string who = Engine.Processes.Get(pid)?.Name ?? $"PID {pid}";
+            Log.LogWarning("File des scripts pleine : contenu non analysé (dernier demandeur : {Name})", who);
+            Engine.Activity.Publish(new ActivityEvent
+            {
+                Kind = ActivityKind.Script,
+                Severity = Severity.Medium,
+                Title = "Trop de scripts à la fois",
+                Detail = $"Des milliers de scripts sont lancés en même temps, le dernier par « {who} » : certains n'ont pas pu être analysés. Cela peut servir à en cacher un.",
+                Pid = pid,
+                ShieldId = Id
+            });
+        }
+    }
+
+    /// <summary>
+    /// Le fichier annoncé contient-il vraiment ce script ? PowerShell laisse un script choisir le nom de fichier qu'il annonce : sans cette
+    /// vérification, il suffirait de se réclamer d'un fichier signé par Microsoft, ou d'un dossier exclu.
+    /// </summary>
+    internal static bool ComesFrom(string? filePath, byte[] content)
+    {
+        if (string.IsNullOrEmpty(filePath) || filePath.Length <= 3 || filePath[1] != ':' || filePath[2] != '\\')
+        {
+            return false;
+        }
+
+        try
+        {
+            using var file = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (file.Length is 0 or > 16 << 20)
+            {
+                return false;
+            }
+
+            byte[] bytes = new byte[file.Length];
+            file.ReadExactly(bytes);
+            static string Plain(byte[] raw) => string.Concat(Rempart.Core.Engine.ScriptAnalyzer.DecodeText(raw).Where(c => !char.IsWhiteSpace(c) && c != '\uFEFF'));
+            string said = Plain(content);
+            return said.Length > 0 && Plain(bytes).Contains(said, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -282,25 +351,77 @@ public sealed class ScriptShield : ShieldBase
         // Script chargé depuis un fichier d'un dossier exclu par l'utilisateur (dossier de projet, outil de test…) :
         // on respecte l'exclusion. Les commandes qu'il lance et les programmes qu'il crée restent surveillés.
         if (!string.IsNullOrEmpty(filePath) && filePath.Length > 3 && filePath[1] == ':' && filePath[2] == '\\' &&
-            Engine.Exclusions.IsPathExcluded(filePath))
+            Engine.Exclusions.IsPathExcluded(filePath) && ComesFrom(filePath, content))
         {
             return;
         }
 
         string hash = Convert.ToHexString(SHA256.HashData(content));
+        var others = new List<int>();
+        if (!_underway.TryAdd(hash, others))
+        {
+            // Le même script lancé deux fois au même instant : le second attend le verdict du premier au lieu de lui échapper.
+            if (_underway.TryGetValue(hash, out var waiting))
+            {
+                lock (waiting)
+                {
+                    waiting.Add(pid);
+                }
+            }
+
+            if (_underway.ContainsKey(hash) || !_recentThreats.TryGetValue(hash, out var judged))
+            {
+                return;
+            }
+
+            Repeat(pid, source, judged);
+            return;
+        }
+
+        try
+        {
+            Judge(pid, content, name, source, filePath, hash);
+        }
+        finally
+        {
+            _underway.TryRemove(hash, out _);
+            if (_recentThreats.TryGetValue(hash, out var threat))
+            {
+                List<int> also;
+                lock (others)
+                {
+                    also = others.Where(p => p != pid).Distinct().ToList();
+                }
+
+                also.ForEach(p => Repeat(p, source, threat));
+            }
+        }
+    }
+
+    /// <summary>Scripts en cours d'analyse, et les autres programmes qui lancent le même contenu pendant ce temps.</summary>
+    private readonly ConcurrentDictionary<string, List<int>> _underway = new();
+
+    /// <summary>Contenu déjà jugé malveillant : même réponse, sans nouvelle analyse.</summary>
+    private void Repeat(int pid, string source, ScanResult known)
+    {
+        var repeat = Engine.Processes.Get(pid);
+        if (repeat is not null && !Engine.Exclusions.IsProcessExcluded(repeat.ImagePath))
+        {
+            Engine.Response.HandleProcessThreat(repeat, known.Score, known.ThreatName ?? "Rempart:Script/Malicious", known.Category,
+                $"{source} : {known.Findings.FirstOrDefault()?.Description ?? "contenu malveillant"} (contenu déjà détecté)", this,
+                quarantineImage: false, suspendOnSuspicious: true);
+        }
+    }
+
+    private void Judge(int pid, byte[] content, string name, string source, string? filePath, string hash)
+    {
         var now = DateTime.UtcNow;
         if (_recentHashes.TryGetValue(hash, out var seen) && (now - seen).TotalMinutes < 10)
         {
             // Contenu déjà analysé : on réutilise le VERDICT (un script malveillant rejoué doit être arrêté à chaque fois).
             if (_recentThreats.TryGetValue(hash, out var known))
             {
-                var repeat = Engine.Processes.Get(pid);
-                if (repeat is not null && !Engine.Exclusions.IsProcessExcluded(repeat.ImagePath))
-                {
-                    Engine.Response.HandleProcessThreat(repeat, known.Score, known.ThreatName ?? "Rempart:Script/Malicious", known.Category,
-                        $"{source} : {known.Findings.FirstOrDefault()?.Description ?? "contenu malveillant"} (contenu déjà détecté)", this,
-                        quarantineImage: false, suspendOnSuspicious: true);
-                }
+                Repeat(pid, source, known);
             }
 
             return;
@@ -323,8 +444,10 @@ public sealed class ScriptShield : ShieldBase
         // -DisableRealtimeMonitoring) n'est pas un script malveillant.
         if (!string.IsNullOrEmpty(filePath) && filePath.Length > 3 && filePath[1] == ':' && filePath[2] == '\\' && File.Exists(filePath))
         {
-            var trust = Engine.Trust.Verify(filePath).Level;
-            if (trust is TrustLevel.Microsoft or TrustLevel.Signed)
+            // La signature d'un inconnu ne suffit pas (un certificat se vole), et le script doit vraiment venir de ce fichier.
+            var trust = Engine.Trust.Verify(filePath);
+            if ((trust.Level == TrustLevel.Microsoft || trust.Level == TrustLevel.Signed && !EstablishedPublishers.IsUnproven(trust.Level, trust.Signer, filePath, habitual: false)) &&
+                ComesFrom(filePath, content))
             {
                 return;
             }
@@ -340,6 +463,7 @@ public sealed class ScriptShield : ShieldBase
         var rec = Engine.Processes.Get(pid);
         if (rec is not null && Engine.Exclusions.IsProcessExcluded(rec.ImagePath))
         {
+            _recentHashes.TryRemove(hash, out _); // approuvé chez lui seulement : lancé par un autre, ce contenu sera jugé
             return;
         }
 

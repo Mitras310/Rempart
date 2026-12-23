@@ -23,6 +23,7 @@
                       Condition="Exists('Engine\Ml\Model\rempart-signes.json')" />
     <EmbeddedResource Include="Engine\Trust\autorites.tsv.gz" LogicalName="Rempart.Trust.Authorities" />
     <EmbeddedResource Include="Engine\Trust\certificats-detournes.bin" LogicalName="Rempart.Trust.Abused" />
+    <EmbeddedResource Include="Engine\Trust\racines-publiques.bin" LogicalName="Rempart.Trust.Roots" />
     <EmbeddedResource Include="Engine\Investigation\bibliotheques-detournees.tsv.gz" LogicalName="Rempart.HijackedLibraries" />
     <EmbeddedResource Include="Engine\Sigma\sigma.bin" LogicalName="Rempart.Sigma.Rules" />
     <EmbeddedResource Include="Engine\Ml\Model\noms-de-sites.bin" LogicalName="Rempart.SiteNames.Rarity" />

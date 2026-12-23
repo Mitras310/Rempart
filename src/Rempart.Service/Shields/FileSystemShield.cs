@@ -164,7 +164,11 @@ public sealed class FileSystemShield : ShieldBase
                 // parfois lus par le réseau, gardent la taille maximale permise pour eux.
                 InternalBufferSize = drive.DriveType == DriveType.Fixed ? 512 * 1024 : 64 * 1024
             };
-            watcher.Created += (_, e) => OnFileEvent(e.FullPath);
+            watcher.Created += (_, e) =>
+            {
+                NoteArrival(e.FullPath);
+                OnFileEvent(e.FullPath);
+            };
             watcher.Changed += (_, e) =>
             {
                 Engine.RansomwareShield.NoteWrite(e.FullPath);
@@ -172,6 +176,7 @@ public sealed class FileSystemShield : ShieldBase
             };
             watcher.Renamed += (_, e) =>
             {
+                Arrival.Renamed(e.OldFullPath, e.FullPath);
                 Engine.ProcessShield.RenameDownload(e.OldFullPath, e.FullPath);
                 OnFileEvent(e.FullPath);
             };
@@ -458,6 +463,14 @@ public sealed class FileSystemShield : ShieldBase
         return queued;
     }
 
+    private void NoteArrival(string path)
+    {
+        if (!string.IsNullOrEmpty(path) && !IsNoise(path))
+        {
+            Arrival.Note(path);
+        }
+    }
+
     private void OnFileEvent(string path)
     {
         if (string.IsNullOrEmpty(path) || IsNoise(path))
@@ -610,6 +623,7 @@ public sealed class FileSystemShield : ShieldBase
     {
         // Une seule analyse de réexamen à la fois, sur sa propre file : des centaines de fichiers d'une installation
         // réexaminés après un débordement ne font jamais attendre le fichier qu'on vient de télécharger.
+        path = LocalFile.Exact(path); // « virus.exe. » : le nom est pris au mot
         var slots = item.Background ? _backgroundSlot : _slots;
         Interlocked.Increment(ref _waitingScans);
         await slots.WaitAsync().ConfigureAwait(false);

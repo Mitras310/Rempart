@@ -33,6 +33,11 @@ public sealed class ServiceClient : IDisposable
             {
                 pipe = new NamedPipeClientStream(".", IpcProtocol.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
                 await pipe.ConnectAsync(1500, _cts.Token).ConfigureAwait(false);
+                if (!IsRealService(pipe))
+                {
+                    throw new InvalidOperationException("Le canal de Rempart est tenu par un autre programme.");
+                }
+
                 _pipe = pipe;
                 SetConnected(true);
                 await ReadLoop(pipe).ConfigureAwait(false);
@@ -68,6 +73,17 @@ public sealed class ServiceClient : IDisposable
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// Le programme qui répond est-il le service installé à côté de cette fenêtre ? Un imposteur pourrait sinon afficher « tout va bien ».
+    /// (Compilation de développement : le service n'est pas dans le même dossier, rien à comparer.)
+    /// </summary>
+    private static bool IsRealService(NamedPipeClientStream pipe)
+    {
+        string service = System.IO.Path.Combine(AppContext.BaseDirectory, "Rempart.Service.exe");
+        return !System.IO.File.Exists(service) ||
+               string.Equals(Core.Native.InterfaceGuard.PipeServerImage(pipe.SafePipeHandle, out _), service, StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task ReadLoop(NamedPipeClientStream pipe)
@@ -112,6 +128,9 @@ public sealed class ServiceClient : IDisposable
     /// <summary>Demande le code de protection à l'utilisateur (null = il a renoncé).</summary>
     public Func<Task<string?>>? CodePrompt { get; set; }
 
+    /// <summary>Demande l'accord de Windows (faux = l'utilisateur a refusé).</summary>
+    public Func<Task<bool>>? ConsentPrompt { get; set; }
+
     /// <summary>Envoie une demande ; si le service exige le code de protection, le demande puis recommence.</summary>
     public async Task<T?> RequestAsync<T>(string command, object? data = null, int timeoutMs = 20000)
     {
@@ -128,6 +147,15 @@ public sealed class ServiceClient : IDisposable
             }
 
             await SendAsync<bool>(IpcCommands.CitadelUnlock, new CitadelUnlockRequest(code), timeoutMs).ConfigureAwait(false);
+            return await SendAsync<T>(command, data, timeoutMs).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (ex.Message == IpcCommands.ConsentRequired && ConsentPrompt is not null)
+        {
+            if (!await ConsentPrompt().ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("Action annulée : elle baisse la protection et demande l'accord de Windows.");
+            }
+
             return await SendAsync<T>(command, data, timeoutMs).ConfigureAwait(false);
         }
     }

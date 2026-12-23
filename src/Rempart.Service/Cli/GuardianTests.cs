@@ -653,6 +653,16 @@ internal static class GuardianTests
             Truth("Serveur de virus connu d'abuse.ch", caller.Network is { Highest: Ruling.Pause } w && w.Dossier.Clues.Any(c => c.Key == "listed"), "pause demandée dès le premier contact");
             guardian.Listed = ServerList.Empty;
 
+            // Un virus caché dans la mémoire d'un programme de confiance : celui-ci n'est pas suivi, mais son appel n'est pas honnête.
+            var inside = new ProcessRecord { Pid = pid += 4, ImagePath = windows };
+            guardian.WarnHidden(inside, "203.0.113.80:443");
+            guardian.WarnHidden(inside, "203.0.113.80:443");
+            var browsing = new ProcessRecord { Pid = pid += 4, ImagePath = @"C:\Program Files\Mozilla Firefox\firefox.exe" };
+            guardian.WarnHidden(browsing, "chef.exemple.org");
+            SpinWait.SpinUntil(() => { lock (events) { return events.Count(e => e.Pid == inside.Pid || e.Pid == browsing.Pid) >= 2; } }, 3000);
+            Truth("Programme de confiance qui appelle un serveur de virus : signalé, pas touché", events.Count(e => e.Pid == inside.Pid && e.Severity == Severity.High) == 1 && inside is { Handled: false, Suspended: false } &&
+                  events.Count(e => e.Pid == browsing.Pid && e.Severity == Severity.Medium) == 1, "une seule fois ; dans un navigateur, simple note");
+
             settings.NetworkBrainActs = true;
             var acting = Fake("relais.exe", internet: true);
             Name(acting, dynamic);

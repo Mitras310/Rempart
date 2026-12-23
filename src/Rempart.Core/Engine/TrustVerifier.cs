@@ -30,6 +30,9 @@ public sealed record TrustInfo(TrustLevel Level, string? Signer, string? Detail)
     /// signé. Une signature dit qui a payé le certificat, pas que le programme est honnête.
     /// </summary>
     public bool Doubted { get; init; }
+
+    /// <summary>Script ou programme glissé dans la zone de signature, que Windows ne vérifie pas.</summary>
+    public HiddenPayload? Hidden { get; init; }
 }
 
 /// <summary>
@@ -96,6 +99,7 @@ public sealed class TrustVerifier
 
     public TrustInfo Verify(string path)
     {
+        path = Util.LocalFile.Exact(path);
         FileInfo fi;
         try
         {
@@ -143,6 +147,9 @@ public sealed class TrustVerifier
     /// <summary>Oublie ce fichier : sa signature sera revérifiée (catalogue de Windows enregistré après lui).</summary>
     public void Forget(string path) => _cache.TryRemove(path, out _);
 
+    /// <summary>Oublie toutes les signatures vérifiées (la vérification elle-même avait été détournée).</summary>
+    public void ForgetAll() => _cache.Clear();
+
     /// <summary>Code de Windows : la racine du certificat n'est pas reconnue.</summary>
     public const int UntrustedRoot = CERT_E_UNTRUSTEDROOT;
 
@@ -166,12 +173,33 @@ public sealed class TrustVerifier
     /// <summary>Code de Windows : le contenu ne correspond pas à la signature.</summary>
     public const int BadDigest = TRUST_E_BAD_DIGEST;
 
+    /// <summary>Résultat brut de Windows, et ce que Rempart lit lui-même dans la chaîne de certificats.</summary>
+    private readonly record struct Checked(int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing, bool AddedRoot);
+
+    private const string LocalAuthority = "Autorité ajoutée sur ce PC, inconnue de Windows";
+
     private TrustInfo VerifyUncached(string path)
     {
-        var (result, signer, isMsRoot, chain, standing) = VerifyEmbedded(path);
+        var (result, signer, isMsRoot, chain, standing, added) = VerifyEmbedded(path);
         if (result == 0)
         {
             TrustLevel level = Classify(signer, isMsRoot);
+            if (added)
+            {
+                return new TrustInfo(TrustLevel.UntrustedSignature, signer, LocalAuthority);
+            }
+
+            if (HiddenPayload.Find(path) is { } hidden)
+            {
+                if (hidden.Kind != HiddenKind.Data)
+                {
+                    return new TrustInfo(TrustLevel.UntrustedSignature, signer, "Contenu caché dans la zone de signature") { Hidden = hidden };
+                }
+
+                // Microsoft n'ajoute jamais rien après sa signature : ce fichier a été repris par quelqu'un d'autre.
+                level = level == TrustLevel.Microsoft ? TrustLevel.Signed : level;
+            }
+
             if (level == TrustLevel.Signed && standing != CertificateStanding.Good)
             {
                 return new TrustInfo(TrustLevel.UntrustedSignature, signer, standing == CertificateStanding.Revoked
@@ -183,9 +211,14 @@ public sealed class TrustVerifier
 
         if (result is TRUST_E_NOSIGNATURE or TRUST_E_SUBJECT_FORM_UNKNOWN or TRUST_E_PROVIDER_UNKNOWN)
         {
-            var (catResult, catSigner, catMsRoot, _, _) = VerifyCatalog(path);
+            var (catResult, catSigner, catMsRoot, _, _, catAdded) = VerifyCatalog(path);
             if (catResult == 0)
             {
+                if (catAdded)
+                {
+                    return new TrustInfo(TrustLevel.UntrustedSignature, catSigner, LocalAuthority);
+                }
+
                 return new TrustInfo(Classify(catSigner, catMsRoot), catSigner, "Signé par catalogue système");
             }
 
@@ -210,7 +243,9 @@ public sealed class TrustVerifier
     /// Microsoft y atteste l'éditeur, pas le contenu. Des pilotes malveillants l'ont obtenue plusieurs fois.
     /// </summary>
     private static bool IsForSomeoneElse(string signer) =>
-        signer.Contains("3rd Party", StringComparison.OrdinalIgnoreCase) || signer.Contains("Third Party", StringComparison.OrdinalIgnoreCase) ||
+        signer.Contains("3rd Party", StringComparison.OrdinalIgnoreCase) ||
+        // « Third Party Application Component » : outils libres livrés avec Windows (tar, curl), compilés par Microsoft.
+        signer.Contains("Third Party", StringComparison.OrdinalIgnoreCase) && !signer.Contains("Application Component", StringComparison.OrdinalIgnoreCase) ||
         signer.Contains("Hardware Compatibility", StringComparison.OrdinalIgnoreCase);
 
     public static TrustLevel Classify(string? signer, bool microsoftRoot)
@@ -223,7 +258,7 @@ public sealed class TrustVerifier
         return TrustLevel.Signed;
     }
 
-    private (int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing) VerifyEmbedded(string path)
+    private Checked VerifyEmbedded(string path)
     {
         IntPtr pathPtr = Marshal.StringToHGlobalUni(path);
         IntPtr fileInfoPtr = IntPtr.Zero;
@@ -251,7 +286,7 @@ public sealed class TrustVerifier
         }
     }
 
-    private (int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing) VerifyCatalog(string path)
+    private Checked VerifyCatalog(string path)
     {
         foreach (string algorithm in new[] { "SHA256", "SHA1" })
         {
@@ -265,10 +300,10 @@ public sealed class TrustVerifier
         return NoCatalog;
     }
 
-    private static readonly (int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing) NoCatalog =
-        (TRUST_E_NOSIGNATURE, null, false, 0, CertificateStanding.Good);
+    private static readonly Checked NoCatalog =
+        new(TRUST_E_NOSIGNATURE, null, false, 0, CertificateStanding.Good, false);
 
-    private (int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing) VerifyCatalogWith(string path, string algorithm)
+    private Checked VerifyCatalogWith(string path, string algorithm)
     {
         if (!CryptCATAdminAcquireContext2(out IntPtr catAdmin, IntPtr.Zero, algorithm, IntPtr.Zero, 0))
         {
@@ -373,20 +408,21 @@ public sealed class TrustVerifier
         dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE | WTD_DISABLE_MD2_MD4
     };
 
-    private (int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing) RunVerify(ref WINTRUST_DATA data)
+    private Checked RunVerify(ref WINTRUST_DATA data)
     {
         Guid action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
         IntPtr noUi = new(-1);
         int result = WinVerifyTrust(noUi, ref action, ref data);
         string? signer = null;
-        bool microsoftRoot = false;
+        bool microsoftRoot = false, added = false;
         int chain = 0;
         var standing = CertificateStanding.Good;
         try
         {
             if (data.hWVTStateData != IntPtr.Zero)
             {
-                (signer, microsoftRoot, chain) = ReadSigner(data.hWVTStateData);
+                (signer, microsoftRoot, chain, byte[]? root) = ReadSigner(data.hWVTStateData);
+                added = result == 0 && !microsoftRoot && root is not null && SystemRoots.IsAddedHere(root);
                 if (result == 0 && !microsoftRoot)
                 {
                     standing = StandingOf(data.hWVTStateData);
@@ -409,7 +445,7 @@ public sealed class TrustVerifier
             WinVerifyTrust(noUi, ref action, ref data);
         }
 
-        return (result, signer, microsoftRoot, chain, standing);
+        return new Checked(result, signer, microsoftRoot, chain, standing, added);
     }
 
     /// <summary>Cherche le certificat du signataire dans le carnet des certificats retirés ou détournés.</summary>
@@ -423,22 +459,11 @@ public sealed class TrustVerifier
 
         IntPtr signer = WTHelperGetProvSignerFromChain(WTHelperProvDataFromStateData(stateData), 0, false, 0);
         IntPtr leaf = signer == IntPtr.Zero ? IntPtr.Zero : WTHelperGetProvCertFromChain(signer, 0);
-        IntPtr context = leaf == IntPtr.Zero ? IntPtr.Zero : Marshal.ReadIntPtr(leaf, IntPtr.Size);
-        if (context == IntPtr.Zero)
+        if (Encoded(leaf) is not { } der)
         {
             return CertificateStanding.Good;
         }
 
-        // CERT_CONTEXT : type d'encodage, puis adresse et taille du certificat encodé.
-        IntPtr encoded = Marshal.ReadIntPtr(context, IntPtr.Size);
-        int size = Marshal.ReadInt32(context, IntPtr.Size * 2);
-        if (encoded == IntPtr.Zero || size is <= 0 or > 1 << 20)
-        {
-            return CertificateStanding.Good;
-        }
-
-        byte[] der = new byte[size];
-        Marshal.Copy(encoded, der, 0, size);
         using var certificate = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificate(der);
 
         // CRYPT_PROVIDER_SGNR.sftVerifyAsOf (offset 4) : date de l'horodatage, ou maintenant sans horodatage.
@@ -447,18 +472,34 @@ public sealed class TrustVerifier
         return book.Check(certificate.IssuerName.RawData, certificate.SerialNumberBytes.Span, der, signed);
     }
 
-    private static (string? Signer, bool MicrosoftRoot, int Chain) ReadSigner(IntPtr stateData)
+    /// <summary>Certificat encodé (CRYPT_PROVIDER_CERT, puis CERT_CONTEXT : type d'encodage, adresse et taille).</summary>
+    private static byte[]? Encoded(IntPtr providerCertificate)
+    {
+        IntPtr context = providerCertificate == IntPtr.Zero ? IntPtr.Zero : Marshal.ReadIntPtr(providerCertificate, IntPtr.Size);
+        IntPtr encoded = context == IntPtr.Zero ? IntPtr.Zero : Marshal.ReadIntPtr(context, IntPtr.Size);
+        int size = encoded == IntPtr.Zero ? 0 : Marshal.ReadInt32(context, IntPtr.Size * 2);
+        if (size is <= 0 or > 1 << 20)
+        {
+            return null;
+        }
+
+        byte[] der = new byte[size];
+        Marshal.Copy(encoded, der, 0, size);
+        return der;
+    }
+
+    private static (string? Signer, bool MicrosoftRoot, int Chain, byte[]? Root) ReadSigner(IntPtr stateData)
     {
         IntPtr provData = WTHelperProvDataFromStateData(stateData);
         if (provData == IntPtr.Zero)
         {
-            return (null, false, 0);
+            return (null, false, 0, null);
         }
 
         IntPtr signer = WTHelperGetProvSignerFromChain(provData, 0, false, 0);
         if (signer == IntPtr.Zero)
         {
-            return (null, false, 0);
+            return (null, false, 0, null);
         }
 
         // CRYPT_PROVIDER_SGNR : cbStruct(4) + FILETIME(8) -> csCertChain à l'offset 12
@@ -466,13 +507,14 @@ public sealed class TrustVerifier
         IntPtr leaf = WTHelperGetProvCertFromChain(signer, 0);
         string? leafName = leaf == IntPtr.Zero ? null : GetCertName(Marshal.ReadIntPtr(leaf, IntPtr.Size));
         bool msRoot = false;
+        byte[]? rootBytes = null;
         if (chainCount > 0)
         {
             IntPtr root = WTHelperGetProvCertFromChain(signer, (uint)(chainCount - 1));
-            string? rootName = root == IntPtr.Zero ? null : GetCertName(Marshal.ReadIntPtr(root, IntPtr.Size));
-            msRoot = rootName is not null && rootName.Contains("Microsoft Root", StringComparison.OrdinalIgnoreCase);
+            rootBytes = Encoded(root);
+            msRoot = rootBytes is not null && SystemRoots.IsMicrosoft(rootBytes);
         }
 
-        return (leafName, msRoot, chainCount);
+        return (leafName, msRoot, chainCount, rootBytes);
     }
 }

@@ -404,10 +404,12 @@ public sealed class SpywareShield : ShieldBase
         }
 
         var trust = Engine.Processes.GetTrust(rec).Level;
+        bool unproven = Engine.Processes.IsUnprovenSigner(rec);
         bool owner = store.Owners.Contains(name, StringComparer.OrdinalIgnoreCase);
         // Le nom ne suffit pas : un « chrome.exe » non signé lancé depuis Temp n'est pas Chrome. Un propriétaire non signé
         // (portefeuille, logiciel libre…) reste accepté s'il est installé dans un vrai dossier de programme.
-        if (owner && (trust is TrustLevel.Signed or TrustLevel.Microsoft || trust != TrustLevel.InvalidSignature &&
+        // De même, un « chrome.exe » signé par un inconnu n'est pas Chrome.
+        if (owner && (trust == TrustLevel.Microsoft || trust == TrustLevel.Signed && !unproven || trust != TrustLevel.InvalidSignature &&
                       !Rempart.Core.Engine.ScanEngine.IsHighRiskLocation(rec.ImagePath) && !IsFakeBrowser(store, rec.ImagePath)))
         {
             return;
@@ -419,7 +421,7 @@ public sealed class SpywareShield : ShieldBase
             return; // Explorateur, indexation, Defender, sauvegarde Windows...
         }
 
-        if (!abusable && trust == TrustLevel.Signed)
+        if (!abusable && trust == TrustLevel.Signed && !unproven)
         {
             Engine.Activity.Publish(new ActivityEvent
             {
@@ -442,12 +444,18 @@ public sealed class SpywareShield : ShieldBase
             distinct = rec.SensitiveStores.Count;
         }
 
-        int score = distinct >= 2 ? 92 : 65;
+        // Signé par un inconnu : mis en pause et réseau coupé, la décision revient à l'utilisateur (son fichier n'est jamais retiré d'office).
+        int score = unproven ? distinct >= 2 ? 78 : 60 : distinct >= 2 ? 92 : 65;
         string reason = distinct >= 2
             ? $"{name} a accédé à {distinct} coffres d'identifiants différents (dont {store.Label}) : comportement de voleur d'informations."
             : $"{name} a accédé à {store.Label} sans en être le propriétaire.";
+        if (unproven)
+        {
+            reason += $" Sa signature (« {rec.Trust?.Signer} ») ne suffit pas : cet éditeur est peu connu et le programme est nouveau sur ce PC.";
+        }
+
         Engine.Response.HandleProcessThreat(rec, score, "Rempart:Infostealer/CredentialAccess", ThreatCategory.Infostealer, reason, this,
-            quarantineImage: true, suspendOnSuspicious: true, blockNetwork: true);
+            quarantineImage: !unproven, suspendOnSuspicious: true, blockNetwork: true);
     }
 
     /// <summary>Les grands navigateurs sont toujours signés par leur éditeur : une copie non signée est un imposteur, où qu'elle soit.</summary>
@@ -587,7 +595,8 @@ public sealed class SpywareShield : ShieldBase
         bool abusable = ProcessTracker.IsAbusable(rec.ImagePath);
         bool firstAccess = rec.LsassAccessUtc == DateTime.MinValue;
 
-        var (score, evidence) = ClassifyLsassAccess(rec.ImagePath, rec.CommandLine, trust, access);
+        // Signé par un inconnu et nouveau ici : jugé comme un programme à la signature non reconnue.
+        var (score, evidence) = ClassifyLsassAccess(rec.ImagePath, rec.CommandLine, Engine.Processes.IsUnprovenSigner(rec) ? TrustLevel.UntrustedSignature : trust, access);
         if (evidence is null && !abusable && trust == TrustLevel.Microsoft)
         {
             return; // composants de Windows (services, gestionnaire des tâches…) : bruit sans intérêt

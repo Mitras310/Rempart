@@ -1,26 +1,26 @@
 {
-  "version": "signes-a",
+  "version": "2026-12-23",
   "maxBytes": 104857600,
   "notice": {
-    "probability": 0.6386295782478377,
+    "probability": 0.6538756016363741,
     "score": 25
   },
   "suspicious": {
-    "probability": 0.8666038895751171,
+    "probability": 0.938739584386096,
     "score": 50
   },
   "malicious": {
-    "probability": 0.9567956071588383,
+    "probability": 0.9855486766360565,
     "score": 65
   },
   "certain": {
-    "probability": 0.9912531785704742,
+    "probability": 0.997837019001461,
     "score": 80
   },
   "measures": {
-    "notice": "score brut 0.569 ; fausses alertes 0.0986 % (133/134864) ; virus signés 84.3 % ; virus signés les plus furtifs 72.4 % ; programmes signés de ce PC au-dessus 3/27011",
-    "suspicious": "score brut 1.871 ; fausses alertes 0.0289 % (39/134864) ; virus signés 75.7 % ; virus signés les plus furtifs 68.4 % ; programmes signés de ce PC au-dessus 1/27011",
-    "malicious": "score brut 3.098 ; fausses alertes 0.0089 % (12/134864) ; virus signés 58.9 % ; virus signés les plus furtifs 61.2 % ; programmes signés de ce PC au-dessus 0/27011",
-    "certain": "score brut 4.730 ; fausses alertes 0.0007 % (1/134864) ; virus signés 38.5 % ; virus signés les plus furtifs 50.1 % ; programmes signés de ce PC au-dessus 0/27011"
+    "notice": "score brut 0.636 ; fausses alertes 0.0986 % (133/134864) ; virus signés 86.7 % ; virus signés les plus furtifs 73.7 % ; programmes signés de ce PC au-dessus 3/27011",
+    "suspicious": "score brut 2.729 ; fausses alertes 0.0289 % (39/134864) ; virus signés 78.5 % ; virus signés les plus furtifs 69.6 % ; programmes signés de ce PC au-dessus 3/27011",
+    "malicious": "score brut 4.222 ; fausses alertes 0.0089 % (12/134864) ; virus signés 69.7 % ; virus signés les plus furtifs 62.3 % ; programmes signés de ce PC au-dessus 0/27011",
+    "certain": "score brut 6.134 ; fausses alertes 0.0007 % (1/134864) ; virus signés 47.7 % ; virus signés les plus furtifs 53.9 % ; programmes signés de ce PC au-dessus 0/27011"
   }
 }

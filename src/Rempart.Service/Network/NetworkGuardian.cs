@@ -130,7 +130,14 @@ internal sealed class NetworkGuardian : IDisposable
             return;
         }
 
-        if (!Skip(process, SteadyClock.UtcNow))
+        if (Skip(process, SteadyClock.UtcNow))
+        {
+            if (!flow.Incoming && Listed.Count > 0 && Listed.Find(NetworkReasoning.Plain(flow.Remote), flow.RemotePort) == ServerKind.Control)
+            {
+                WarnHidden(process, $"{NetworkReasoning.Plain(flow.Remote)}:{flow.RemotePort}");
+            }
+        }
+        else
         {
             _queue.Writer.TryWrite(new Signal(process, null, false, null, NetworkReasoning.Plain(flow.Remote), flow.RemotePort, flow.Udp, flow.Incoming, flow.SteadyUtc, attempt));
         }
@@ -146,8 +153,18 @@ internal sealed class NetworkGuardian : IDisposable
         string? asked = EtwHub.GetString(e, "QueryName");
         var addresses = Answered(asked, NetworkReasoning.ParseAnswer(EtwHub.GetString(e, "QueryResults")));
         var steady = SteadyClock.UtcNow;
-        if (e.ProcessID <= 4 || _engine.Processes.GetRecent(e.ProcessID) is not { } process || Skip(process, steady))
+        if (e.ProcessID <= 4 || _engine.Processes.GetRecent(e.ProcessID) is not { } process)
         {
+            return;
+        }
+
+        if (Skip(process, steady))
+        {
+            if (asked is { Length: > 0 } && Listed.Count > 0 && Listed.Find(asked) == ServerKind.Control)
+            {
+                WarnHidden(process, asked.Trim().TrimEnd('.').ToLowerInvariant());
+            }
+
             return;
         }
 
@@ -155,6 +172,60 @@ internal sealed class NetworkGuardian : IDisposable
         {
             _queue.Writer.TryWrite(new Signal(process, name, EtwHub.GetInt(e, "QueryStatus") == NameNotFound, addresses, null, 0, false, false, steady));
         }
+    }
+
+    /// <summary>Programmes de confiance déjà signalés pour un serveur donné.</summary>
+    private readonly ConcurrentDictionary<string, DateTime> _hidden = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Un programme de confiance n'est pas suivi : signé, installé, ou de Windows. Mais un virus peut s'être glissé DANS sa mémoire, et rien
+    /// d'honnête n'appelle un serveur qui commande des virus. L'utilisateur est prévenu ; le programme, lui, n'est pas touché. Dans un
+    /// navigateur, c'est peut-être seulement une page visitée : c'est noté, sans question.
+    /// </summary>
+    internal void WarnHidden(ProcessRecord process, string place)
+    {
+        if (_engine.Exclusions.IsProcessExcluded(process.ImagePath) || !_hidden.TryAdd(process.ImagePath + "|" + place, DateTime.UtcNow))
+        {
+            return;
+        }
+
+        _hidden.ForgetOld(TimeSpan.FromDays(1), above: 500);
+        bool browser = CommandLineAnalyzer.IsBrowser(process.ImagePath);
+        string title = $"{process.Name} contacte un serveur de virus connu";
+        string detail = browser
+            ? $"« {place} » commande des virus d'après abuse.ch. Votre navigateur l'a contacté : une page ou une extension en est la cause."
+            : $"« {place} » commande des virus d'après abuse.ch. {process.Name} est pourtant un programme de confiance : un virus s'est peut-être glissé dans sa mémoire. Lancez une analyse complète.";
+        _log.LogWarning("Gardien du réseau : {Process} (PID {Pid}), programme de confiance, contacte {Place}, serveur de virus connu", process.Name, process.Pid, place);
+        _ = Task.Run(() =>
+        {
+            _engine.Activity.Publish(new ActivityEvent
+            {
+                Kind = ActivityKind.Network,
+                Severity = browser ? Severity.Medium : Severity.High,
+                Title = title,
+                Detail = detail,
+                ProcessName = process.Name,
+                Pid = process.Pid,
+                Path = process.ImagePath,
+                ShieldId = ShieldIds.Network,
+                ThreatName = "Rempart:Network/ListedServer",
+                Action = ActionTaken.Logged
+            });
+            if (!browser)
+            {
+                _engine.Alerts.Raise(new PendingAlert
+                {
+                    Kind = AlertKind.SuspiciousActivity,
+                    Severity = Severity.High,
+                    Title = title,
+                    Detail = detail,
+                    Path = process.ImagePath,
+                    ThreatName = "Rempart:Network/ListedServer",
+                    Score = 60,
+                    ShieldId = ShieldIds.Network
+                });
+            }
+        });
     }
 
     private static readonly string OwnName = Dns.GetHostName();
@@ -261,7 +332,7 @@ internal sealed class NetworkGuardian : IDisposable
         var processes = _engine.Processes;
         bool interpreter = ProcessTracker.IsAbusable(process.ImagePath);
         if (processes.IsCritical(process) || !interpreter && ScanEngine.GetLocationTrust(process.ImagePath) != ScanEngine.LocationTrust.None ||
-            processes.IsTrustedForBehavior(process) || processes.IsUserTrusted(process, _engine.Exclusions))
+            processes.IsProven(process) || processes.IsUserTrusted(process, _engine.Exclusions))
         {
             watch.Ignored = true;
         }

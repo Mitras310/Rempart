@@ -72,6 +72,8 @@ public static class RempartPaths
     /// </summary>
     public static void HardenDataDirectory()
     {
+        Reclaim();
+        EnsureCreated();
         try
         {
             var dir = new DirectoryInfo(DataRoot);
@@ -101,6 +103,102 @@ public static class RempartPaths
             // Non bloquant (ex. : mode console non élevé).
         }
     }
+
+    /// <summary>
+    /// Le propriétaire d'un dossier peut toujours s'en redonner les droits : tout ce qui n'appartient pas au système ou aux
+    /// administrateurs est repris. Un réglage déposé d'avance par un programme ordinaire n'est pas lu : il est mis de côté.
+    /// </summary>
+    private static void Reclaim()
+    {
+        Native.GuardedFile.EnablePrivilege("SeTakeOwnershipPrivilege");
+        Native.GuardedFile.EnablePrivilege("SeRestorePrivilege");
+        foreach (string dir in new[] { DataRoot, Quarantine, Logs, Signatures, Rules })
+        {
+            try
+            {
+                if (Directory.Exists(dir) && File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint))
+                {
+                    Directory.Delete(dir); // la redirection seulement, jamais ce qu'elle désigne
+                }
+            }
+            catch
+            {
+                // signalé par les écritures qui suivront
+            }
+        }
+
+        if (!Directory.Exists(DataRoot))
+        {
+            return;
+        }
+
+        TakeOver(new DirectoryInfo(DataRoot));
+        var all = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (var entry in new DirectoryInfo(DataRoot).EnumerateFileSystemInfos("*", all))
+        {
+            if (TakeOver(entry) && entry is FileInfo { Extension: ".json" } file && file.DirectoryName!.Equals(DataRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    File.Move(file.FullName, file.FullName + ".suspect", overwrite: true);
+                }
+                catch
+                {
+                    // verrouillé : repris au prochain démarrage
+                }
+            }
+        }
+    }
+
+    /// <summary>Reprend un fichier ou un dossier s'il appartient à un compte ordinaire. Vrai s'il a fallu le faire.</summary>
+    private static bool TakeOver(FileSystemInfo entry)
+    {
+        try
+        {
+            FileSystemSecurity current = entry is DirectoryInfo d ? d.GetAccessControl(AccessControlSections.Owner) : ((FileInfo)entry).GetAccessControl(AccessControlSections.Owner);
+            if (current.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner && IsTrustedOwner(owner))
+            {
+                return false;
+            }
+        }
+        catch
+        {
+            // propriétaire illisible : repris aussi
+        }
+
+        try
+        {
+            // Le propriétaire d'abord : les droits en place peuvent refuser tout le reste.
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            FileSystemSecurity owned = entry is DirectoryInfo ? new DirectorySecurity() : new FileSecurity();
+            owned.SetOwner(admins);
+            Persist(entry, owned);
+            FileSystemSecurity rights = entry is DirectoryInfo ? new DirectorySecurity() : new FileSecurity();
+            rights.SetAccessRuleProtection(isProtected: false, preserveInheritance: false);
+            Persist(entry, rights);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void Persist(FileSystemInfo entry, FileSystemSecurity security)
+    {
+        if (entry is DirectoryInfo dir)
+        {
+            dir.SetAccessControl((DirectorySecurity)security);
+        }
+        else
+        {
+            ((FileInfo)entry).SetAccessControl((FileSecurity)security);
+        }
+    }
+
+    public static bool IsTrustedOwner(SecurityIdentifier owner) =>
+        owner.IsWellKnown(WellKnownSidType.LocalSystemSid) || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) ||
+        owner.Value.StartsWith("S-1-5-80-", StringComparison.Ordinal);
 
     public static bool IsElevated()
     {

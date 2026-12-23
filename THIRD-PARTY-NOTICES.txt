@@ -58,3 +58,21 @@ Scoop catalogues (Main, Extras) - https://github.com/ScoopInstaller
 
 Rempart ships a list of SHA-256 fingerprints of official programs, derived from the public Scoop catalogues, which are released
 into the public domain under the Unlicense (https://unlicense.org). No program and no manifest is included.
+
+-------------------------------------------------------------------------------
+Detection data built into Rempart
+-------------------------------------------------------------------------------
+
+SigmaHQ detection rules - https://github.com/SigmaHQ/sigma
+  Detection Rule License (DRL) 1.1 - https://github.com/SigmaHQ/Detection-Rule-License
+  1,428 rules, converted to a compact form. Each rule keeps its title, its identifier and its author, shown with the alert.
+
+HijackLibs - https://hijacklibs.net - Wietze Beukema and contributors - GNU GPL version 3
+LOLBAS - https://lolbas-project.github.io - LOLBAS project contributors - GNU GPL version 3
+Abused code-signing certificates (NDSS 2026) - https://doi.org/10.5281/zenodo.17666996 - MIT License
+Common CA Database (CCADB) - https://www.ccadb.org - list of root authorities included by Microsoft
+EMBER2024 - https://github.com/FutureComputing4AI/EMBER2024 - Robert J. Joyce et al. - Apache License 2.0
+UMUDGA - https://doi.org/10.17632/y8ph45msv8.1 - University of Murcia - MIT License
+CESNET-CC25 - https://zenodo.org/records/16753890 - CESNET - CC BY 4.0
+TQH-C2 - https://zenodo.org/records/21523144 - CC BY 4.0
+Domain names made up by malware - https://zenodo.org/records/4643821 (Selvi), https://zenodo.org/records/4010620 (Patsakis, Casino) - CC BY 4.0

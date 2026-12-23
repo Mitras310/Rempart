@@ -138,6 +138,24 @@ public sealed class ExclusionManager
         return false;
     }
 
+    /// <summary>« C:\Exclu\..\virus.exe » n'est pas dans le dossier exclu : l'adresse est remise droite avant d'être comparée.</summary>
+    private static string Straight(string path)
+    {
+        if (!path.Contains(@"\.", StringComparison.Ordinal) && !path.Contains('/'))
+        {
+            return path;
+        }
+
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch
+        {
+            return path;
+        }
+    }
+
     public bool IsPathExcluded(string path)
     {
         if (string.IsNullOrEmpty(path))
@@ -145,6 +163,7 @@ public sealed class ExclusionManager
             return false;
         }
 
+        path = Straight(path);
         if (IsBuiltInExcluded(path))
         {
             return true;
@@ -209,6 +228,7 @@ public sealed class ExclusionManager
             return false;
         }
 
+        imagePath = Straight(imagePath);
         if (IsBuiltInExcluded(imagePath))
         {
             return true;

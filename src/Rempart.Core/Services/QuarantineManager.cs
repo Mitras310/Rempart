@@ -1,5 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 using Rempart.Core.Models;
 using Rempart.Core.Native;
 using Rempart.Core.Util;
@@ -14,6 +15,7 @@ namespace Rempart.Core.Services;
 public sealed class QuarantineManager
 {
     private static readonly byte[] Magic = "RQF1"u8.ToArray();
+    private const string WaitingExtension = ".attente";
     private readonly string _directory;
     private readonly object _lock = new();
     private byte[]? _key;
@@ -27,6 +29,24 @@ public sealed class QuarantineManager
     {
         _directory = directory;
         Directory.CreateDirectory(_directory);
+        try
+        {
+            foreach (string waiting in Directory.EnumerateFiles(_directory, "*" + WaitingExtension))
+            {
+                try
+                {
+                    File.Delete(waiting);
+                }
+                catch
+                {
+                    // encore utilisé : au prochain démarrage
+                }
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // dossier réservé au service : l'outil lancé sans droits ne le lit pas, le service s'en charge
+        }
     }
 
     private byte[] Key
@@ -94,17 +114,22 @@ public sealed class QuarantineManager
                 "Ce fichier appartient à une application du Microsoft Store. Rempart ne le modifie pas : si vous ne faites pas confiance à cette application, désinstallez-la depuis Paramètres > Applications.");
         }
 
-        if ((fi.Attributes & (FileAttributes.ReadOnly | FileAttributes.System | FileAttributes.Hidden)) != 0)
-        {
-            fi.Attributes = FileAttributes.Normal;
-        }
-
         string id = DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N")[..8];
         string dataFile = Path.Combine(_directory, id + ".rqf");
         string tempFile = dataFile + ".tmp";
+        bool removed;
 
         string computedHash;
-        using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16))
+        long size;
+        using var original = GuardedFile.OpenExisting(fi.FullName, out bool removable);
+        string? real = GuardedFile.FinalPath(original);
+        bool diverted = GuardedFile.IsDiverted(fi.FullName, real);
+        if (diverted && sha256 is null)
+        {
+            throw new UnauthorizedAccessException($"Le dossier a été détourné vers « {real} » : Rempart n'y touche pas.");
+        }
+
+        using (var input = new FileStream(original, FileAccess.Read, 1 << 16))
         using (var output = new FileStream(tempFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16))
         using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
         using (var aes = Aes.Create())
@@ -125,16 +150,28 @@ public sealed class QuarantineManager
             }
 
             computedHash = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
-        }
+            size = input.Length;
+            output.Dispose();
 
-        File.Move(tempFile, dataFile);
+            // Détourné, et ce n'est pas le fichier jugé : un autre fichier a été mis à sa place pour le faire supprimer.
+            if (diverted && !computedHash.Equals(sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                File.Delete(tempFile);
+                throw new UnauthorizedAccessException($"Le dossier a été détourné vers « {real} » : Rempart n'y touche pas.");
+            }
+
+            File.Move(tempFile, dataFile);
+            // Le fichier supprimé est celui qui vient d'être lu, quoi que devienne son dossier entre-temps.
+            // En cours d'utilisation, il quitte quand même son emplacement tout de suite, et disparaît au prochain démarrage de Rempart.
+            removed = removable && (GuardedFile.Remove(original) || GuardedFile.MoveTo(original, Path.Combine(_directory, id + WaitingExtension)));
+        }
 
         var item = new QuarantineItem
         {
             Id = id,
             OriginalPath = fi.FullName,
-            Sha256 = sha256 ?? computedHash,
-            Size = fi.Length,
+            Sha256 = computedHash,
+            Size = size,
             ThreatName = threatName,
             Category = category,
             Score = score,
@@ -142,7 +179,7 @@ public sealed class QuarantineManager
             QuarantinedUtc = DateTime.UtcNow
         };
 
-        if (!TryDelete(fi.FullName))
+        if (!removed && !TryDelete(fi.FullName, real))
         {
             // Fichier verrouillé : suppression planifiée au prochain redémarrage.
             item.PendingDeletion = MoveFileEx(fi.FullName, null, MOVEFILE_DELAY_UNTIL_REBOOT);
@@ -203,6 +240,9 @@ public sealed class QuarantineManager
     public static string FallbackRestoreDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), "Rempart - fichiers restaurés");
 
+    /// <summary>Dossier de secours de cette quarantaine (changé par les essais seulement).</summary>
+    public string RestoreFallback { get; init; } = FallbackRestoreDirectory;
+
     /// <summary>
     /// Restaure le fichier à son emplacement d'origine (ou à côté si un fichier du même nom existe). Si cet emplacement est
     /// inaccessible (application désinstallée ou mise à jour, dossier protégé), le fichier est restauré dans le dossier de secours.
@@ -224,13 +264,14 @@ public sealed class QuarantineManager
     {
         var (item, dataFile, metaFile) = Find(id);
         string target = useFallback
-            ? Path.Combine(FallbackRestoreDirectory, Path.GetFileName(item.OriginalPath))
+            ? Path.Combine(RestoreFallback, Path.GetFileName(item.OriginalPath))
             : item.OriginalPath;
         if (!useFallback && Engine.ScanEngine.IsStorePackagePath(target))
         {
-            target = Path.Combine(FallbackRestoreDirectory, Path.GetFileName(item.OriginalPath));
+            target = Path.Combine(RestoreFallback, Path.GetFileName(item.OriginalPath));
         }
 
+        // Une redirection posée après coup ferait écrire Rempart dans un dossier de Windows : le fichier créé est vérifié avant d'être rempli.
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         if (File.Exists(target))
         {
@@ -245,8 +286,15 @@ public sealed class QuarantineManager
             }
         }
 
-        string temp = target + ".rempart-restore";
         string hash;
+        using var created = GuardedFile.CreateNew(target);
+        string? real = GuardedFile.FinalPath(created);
+        if (GuardedFile.IsDiverted(target, real))
+        {
+            GuardedFile.Remove(created);
+            throw new UnauthorizedAccessException($"Le dossier a été détourné vers « {real} » : rien n'y est restauré.");
+        }
+
         using (var input = new FileStream(dataFile, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             byte[] magic = new byte[4];
@@ -265,7 +313,7 @@ public sealed class QuarantineManager
             try
             {
                 using var crypto = new CryptoStream(input, aes.CreateDecryptor(), CryptoStreamMode.Read);
-                using var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None);
+                using var output = new FileStream(new SafeFileHandle(created.DangerousGetHandle(), ownsHandle: false), FileAccess.Write, 1 << 16);
                 byte[] buffer = new byte[1 << 16];
                 int read;
                 while ((read = crypto.Read(buffer, 0, buffer.Length)) > 0)
@@ -276,7 +324,7 @@ public sealed class QuarantineManager
             }
             catch
             {
-                TryDelete(temp);
+                GuardedFile.Remove(created);
                 throw;
             }
 
@@ -285,20 +333,11 @@ public sealed class QuarantineManager
 
         if (item.Sha256 is not null && !string.Equals(hash, item.Sha256, StringComparison.OrdinalIgnoreCase))
         {
-            File.Delete(temp);
+            GuardedFile.Remove(created);
             throw new InvalidDataException("Empreinte incorrecte après déchiffrement : restauration annulée.");
         }
 
-        try
-        {
-            File.Move(temp, target);
-        }
-        catch
-        {
-            TryDelete(temp);
-            throw;
-        }
-
+        created.Dispose();
         File.Delete(dataFile);
         File.Delete(metaFile);
         Changed?.Invoke();
@@ -342,30 +381,29 @@ public sealed class QuarantineManager
         return (JsonFileStore.Load<QuarantineItem>(metaFile), dataFile, metaFile);
     }
 
-    private static bool TryDelete(string path)
+    /// <summary>Nouvelles tentatives sur un fichier verrouillé, tant que son adresse mène toujours au même endroit.</summary>
+    private static bool TryDelete(string path, string? real)
     {
         for (int attempt = 0; attempt < 6; attempt++)
         {
             try
             {
-                File.Delete(path);
-                if (!File.Exists(path))
+                using var handle = GuardedFile.OpenExisting(path, out bool removable);
+                if (!string.Equals(GuardedFile.FinalPath(handle), real, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                if (removable && GuardedFile.Remove(handle))
                 {
                     return true;
                 }
             }
-            catch (UnauthorizedAccessException)
+            catch (FileNotFoundException)
             {
-                try
-                {
-                    File.SetAttributes(path, FileAttributes.Normal);
-                }
-                catch
-                {
-                    // ignoré
-                }
+                return true;
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // verrouillé : nouvelle tentative
             }

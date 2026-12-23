@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Models;
+using Rempart.Core.Util;
 using Rempart.Service.Native;
 using Rempart.Service.Shields;
 
@@ -75,7 +76,7 @@ public sealed class ResponseManager
     /// <summary>Isole l'image d'un processus malveillant (jamais un outil de Windows détournable ni un fichier signé Microsoft).</summary>
     private bool QuarantineImage(ProcessRecord proc, bool quarantineImage, string threatName, ThreatCategory category, int score, ShieldBase shield)
     {
-        if (!quarantineImage || !File.Exists(proc.ImagePath) || ProcessTracker.IsAbusable(proc.ImagePath) ||
+        if (!quarantineImage || LocalFile.IsRemote(proc.ImagePath) || !File.Exists(proc.ImagePath) || ProcessTracker.IsAbusable(proc.ImagePath) ||
             _engine.Processes.GetTrust(proc).Level == TrustLevel.Microsoft)
         {
             return false;
@@ -245,12 +246,26 @@ public sealed class ResponseManager
         }
 
         // Arrêter les processus qui exécutent ce fichier avant de le neutraliser.
+        int stopped = 0;
         foreach (var proc in _engine.Processes.ByImage(result.Path))
         {
-            if (!_engine.Processes.IsCritical(proc))
+            if (!_engine.Processes.IsCritical(proc) && TerminateTree(proc, "Image malveillante"))
             {
-                TerminateTree(proc, "Image malveillante");
+                stopped++;
             }
+        }
+
+        // Fichier d'un autre ordinateur : le programme est arrêté ici, son fichier n'est pas à nous.
+        if (stopped > 0 && LocalFile.IsRemote(result.Path))
+        {
+            shield?.CountThreat();
+            _engine.RecordThreat();
+            result.Action = ActionTaken.Terminated;
+            Publish(ActivityKind.Detection, Severity.Critical, $"Processus malveillant arrêté : {fileName}",
+                $"{result.ThreatName} — programme lancé depuis un autre ordinateur : arrêté ici, son fichier reste là-bas.",
+                result.Path, null, null, shield?.Id, ActionTaken.Terminated, result.ThreatName, result.Score);
+            _engine.BroadcastDetection(result.ThreatName ?? "Menace", fileName, "Arrêté");
+            return ActionTaken.Terminated;
         }
 
         try

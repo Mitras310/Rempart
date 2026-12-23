@@ -23,6 +23,9 @@ public sealed class PipeServer : IDisposable
 
         /// <summary>Code de protection donné dans cette interface : actions sensibles permises jusque-là.</summary>
         public DateTime UnlockedUntilUtc { get; set; }
+
+        /// <summary>Dernière demande qui attend l'accord de Windows : un accord sans demande ne vaut rien.</summary>
+        public DateTime ConsentAskedUtc { get; set; }
     }
 
     private readonly ProtectionEngine _engine;
@@ -47,7 +50,7 @@ public sealed class PipeServer : IDisposable
             _devMode ? " — mode développement : vérification du client assouplie" : "");
     }
 
-    private static NamedPipeServerStream CreatePipe()
+    private static NamedPipeServerStream CreatePipe(bool first)
     {
         var security = new PipeSecurity();
         security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
@@ -68,18 +71,23 @@ public sealed class PipeServer : IDisposable
         }
 
         return NamedPipeServerStreamAcl.Create(IpcProtocol.PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
-            PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 1 << 16, 1 << 16, security);
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : 0), 1 << 16, 1 << 16, security);
     }
 
     private async Task AcceptLoop()
     {
+        // Le canal n'est jamais laissé sans maître : la place suivante est ouverte avant de rendre la précédente. Sinon un autre programme
+        // pourrait prendre son nom et répondre à l'interface « tout va bien » à la place du service.
+        NamedPipeServerStream? next = null;
         while (!_cts.IsCancellationRequested)
         {
             NamedPipeServerStream? pipe = null;
             try
             {
-                pipe = CreatePipe();
+                pipe = next ?? CreatePipe(first: _clients.IsEmpty);
+                next = null;
                 await pipe.WaitForConnectionAsync(_cts.Token).ConfigureAwait(false);
+                next = CreatePipe(first: false);
                 if (!ProcessNative.GetNamedPipeClientProcessId(pipe.SafePipeHandle, out int pid) || !IsTrustedClient(pid))
                 {
                     _log.LogWarning("Connexion refusée au canal de contrôle (PID {Pid})", pid);
@@ -95,7 +103,14 @@ public sealed class PipeServer : IDisposable
             catch (OperationCanceledException)
             {
                 pipe?.Dispose();
+                next?.Dispose();
                 break;
+            }
+            catch (UnauthorizedAccessException) when (next is null)
+            {
+                pipe?.Dispose();
+                ExposeSquatter();
+                await Task.Delay(2000).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -121,7 +136,46 @@ public sealed class PipeServer : IDisposable
 
         string? dir = Path.GetDirectoryName(image);
         return dir is not null && dir.Equals(RempartPaths.InstallDirectory, StringComparison.OrdinalIgnoreCase) &&
-               Path.GetFileName(image).Equals("Rempart.exe", StringComparison.OrdinalIgnoreCase);
+               Path.GetFileName(image).Equals("Rempart.exe", StringComparison.OrdinalIgnoreCase) && IsIntact(pid);
+    }
+
+    /// <summary>Rien d'étranger n'est entré dans la fenêtre de Rempart (vérifié à la connexion, puis avant chaque ordre qui baisse la protection).</summary>
+    private bool IsIntact(int pid)
+    {
+        if (_devMode || ClientIntegrity.Foreign(pid, _engine.Trust) is not { } foreign)
+        {
+            return true;
+        }
+
+        _engine.Citadel.Report("client:" + foreign, "Un programme s'est glissé dans la fenêtre de Rempart",
+            $"« {foreign} » est chargé dans l'interface de Rempart sans en faire partie : les ordres venus de cette fenêtre sont refusés.",
+            Rempart.Core.Models.Severity.Critical, attack: true);
+        return false;
+    }
+
+    /// <summary>Un autre programme a pris le nom du canal avant Rempart : il est nommé, et arrêté (ce nom n'appartient qu'à Rempart).</summary>
+    private void ExposeSquatter()
+    {
+        try
+        {
+            using var probe = new NamedPipeClientStream(".", IpcProtocol.PipeName, PipeDirection.InOut);
+            probe.Connect(500);
+            string? image = Rempart.Core.Native.InterfaceGuard.PipeServerImage(probe.SafePipeHandle, out int pid);
+            if (image is null || Path.GetFileName(image).Equals("Rempart.Service.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                _log.LogWarning("Canal de contrôle déjà tenu par {Image}", image ?? "un programme illisible");
+                return;
+            }
+
+            bool stopped = !_devMode && ProcessNative.Terminate(pid);
+            _engine.Citadel.Report("pipe:" + image, "Un programme se faisait passer pour Rempart",
+                $"« {image} » occupait le canal réservé au service pour répondre à sa place{(stopped ? " : il a été arrêté." : ".")}",
+                Rempart.Core.Models.Severity.Critical, attack: true);
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Canal de contrôle occupé par un autre programme");
+        }
     }
 
     private async Task ClientLoop(Client client)
@@ -192,6 +246,20 @@ public sealed class PipeServer : IDisposable
                 client.UnlockedUntilUtc = DateTime.UtcNow.AddMinutes(10);
                 return true;
 
+            case IpcCommands.CitadelApprove:
+            {
+                // Donné par « Rempart.exe --autoriser », que Windows ne lance en administrateur qu'après l'accord de l'utilisateur.
+                int asker = IpcProtocol.FromElement<CitadelApproveRequest>(message.Data)?.Pid ?? 0;
+                if (!SelfDefense.CitadelNative.IsElevated(client.Pid))
+                {
+                    throw new InvalidOperationException("Cet accord demande les droits administrateur.");
+                }
+
+                var waiting = _clients.Keys.Where(c => c.Pid == asker && DateTime.UtcNow - c.ConsentAskedUtc < TimeSpan.FromMinutes(5)).ToList();
+                waiting.ForEach(c => c.UnlockedUntilUtc = DateTime.UtcNow.AddMinutes(10));
+                return waiting.Count > 0;
+            }
+
             case IpcCommands.CitadelMaintenance:
                 return _engine.Citadel.Maintenance(
                     IpcProtocol.FromElement<CitadelMaintenanceRequest>(message.Data) ?? throw new ArgumentException("Paramètres manquants."), client.Pid);
@@ -200,6 +268,20 @@ public sealed class PipeServer : IDisposable
         if (DateTime.UtcNow > client.UnlockedUntilUtc && _engine.Citadel.RequiresCode(message.Cmd, message.Data))
         {
             throw new InvalidOperationException(IpcCommands.CodeRequired);
+        }
+
+        if (_engine.Citadel.RequiresConsent(message.Cmd, message.Data))
+        {
+            if (!IsIntact(client.Pid))
+            {
+                throw new InvalidOperationException("Ordre refusé : un programme étranger est présent dans la fenêtre de Rempart.");
+            }
+
+            if (DateTime.UtcNow > client.UnlockedUntilUtc && !SelfDefense.CitadelNative.IsElevated(client.Pid))
+            {
+                client.ConsentAskedUtc = DateTime.UtcNow;
+                throw new InvalidOperationException(IpcCommands.ConsentRequired);
+            }
         }
 
         // Le service a tous les droits : ces actions restent réservées aux comptes administrateurs du PC.

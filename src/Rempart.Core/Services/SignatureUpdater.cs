@@ -377,6 +377,8 @@ public static class SignatureUpdater
         int cat = header.FindIndex(h => h.Equals("Category", StringComparison.OrdinalIgnoreCase));
         int tags = header.FindIndex(h => h.Equals("Tags", StringComparison.OrdinalIgnoreCase));
         int sha = header.FindIndex(h => h.Equals("KnownVulnerableSamples_SHA256", StringComparison.OrdinalIgnoreCase));
+        // Empreinte que la signature protège : elle reste la même quand un pirate retouche le fichier sans casser la signature.
+        int signed = header.FindIndex(h => h.Equals("KnownVulnerableSamples_Authentihash_SHA256", StringComparison.OrdinalIgnoreCase));
         if (cat < 0 || sha < 0)
         {
             return ("", 0, 0);
@@ -396,7 +398,8 @@ public static class SignatureUpdater
             string tag = tags >= 0 && tags < row.Count ? row[tags].Split(',', ';')[0].Trim() : "";
             string name = new string(Path.GetFileNameWithoutExtension(tag).Where(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-').Take(40).ToArray());
             string family = (bad ? MaliciousDriverFamily : VulnerableDriverFamily) + (name.Length > 0 ? name : "Inconnu");
-            foreach (string token in row[sha].Split(new[] { ',', ';', ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+            string all = signed >= 0 && signed < row.Count ? row[sha] + "," + row[signed] : row[sha];
+            foreach (string token in all.Split(new[] { ',', ';', ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 string h = token.Trim().ToLowerInvariant();
                 if (h.Length == 64 && h.All(char.IsAsciiHexDigit) && seen.Add(h))

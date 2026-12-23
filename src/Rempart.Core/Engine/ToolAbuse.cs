@@ -197,6 +197,7 @@ public static partial class ToolAbuse
         // ---------------------------------------------------------------- Attaque des protections (antivirus, mode sans échec, pilotes)
         ["sc"] = c => c.Word("stop", "delete", "config", "pause", "sdset", "failure") && SecurityService(c)
             ? Bad("Security.ServiceTamper", "tentative d'arrêter ou de modifier un service de sécurité", 90)
+            : c.Word("stop", "delete", "config", "pause", "sdset") && OtherAntivirusStop(c) is { } other ? other
             : c.Word("sdset", "config", "stop", "delete") && BackupService(c)
                 ? Bad("Security.Backup{~}ServiceTamper", "service de sauvegarde ou de clichés instantanés de Windows bloqué ou arrêté (préparation d'un rançongiciel)", 90)
             : ServiceBinaryPath(c) ?? ServiceChange(c),
@@ -204,6 +205,7 @@ public static partial class ToolAbuse
         ["net1"] = NetStop,
         ["taskkill"] = c => c.Args.Any(a => SecurityProcesses.Any(p => a.Contains(p, StringComparison.OrdinalIgnoreCase)))
             ? Bad("Security.ProcessKill", "tentative d'arrêter un programme de sécurité", 90)
+            : OtherAntivirusStop(c) is { } other ? other
             : c.Opt("f") && c.After("im") is { } victim && DisruptiveKill(victim) ? Note("Process.ForceKill", 30, $"taskkill force l'arrêt de « {victim} »") : null,
         ["iisreset"] = c => c.Opt("stop") ? Note("Service.WebStop", 40, "arrêt complet du serveur web IIS") : null,
         ["schtasks"] = Schtasks,
@@ -409,6 +411,7 @@ public static partial class ToolAbuse
     private static ToolHit? NetStop(Ctx c) =>
         !c.Word("stop") ? null
         : SecurityService(c) ? Bad("Security.ServiceTamper", "tentative d'arrêter un service de sécurité", 90)
+        : OtherAntivirusStop(c) is { } other ? other
         : BackupService(c) ? Bad("Security.Backup{~}ServiceTamper", "arrêt du service de clichés instantanés ou de sauvegarde (préparation d'un rançongiciel)", 90)
         : Note("Service.Stop", 30, $"arrêt du service « {c.Args.LastOrDefault()?.Trim('"')} »");
 
@@ -419,6 +422,11 @@ public static partial class ToolAbuse
         string where = c.OptPrefix("node:") ? " sur un ordinateur désigné (/node)" : "";
         if (c.Word("call") && c.Word("uninstall"))
         {
+            if (AntivirusBrands.FirstOrDefault(b => c.Raw.Contains(b, StringComparison.OrdinalIgnoreCase)) is { } brand)
+            {
+                return Ask("Security.Wmic{~}Uninstall", 70, $"désinstallation silencieuse de l'antivirus {brand} par WMI : méthode courante des rançongiciels");
+            }
+
             return Note("Wmic.Uninstall", 45, $"désinstallation d'un logiciel par WMI{where}");
         }
 
@@ -432,6 +440,9 @@ public static partial class ToolAbuse
 
         return null;
     }
+
+    private static readonly string[] AntivirusBrands =
+        { "Kaspersky", "Bitdefender", "ESET", "Avast", "Avira", "McAfee", "Norton", "Symantec", "Sophos", "Trend Micro", "Malwarebytes", "F-Secure", "Panda", "Emsisoft", "Webroot", "SentinelOne", "CrowdStrike", "Cylance", "Rempart" };
 
     private static readonly HashSet<string> WmicReconClasses = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -946,6 +957,12 @@ public static partial class ToolAbuse
                 hits.Add(hit);
             }
 
+            return hits;
+        }
+
+        if (SecurityKiller(name, ctx) is { } killer)
+        {
+            hits.Add(killer);
             return hits;
         }
 

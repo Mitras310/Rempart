@@ -231,7 +231,7 @@ public static partial class ToolAbuse
             : c.Word("setzerodata") ? Bad("Ransom.Zero{~}Data", "remplace le contenu d'un fichier par des zéros : il devient irrécupérable", 80) : null,
         ["auditpol"] = c => c.OptPrefix("clear", "remove") || c.Opt("set") && Says(c, ":disable") && !Says(c, ":enable")
             ? Bad("Security.Audit{~}Off", "éteint l'enregistrement des événements de sécurité de Windows : les traces d'une attaque ne seront plus écrites", 80) : null,
-        ["wevtutil"] = c => c.Word("sl", "set-log") && (Says(c, "/e:false") || Says(c, "/enabled:false") || Says(c, "/logfilename:") || Says(c, "/lfn:")) && MainLogs.Any(l => Says(c, l))
+        ["wevtutil"] = c => c.Word("sl", "set-log") && (Says(c, "/e:false") || Says(c, "/enabled:false") || Says(c, "/logfilename:") || Says(c, "/lfn:")) && MainLogs!.Any(l => Says(c, l))
             ? Bad("Security.Event{~}LogOff", "éteint ou déplace un journal de Windows qui garde la trace des attaques", 85) : null,
         ["sdelete"] = SecureDelete,
         ["sdelete64"] = SecureDelete,

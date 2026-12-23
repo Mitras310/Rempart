@@ -326,7 +326,7 @@ public sealed partial class ScanJobManager
             RecurseSubdirectories = depth > 0,
             MaxRecursionDepth = depth == int.MaxValue ? int.MaxValue : depth,
             IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Offline | (FileAttributes)0x00400000 | (FileAttributes)0x00040000,
+            AttributesToSkip = FileAttributes.ReparsePoint | (FileAttributes)0x00400000 | (FileAttributes)0x00040000,
             ReturnSpecialDirectories = false
         };
 

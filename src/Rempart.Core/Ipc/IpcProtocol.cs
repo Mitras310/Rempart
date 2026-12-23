@@ -213,6 +213,12 @@ public static class IpcCommands
     /// <summary>Réponse du service quand une action qui affaiblit la protection exige d'abord le code de protection.</summary>
     public const string CodeRequired = "CODE_REQUIRED";
 
+    /// <summary>Réponse du service quand cette action attend l'accord de Windows (fenêtre « Voulez-vous autoriser… »).</summary>
+    public const string ConsentRequired = "CONSENT_REQUIRED";
+
+    /// <summary>Accord donné par un administrateur, à travers Windows, pour l'interface qui l'a demandé.</summary>
+    public const string CitadelApprove = "citadel.approve";
+
     public const string Ping = "ping";
 
     // Événements poussés
@@ -252,6 +258,9 @@ public sealed record CountRequest(int Count);
 public sealed record CitadelCodeRequest(string? Current, string? New);
 
 public sealed record CitadelUnlockRequest(string Code);
+
+/// <summary>Interface (processus) pour laquelle l'accord est donné.</summary>
+public sealed record CitadelApproveRequest(int Pid);
 
 /// <summary>Maintenance (installation, mise à jour, désinstallation) : les verrous sont levés pour quelques minutes.</summary>
 public sealed record CitadelMaintenanceRequest(bool Begin, string? Code, int Minutes, bool StopService);

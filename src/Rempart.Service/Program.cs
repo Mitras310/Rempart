@@ -125,6 +125,16 @@ if (args.Any(a => a.Equals("--brain-check", StringComparison.OrdinalIgnoreCase))
     return Rempart.Service.Cli.BrainTests.Check();
 }
 
+if (args.Any(a => a.Equals("--integrity-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return Rempart.Service.Cli.IntegrityTests.Check();
+}
+
+if (args.Length == 2 && args[0].Equals("--trust-audit", StringComparison.OrdinalIgnoreCase))
+{
+    return Rempart.Service.Cli.IntegrityTests.TrustAudit(args[1]);
+}
+
 if (args.Any(a => a.Equals("--launch-check", StringComparison.OrdinalIgnoreCase)))
 {
     return LaunchTests.Check();

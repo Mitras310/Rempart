@@ -43,7 +43,21 @@ public sealed class RansomwareShield : ShieldBase
         public readonly Queue<(DateTime When, int Hash, int Weight, bool Delete)> Events = new();
         public DateTime LastEvaluationUtc = DateTime.MinValue;
         public volatile bool EvaluationPending;
+
+        /// <summary>Documents réapparus avec une extension inconnue ajoutée (« rapport.docx.abcd »), sur dix minutes : chiffrement lent.</summary>
+        public readonly Queue<(DateTime When, int Hash)> Renamed = new();
+        public bool SlowJudged;
     }
+
+    /// <summary>Fenêtre et seuil du chiffrement volontairement lent, qui passe sous le seuil des dix secondes.</summary>
+    private static readonly TimeSpan SlowWindow = TimeSpan.FromMinutes(10);
+    private const int SlowDocuments = 30;
+
+    /// <summary>Extensions que des outils honnêtes ajoutent à un document : compression, signature, fiche d'une photo.</summary>
+    private static readonly HashSet<string> SidecarExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".gz", ".bz2", ".xz", ".zst", ".br", ".lz4", ".map", ".meta", ".sig", ".asc", ".gpg", ".torrent", ".aria2", ".xmp", ".thm", ".json", ".xml", ".txt", ".md5", ".sha1", ".sha256", ".import", ".license"
+    };
 
     /// <summary>
     /// Documents créés par un processus (15 dernières minutes). Supprimer ou renommer SES PROPRES fichiers n'est pas un
@@ -141,7 +155,8 @@ public sealed class RansomwareShield : ShieldBase
         var otherDrives = DriveInfo.GetDrives()
             .Where(d => d.DriveType == DriveType.Fixed && !d.RootDirectory.FullName.Equals(systemRoot, StringComparison.OrdinalIgnoreCase))
             .Select(d => d.RootDirectory.FullName);
-        _protectedNtRoots = roots.Concat(otherDrives).Select(r => NtPathConverter.ToNtPath(r).TrimEnd('\\') + "\\").ToArray();
+        // Et les dossiers partagés du réseau (disque de la maison) : un rançongiciel lancé ici les chiffre aussi.
+        _protectedNtRoots = roots.Concat(otherDrives).Select(r => NtPathConverter.ToNtPath(r).TrimEnd('\\') + "\\").Append(@"\Device\Mup\").ToArray();
 
         if (CanariesWanted)
         {
@@ -616,7 +631,7 @@ public sealed class RansomwareShield : ShieldBase
         var candidates = Engine.Processes.All
             .Where(p => p.Pid != Environment.ProcessId && !Rempart.Service.Agents.AgentSupervisor.IsAgent(p.Pid) && p.Pid > 4 && !p.Handled)
             .Where(p => !Engine.Processes.IsCritical(p) && !Engine.Exclusions.IsProcessExcluded(p.ImagePath))
-            .Where(p => !Engine.Processes.IsTrustedForBehavior(p))
+            .Where(p => !Engine.Processes.IsProven(p))
             .Take(400)
             .ToList();
 
@@ -729,10 +744,25 @@ public sealed class RansomwareShield : ShieldBase
         }
 
         var window = _windows.GetOrAdd(pid, _ => new BehaviorWindow());
-        int score = 0;
+        int score = 0, slow = 0;
         var now = DateTime.UtcNow;
         lock (window.Sync)
         {
+            if (weight == 2 && !SidecarExtensions.Contains(ext))
+            {
+                window.Renamed.Enqueue((now, pathHash));
+                while (window.Renamed.Count > 0 && (window.Renamed.Count > 400 || now - window.Renamed.Peek().When > SlowWindow))
+                {
+                    window.Renamed.Dequeue();
+                }
+
+                if (window.Renamed.Count >= SlowDocuments && !window.SlowJudged && window.Renamed.Select(r => r.Hash).Distinct().Count() is >= SlowDocuments and var many)
+                {
+                    window.SlowJudged = true;
+                    slow = many;
+                }
+            }
+
             window.Events.Enqueue((now, pathHash, weight, id == 26));
             while (window.Events.Count > 0 && (now - window.Events.Peek().When).TotalSeconds > 10)
             {
@@ -755,6 +785,26 @@ public sealed class RansomwareShield : ShieldBase
             int count = score;
             Post(() => EvaluateBehavior(pid, count, window));
         }
+        else if (slow > 0)
+        {
+            Post(() => EvaluateSlow(pid, slow, ext));
+        }
+    }
+
+    /// <summary>Chiffrement volontairement lent : trop peu de documents à la fois pour le seuil des dix secondes, mais il continue.</summary>
+    private void EvaluateSlow(int pid, int count, string extension)
+    {
+        var rec = Engine.Processes.Get(pid);
+        if (rec is null || rec.Handled || Engine.Exclusions.IsProcessExcluded(rec.ImagePath) || Engine.Processes.IsTrustedForBehavior(rec) && Engine.Processes.IsMicrosoftSigned(rec))
+        {
+            return;
+        }
+
+        CountEvent();
+        bool proven = Engine.Processes.IsProven(rec);
+        Engine.Response.HandleProcessThreat(rec, proven ? 55 : 78, "Rempart:Ransom/Behavior.SlowEncryption", ThreatCategory.Ransomware,
+            $"{count} documents ont reçu l'extension inconnue « {extension} » en moins de dix minutes : un chiffrement lent, pour ne pas se faire remarquer.", this,
+            quarantineImage: false, suspendOnSuspicious: true, blockNetwork: !proven);
     }
 
     private bool InProtectedRoots(string ntPath)
@@ -985,7 +1035,7 @@ public sealed class RansomwareShield : ShieldBase
         string reason = $"{files} documents remplacés par des données illisibles en moins de 30 secondes ({folder}) : chiffrement en cours.";
         if (rec is not null && !Engine.Exclusions.IsProcessExcluded(rec.ImagePath))
         {
-            bool trusted = Engine.Processes.IsTrustedForBehavior(rec);
+            bool trusted = Engine.Processes.IsProven(rec);
             Engine.Response.HandleProcessThreat(rec, trusted ? 65 : 95, "Rempart:Ransom/Behavior.InPlaceEncryption", ThreatCategory.Ransomware, reason, this,
                 quarantineImage: !trusted, suspendOnSuspicious: true, blockNetwork: !trusted);
         }
@@ -1011,7 +1061,8 @@ public sealed class RansomwareShield : ShieldBase
             }
 
             CountEvent();
-            bool trusted = Engine.Processes.IsTrustedForBehavior(rec);
+            bool trusted = Engine.Processes.IsProven(rec);
+            bool signed = !trusted && Engine.Processes.IsTrustedForBehavior(rec);
             bool deletionsOnly;
             lock (window.Sync)
             {
@@ -1031,7 +1082,8 @@ public sealed class RansomwareShield : ShieldBase
             else
             {
                 // Suppressions seules (nettoyage d'un dossier depuis un terminal…) : on demande, on n'arrête pas d'office.
-                score = count >= 30 && !deletionsOnly ? 92 : 65;
+                // Signé par un inconnu : toujours une question (un classeur de photos renomme aussi par centaines).
+                score = count >= 30 && !deletionsOnly ? signed ? 75 : 92 : 65;
             }
 
             Engine.Response.HandleProcessThreat(rec, score, "Rempart:Ransom/Behavior.MassModification", ThreatCategory.Ransomware,
@@ -1092,7 +1144,7 @@ public sealed class RansomwareShield : ShieldBase
             return; // auteur déjà neutralisé, en pause (décision demandée) ou terminé : rien de plus à faire
         }
 
-        if (rec is not null && !Engine.Processes.IsTrustedForBehavior(rec))
+        if (rec is not null && !Engine.Processes.IsProven(rec))
         {
             Engine.Response.HandleProcessThreat(rec, 85, "Rempart:Ransom/Behavior.ExtensionChange", ThreatCategory.Ransomware, reason, this,
                 quarantineImage: true, suspendOnSuspicious: true, blockNetwork: true);
@@ -1128,7 +1180,8 @@ public sealed class RansomwareShield : ShieldBase
         {
             lock (window.Sync)
             {
-                if (window.Events.Count == 0 || window.Events.Last().When < cutoff)
+                if ((window.Events.Count == 0 || window.Events.Last().When < cutoff) &&
+                    (window.Renamed.Count == 0 || DateTime.UtcNow - window.Renamed.Last().When > SlowWindow))
                 {
                     _windows.TryRemove(pid, out _);
                 }

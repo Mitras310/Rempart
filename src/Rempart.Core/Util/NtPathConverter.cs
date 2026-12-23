@@ -72,7 +72,7 @@ public static class NtPathConverter
 
         if (ntPath.StartsWith(@"\??\", StringComparison.Ordinal))
         {
-            return ntPath[4..];
+            return LocalFile.Exact(ntPath[4..]);
         }
 
         if (ntPath.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase))
@@ -80,9 +80,9 @@ public static class NtPathConverter
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), ntPath[12..]);
         }
 
-        if (ntPath.StartsWith(@"\Device\Mup\", StringComparison.OrdinalIgnoreCase))
+        if (Remote(ntPath) is { } remote)
         {
-            return @"\\" + ntPath[12..];
+            return remote;
         }
 
         if ((DateTime.UtcNow - _lastRefresh).TotalSeconds > 60)
@@ -96,15 +96,76 @@ public static class NtPathConverter
             }
         }
 
+        if (Lettered(ntPath) is { } known)
+        {
+            return known;
+        }
+
+        if (!IsVolume(ntPath))
+        {
+            return ntPath; // canal ou périphérique interne, pas un disque
+        }
+
+        // Disque inconnu : image (ISO, VHD) montée à l'instant, ou disque sans lettre. Un programme lancé de là doit rester lisible.
+        lock (Lock)
+        {
+            if ((DateTime.UtcNow - _lastRefresh).TotalMilliseconds > 400)
+            {
+                Refresh();
+            }
+        }
+
+        return Lettered(ntPath) ?? @"\\?\GLOBALROOT" + ntPath;
+    }
+
+    private static string? Lettered(string ntPath)
+    {
         foreach (var kv in _map)
         {
             if (ntPath.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase) &&
                 (ntPath.Length == kv.Key.Length || ntPath[kv.Key.Length] == '\\'))
             {
-                return kv.Value + ntPath[kv.Key.Length..];
+                return LocalFile.Exact(kv.Value + ntPath[kv.Key.Length..]);
             }
         }
 
-        return ntPath;
+        return null;
+    }
+
+    /// <summary>« \Device\HarddiskVolume9\… », « \Device\CdRom1\… », « \Device\ImDisk0\… » : un disque, avec un fichier dedans.</summary>
+    private static bool IsVolume(string ntPath)
+    {
+        if (!ntPath.StartsWith(@"\Device\", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        int end = ntPath.IndexOf('\\', 8);
+        string device = end > 8 ? ntPath[8..end] : "";
+        return device.Contains("Volume", StringComparison.OrdinalIgnoreCase) || device.Contains("CdRom", StringComparison.OrdinalIgnoreCase) ||
+               device.Contains("Disk", StringComparison.OrdinalIgnoreCase) || device.Contains("Floppy", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Fichier d'un autre ordinateur : « \Device\Mup\serveur\partage\… », avec parfois le fournisseur et la lettre au milieu
+    /// (« \Device\Mup\;WebDavRedirector\;Z:0000000000012345\serveur\… »).
+    /// </summary>
+    private static string? Remote(string ntPath)
+    {
+        foreach (string provider in new[] { @"\Device\Mup\", @"\Device\WebDavRedirector\", @"\Device\LanmanRedirector\" })
+        {
+            if (ntPath.StartsWith(provider, StringComparison.OrdinalIgnoreCase))
+            {
+                string rest = ntPath[provider.Length..];
+                while (rest.StartsWith(';') && rest.IndexOf('\\') is > 0 and var next)
+                {
+                    rest = rest[(next + 1)..];
+                }
+
+                return @"\\" + rest;
+            }
+        }
+
+        return null;
     }
 }

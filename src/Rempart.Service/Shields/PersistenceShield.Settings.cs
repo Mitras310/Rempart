@@ -48,7 +48,7 @@ public sealed partial class PersistenceShield
     private static string Unmask(string masked) => masked.Replace("{~}", "", StringComparison.Ordinal);
 
     /// <summary>Réglage surveillé : clé, valeur, donnée « affaiblie », libellé lisible.</summary>
-    private sealed record SecuritySetting(string SubKey, string Value, string Weak, string Label);
+    private sealed record SecuritySetting(string SubKey, string Value, string Weak, string Label, bool AlertOnly = false);
 
     private sealed record SettingState(string Norm, object? Raw, RegistryValueKind Kind);
 
@@ -70,7 +70,36 @@ public sealed partial class PersistenceShield
             "Brave : protection des cookies et des mots de passe enregistrés désactivée"),
         new(@"SOFTWARE\Policies\Chromium", Unmask("ApplicationBound{~}EncryptionEnabled"), "0",
             "Chromium : protection des cookies et des mots de passe enregistrés désactivée"),
+        // Mots de passe gardés en clair dans la mémoire de Windows, ou mémoire des mots de passe laissée sans protection.
+        new(@"SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest", Unmask("UseLogon{~}Credential"), "1", "Windows garde le mot de passe en clair dans sa mémoire"),
+        new(@"SYSTEM\CurrentControlSet\Control\Lsa", Unmask("RunAs{~}PPL"), "0", "Protection de la mémoire des mots de passe de Windows désactivée"),
+        // Avertissement de Windows devant un programme inconnu venu d'Internet.
+        new(@"SOFTWARE\Policies\Microsoft\Windows\System", Unmask("Enable{~}SmartScreen"), "0", "SmartScreen (avertissement devant un programme inconnu) désactivé"),
+        new(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer", Unmask("SmartScreen{~}Enabled"), "Off", "SmartScreen (avertissement devant un programme inconnu) désactivé"),
+        // Microsoft Defender éteint par une stratégie : l'utilisateur, lui, passe par la fenêtre de Windows.
+        new(@"SOFTWARE\Policies\Microsoft\Windows Defender", Unmask("Disable{~}AntiSpyware"), "1", "Microsoft Defender désactivé par une stratégie"),
+        new(@"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection", Unmask("Disable{~}RealtimeMonitoring"), "1",
+            "Protection en temps réel de Microsoft Defender désactivée par une stratégie"),
+        // Journaux de Windows : éteints, plus aucune trace.
+        new(@"SYSTEM\CurrentControlSet\Control\WMI\Autologger\EventLog-Security", "Start", "0", "Journal de sécurité de Windows éteint"),
+        new(@"SYSTEM\CurrentControlSet\Control\WMI\Autologger\EventLog-System", "Start", "0", "Journal système de Windows éteint"),
+        new(@"SYSTEM\CurrentControlSet\Control\WMI\Autologger\EventLog-Application", "Start", "0", "Journal des applications de Windows éteint"),
+        // Prise de contrôle à distance : l'utilisateur peut la vouloir, il est seulement prévenu.
+        new(@"SYSTEM\CurrentControlSet\Control\Terminal Server", Unmask("fDeny{~}TSConnections"), "0", "Bureau à distance ouvert : ce PC accepte d'être contrôlé depuis un autre", AlertOnly: true),
     };
+
+    /// <summary>Réglages propres à chaque compte.</summary>
+    private static readonly SecuritySetting[] UserSettings =
+    {
+        new(@"Software\Microsoft\Windows Script\Settings", Unmask("Amsi{~}Enable"), "0", "Analyse des scripts par l'antivirus désactivée"),
+        new(@"Software\Microsoft\Windows\CurrentVersion\Policies\System", Unmask("DisableTask{~}Mgr"), "1", "Gestionnaire des tâches interdit"),
+        new(@"Software\Microsoft\Windows\CurrentVersion\Policies\System", Unmask("DisableRegistry{~}Tools"), "1", "Éditeur du registre interdit"),
+        new(@"Software\Microsoft\Windows\CurrentVersion\Policies\Attachments", Unmask("SaveZone{~}Information"), "1",
+            "Fichiers venus d'Internet : Windows n'en garde plus la trace"),
+    };
+
+    private static readonly string DefenderExclusions = Unmask(@"SOFTWARE\Microsoft\Windows Defender\Exclu{~}sions");
+    private const string ExclusionThreat = "Rempart:Evasion/DefenderExclusion";
 
     private static readonly string[] OfficeApps = { "Word", "Excel", "PowerPoint", "Access", "Outlook", "Publisher", "Visio", "Project" };
 
@@ -78,7 +107,7 @@ public sealed partial class PersistenceShield
     private static readonly HashSet<string> SettingsWriters = new(StringComparer.OrdinalIgnoreCase)
     {
         "useraccountcontrolsettings.exe", "systemsettings.exe", "systemsettingsadminflows.exe", "mmc.exe", "gpupdate.exe",
-        "svchost.exe", "trustedinstaller.exe", "tiworker.exe"
+        "svchost.exe", "trustedinstaller.exe", "tiworker.exe", "securityhealthservice.exe", "sechealthui.exe"
     };
 
     /// <summary>Applications Office : la protection contre les macros se règle aussi depuis leur Centre de gestion de la confidentialité.</summary>
@@ -101,8 +130,10 @@ public sealed partial class PersistenceShield
             {
                 foreach (var setting in MachineSettings)
                 {
-                    CheckSetting(machine, "HKLM", setting.SubKey, setting.Value, setting.Weak, setting.Label, SettingsWriters, baseline, seen);
+                    CheckSetting(machine, "HKLM", setting.SubKey, setting.Value, setting.Weak, setting.Label, SettingsWriters, baseline, seen, setting.AlertOnly);
                 }
+
+                PollDefenderExclusions(machine, baseline, seen);
 
                 PollForcedExtensions(machine, "HKLM", baseline, seen);
             }
@@ -123,6 +154,11 @@ public sealed partial class PersistenceShield
                     }
 
                     string root = $@"HKU\{sid}";
+                    foreach (var setting in UserSettings)
+                    {
+                        CheckSetting(hive, root, setting.SubKey, setting.Value, setting.Weak, setting.Label, SettingsWriters, baseline, seen, setting.AlertOnly);
+                    }
+
                     PollOffice(hive, root, baseline, seen);
                     PollRunMru(hive, root, RunMruKey, baseline, seen);
                     PollRunMru(hive, root, TypedPathsKey, baseline, seen);
@@ -141,6 +177,55 @@ public sealed partial class PersistenceShield
         catch (Exception ex)
         {
             Log.LogDebug(ex, "Surveillance des réglages de sécurité interrompue");
+        }
+    }
+
+    /// <summary>
+    /// Nouvelle exclusion de Microsoft Defender : le premier geste de beaucoup de virus (« n'analyse plus C:\ »). Elle passe par Defender
+    /// lui-même, qui l'écrit : l'auteur est inconnu. Rempart prévient et ne touche pas aux réglages de Defender.
+    /// </summary>
+    private void PollDefenderExclusions(RegistryKey machine, bool baseline, HashSet<string> seen)
+    {
+        foreach (string list in new[] { "Paths", "Processes", "Extensions" })
+        {
+            string subKey = $@"{DefenderExclusions}\{list}";
+            string[] names;
+            try
+            {
+                using var key = machine.OpenSubKey(subKey);
+                names = key?.GetValueNames() ?? Array.Empty<string>();
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+            {
+                continue; // Windows ne montre cette liste qu'aux administrateurs
+            }
+
+            foreach (string name in names.Where(n => n.Length > 0))
+            {
+                string id = $@"HKLM\{subKey}|{name}";
+                seen.Add(id);
+                if (!_settings.TryAdd(id, new SettingState(name, null, RegistryValueKind.None)) || baseline || name.StartsWith(Rempart.Core.Util.RempartPaths.InstallDirectory, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                CountEvent();
+                string title = $"Microsoft Defender n'analysera plus « {Truncate(name, 120)} »";
+                const string detail = "Une exclusion vient d'être ajoutée à Microsoft Defender. Si ce n'est pas vous, c'est le geste d'un virus qui veut passer inaperçu : " +
+                                      "retirez-la dans Sécurité Windows et lancez une analyse complète. Rempart, lui, analyse toujours cet endroit.";
+                Engine.Alerts.Raise(new PendingAlert
+                {
+                    Kind = AlertKind.SuspiciousActivity,
+                    Severity = Severity.High,
+                    Title = title,
+                    Detail = detail,
+                    Path = $@"HKLM\{subKey}",
+                    ThreatName = ExclusionThreat,
+                    Score = 70,
+                    ShieldId = Id
+                });
+                PublishSetting(ActivityKind.Detection, Severity.High, title, detail, $@"HKLM\{subKey}", null, ActionTaken.Logged, ExclusionThreat, 70);
+            }
         }
     }
 
@@ -169,7 +254,7 @@ public sealed partial class PersistenceShield
 
     /// <summary>Lit un réglage ; s'il vient de passer à sa valeur affaiblie, juge le changement.</summary>
     private void CheckSetting(RegistryKey rootKey, string root, string subKey, string value, string weak, string label,
-        HashSet<string> trustedWriters, bool baseline, HashSet<string> seen)
+        HashSet<string> trustedWriters, bool baseline, HashSet<string> seen, bool alertOnly = false)
     {
         string id = $@"{root}\{subKey}|{value}";
         var current = ReadSetting(rootKey, subKey, value);
@@ -204,7 +289,7 @@ public sealed partial class PersistenceShield
         }
 
         bool interactive = microsoft && writer!.Name.Equals("regedit.exe", StringComparison.OrdinalIgnoreCase);
-        if (writer is null || interactive || Engine.Settings.ResponseMode == ResponseMode.AuditOnly)
+        if (writer is null || interactive || alertOnly || Engine.Settings.ResponseMode == ResponseMode.AuditOnly)
         {
             Engine.Alerts.Raise(new PendingAlert
             {

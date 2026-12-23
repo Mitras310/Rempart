@@ -1729,6 +1729,7 @@ public static class CliTools
         MonitorTests.Run(Truth);
         HardeningTests.Run(engine, options, Truth);
         SignatureTests.Run(Truth);
+        IntegrityTests.Run(Truth);
         CompanionTests.Run(Truth);
         RuleHoldTests.Run(Truth);
         ScriptBrainTests.Run(engine, options, Truth);

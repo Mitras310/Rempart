@@ -126,7 +126,7 @@ public sealed class StoryKeeper : IDisposable
         int weight = Math.Clamp(score, 10, 100);
         // Le service Windows Installer écrit les inscriptions de TOUS les paquets : le maillon revient au programme inscrit.
         bool installer = writer is not null && _engine.Processes.IsInstallerService(writer);
-        if (writer is not null && writer.Pid > 4 && !installer && !_engine.Processes.IsTrustedForBehavior(writer))
+        if (writer is not null && writer.Pid > 4 && !installer && !_engine.Processes.IsProven(writer))
         {
             AddFact(writer, AttackStage.Persistence, weight, "AUTOSTART|" + (target ?? what), $"{writer.Name} : {what}");
             return;
@@ -134,7 +134,7 @@ public sealed class StoryKeeper : IDisposable
 
         if ((writer is null || installer) && target is not null && File.Exists(target))
         {
-            foreach (var self in _engine.Processes.ByImage(target).Where(p => !_engine.Processes.IsTrustedForBehavior(p)).Take(4))
+            foreach (var self in _engine.Processes.ByImage(target).Where(p => !_engine.Processes.IsProven(p)).Take(4))
             {
                 AddFact(self, AttackStage.Persistence, Math.Max(weight, 30), "AUTOSTART|" + target,
                     installer ? $"{self.Name} a été inscrit au démarrage de Windows par l'installateur" : $"{self.Name} s'est inscrit lui-même au démarrage de Windows");
@@ -261,7 +261,11 @@ public sealed class StoryKeeper : IDisposable
 
         try
         {
-            return _engine.Trust.Verify(node.Image).Level is TrustLevel.Microsoft or TrustLevel.Signed;
+            // Signé par un inconnu et nouveau ici : il a sa place dans l'histoire (certificat volé, société écran).
+            var trust = _engine.Trust.Verify(node.Image);
+            return trust.Level == TrustLevel.Microsoft || trust.Level == TrustLevel.Signed &&
+                !(_engine.Processes.GetRecent(node.Pid) is { } rec ? _engine.Processes.IsUnprovenSigner(rec)
+                    : Rempart.Core.Engine.EstablishedPublishers.IsUnproven(trust.Level, trust.Signer, node.Image, habitual: false));
         }
         catch
         {

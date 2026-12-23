@@ -275,6 +275,19 @@ internal static class HardeningTests
         SelfInstallTests(truth);
         DisguiseTests(engine, truth);
 
+        // Vérification des signatures détournée (23/12) : sans cela, tout fichier paraît signé Microsoft, même aux yeux de Rempart.
+        truth("Signatures : la pièce de Windows", Shields.PersistenceShield.SameModule("WINTRUST.DLL", "WINTRUST.DLL") && Shields.PersistenceShield.SameModule(@"%SystemRoot%\System32\MSISIP.DLL", "MSISIP.DLL") &&
+            Shields.PersistenceShield.SameModule(Path.Combine(windows, "SysWOW64", "pwrshsip.dll"), "pwrshsip.dll"), "reconnue sous ses trois écritures");
+        truth("Signatures : une bibliothèque du même nom rangée ailleurs", !Shields.PersistenceShield.SameModule(@"C:\ProgramData\Essai\WINTRUST.DLL", "WINTRUST.DLL") && !Shields.PersistenceShield.SameModule("ntdll.dll", "WINTRUST.DLL"), "refusée");
+        var hijack = Judge(PersistenceKind.SensitiveValue, "Vérification des signatures de Windows", "FuncName", "DbgUiContinue", "CryptSIPVerifyIndirectData", "CryptSIPVerifyIndirectData", 95);
+        truth($"Signatures : vérification remplacée par une fonction qui dit toujours oui ({hijack.Score})", hijack.Score >= options.MaliciousThreshold, "remise en place");
+        var thief = Judge(PersistenceKind.LibraryEntry, "Module réseau à qui Windows confie le mot de passe à l'ouverture de session", "ProviderPath", typeof(HardeningTests).Assembly.Location, score: 75);
+        truth($"Mot de passe d'ouverture de session confié à une bibliothèque non signée ({thief.Score})", thief.Score >= options.SuspiciousThreshold, "suspect ou bloqué");
+        var official = Judge(PersistenceKind.LibraryEntry, "Module réseau à qui Windows confie le mot de passe à l'ouverture de session", "ProviderPath", @"%SystemRoot%\System32\ntlanman.dll", score: 75);
+        truth($"Module réseau de Windows ({official.Score})", official.Score < options.SuspiciousThreshold, "aucune remarque");
+        var hidden = Shields.PersistenceShield.CurrentEntries().Where(c => c.Label == "Vérification des signatures de Windows").ToList();
+        truth("Signatures : ce PC", hidden.Count >= 30 && hidden.All(c => PersistenceAnalyzer.Evaluate(c, engine, options).Score == 0), $"{hidden.Count} valeurs lues, toutes d'origine");
+
         // Virus « sans fichier » (labo 18/12, #59) : le démarrage lance PowerShell par une variable inventée et lit son code dans le registre.
         var fileless = Judge(PersistenceKind.CommandList, "Clé Run (utilisateur)", @"HKU\S-1-5-21-0-0-0-1001\Software\Microsoft\Windows\CurrentVersion\Run",
             S("%ESSAIX% -w 1 $c=(Get-Item", "Property -Path 'HKCU:\\SOFTWARE\\Essai\\').Valeur;%ESSAIX% ($c)"), score: 0);

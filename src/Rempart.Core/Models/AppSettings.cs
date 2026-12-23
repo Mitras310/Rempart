@@ -79,6 +79,12 @@ public sealed class AppSettings
     /// </summary>
     public bool NetworkBrainActs { get; set; }
 
+    /// <summary>
+    /// Baisser la protection (couper un bouclier, exclure un dossier, restaurer un virus…) demande l'accord de Windows. Sans cela, un virus
+    /// sans aucun droit pourrait cliquer à la place de l'utilisateur.
+    /// </summary>
+    public bool ConfirmWeakening { get; set; } = true;
+
     public int MaxFileSizeMB { get; set; } = 200;
 
     public bool Notifications { get; set; } = true;

@@ -7,6 +7,8 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- .NET ne charge plus de code désigné par une variable de l'utilisateur (DOTNET_STARTUP_HOOKS) dans un programme de Rempart. -->
+    <StartupHookSupport>false</StartupHookSupport>
     <ApplicationIcon>$(RempartIcon)</ApplicationIcon>
     <ImplicitUsings>disable</ImplicitUsings>
     <!-- WPF déclare la prise en charge DPI par moniteur dans app.manifest (WinForms ne sert qu'à l'icône de notification). -->

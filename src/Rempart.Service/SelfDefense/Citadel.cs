@@ -677,13 +677,20 @@ public sealed class Citadel : IDisposable
     }
 
     /// <summary>Commandes qui AFFAIBLISSENT la protection : elles exigent le code, s'il y en a un.</summary>
-    public bool RequiresCode(string command, JsonElement? data)
-    {
-        if (!CodeSet)
-        {
-            return false;
-        }
+    public bool RequiresCode(string command, JsonElement? data) => CodeSet && LowersProtection(command, data);
 
+    /// <summary>
+    /// Cette demande attend-elle l'accord de Windows ? (Sans code choisi : le code, lui, suffit.) Les réponses du pare-feu à une connexion
+    /// n'en ont pas besoin : elles ne concernent qu'un programme, et reviennent souvent.
+    /// </summary>
+    public bool RequiresConsent(string command, JsonElement? data) =>
+        _active && !CodeSet && _engine.Settings.ConfirmWeakening &&
+        command is not (IpcCommands.FirewallAnswer or IpcCommands.FirewallApp or IpcCommands.NetworkUnblockApp or IpcCommands.NetworkUnblockIp) &&
+        LowersProtection(command, data);
+
+    /// <summary>Cette demande affaiblit-elle la protection ?</summary>
+    private bool LowersProtection(string command, JsonElement? data)
+    {
         try
         {
             return command switch
@@ -723,6 +730,15 @@ public sealed class Citadel : IDisposable
         (before.AutoBlockNetworkOnThreat && !after.AutoBlockNetworkOnThreat) ||
         (before.CanaryFiles && !after.CanaryFiles) ||
         (before.ScanRemovableDrives && !after.ScanRemovableDrives) ||
+        (before.ScanArchives && !after.ScanArchives) ||
+        (before.ProgramBrain && !after.ProgramBrain) ||
+        (before.ScriptBrain && !after.ScriptBrain) ||
+        (before.AttackStory && !after.AttackStory) ||
+        (before.VigilanceBrain && !after.VigilanceBrain) ||
+        (before.NetworkBrain && !after.NetworkBrain) ||
+        (before.NetworkBrainActs && !after.NetworkBrainActs) ||
+        (before.ConfirmWeakening && !after.ConfirmWeakening) ||
+        (after.MaxFileSizeMB < before.MaxFileSizeMB && after.MaxFileSizeMB < 100) ||
         after.Sensitivity < before.Sensitivity ||
         after.ScriptDownloads < before.ScriptDownloads ||
         ShieldIds.All.Any(id => before.IsShieldEnabled(id) && !after.IsShieldEnabled(id));

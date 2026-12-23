@@ -6,6 +6,8 @@
     <OutputType>Exe</OutputType>
     <UserSecretsId>rempart-service-local</UserSecretsId>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- .NET ne charge plus de code désigné par une variable de l'utilisateur (DOTNET_STARTUP_HOOKS) dans un programme de Rempart. -->
+    <StartupHookSupport>false</StartupHookSupport>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <TieredPGO>true</TieredPGO>

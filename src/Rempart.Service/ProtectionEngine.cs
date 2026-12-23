@@ -40,11 +40,12 @@ public sealed class ProtectionEngine : IDisposable
         RunningAsService = WindowsServiceHelpers.IsWindowsService();
         Elevated = RempartPaths.IsElevated();
 
-        RempartPaths.EnsureCreated();
         if (RempartPaths.IsSystemAccount())
         {
             RempartPaths.HardenDataDirectory();
         }
+
+        RempartPaths.EnsureCreated();
 
         _settings = JsonFileStore.Load<AppSettings>(RempartPaths.SettingsFile);
         _settings.Normalize();
@@ -65,7 +66,7 @@ public sealed class ProtectionEngine : IDisposable
         // Vigilance : un fichier sorti d'une archive ou déposé par un programme venus d'Internet est analysé comme tel.
         ScanEngine.LineageOf = path => Settings.VigilanceBrain ? Vigilance.Recall(path, DateTime.UtcNow) : null;
         Quarantine = new QuarantineManager(RempartPaths.Quarantine);
-        Processes = new ProcessTracker(Trust);
+        Processes = new ProcessTracker(Trust) { Habitual = hash => Settings.MemoryBrain && Memory.Recall(hash) is { IsHabitual: true } };
         History = new ThreatHistory(this);
         Etw = new EtwHub(loggerFactory.CreateLogger<EtwHub>());
         KernelProcesses = new KernelProcessTrace(loggerFactory.CreateLogger<KernelProcessTrace>());
@@ -698,6 +699,12 @@ public sealed class ProtectionEngine : IDisposable
     private QuarantineItem QuarantineByUser(string path)
     {
         var scan = Scanner.ScanFile(path, ScanOptions.FromSettings(Settings, useCache: false));
+        if (scan is { Trust: TrustLevel.Microsoft, Verdict: Verdict.Clean } &&
+            path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Ce fichier fait partie de Windows et il est sain : le retirer pourrait empêcher le PC de démarrer.");
+        }
+
         foreach (var proc in Processes.ByImage(path).Where(p => !Processes.IsCritical(p)))
         {
             Response.TerminateTree(proc, "Mise en quarantaine demandée");

@@ -251,7 +251,14 @@ public sealed class FirewallEngine : IDisposable
     private bool MayAutoAllow(KnownProgram known) =>
         known.Path == "System" ? _config.AllowMicrosoft
         : !ProcessTracker.IsAbusable(known.Path) &&
-          (known.Trust == TrustLevel.Microsoft && _config.AllowMicrosoft || known.Trust == TrustLevel.Signed && _config.AllowSigned);
+          (known.Trust == TrustLevel.Microsoft && _config.AllowMicrosoft || known.Trust == TrustLevel.Signed && _config.AllowSigned && IsProven(known));
+
+    /// <summary>
+    /// Signé par un inconnu, rangé chez l'utilisateur et arrivé il y a moins de cinq jours : sa signature n'ouvre pas Internet toute seule (un
+    /// certificat se vole ou s'achète). En mode Demander, la question est posée.
+    /// </summary>
+    private static bool IsProven(KnownProgram known) =>
+        !Rempart.Core.Engine.EstablishedPublishers.IsUnproven(known.Trust, known.Signer, known.Path, habitual: DateTime.UtcNow - known.FirstUtc > TimeSpan.FromDays(5));
 
     // ------------------------------------------------------------------ Filtres
 

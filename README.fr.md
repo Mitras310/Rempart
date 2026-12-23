@@ -142,10 +142,16 @@ l'événement, programme, famille de menace, certitude, action effectuée et bou
 |---|---|---|
 | [signature-base](https://github.com/Neo23x0/signature-base) (Florian Roth / Nextron Systems) | ~5 800 règles YARA actives : familles de malwares, outils offensifs, webshells, rançongiciels, APT | public, licence **DRL 1.1** (attribution conservée dans `Signatures\signature-base-LICENCE.txt`) |
 | [YARA Forge](https://github.com/YARAHQ/yara-forge) (YARA HQ), paquet « core » | ~5 000 règles YARA actives, réunies à partir de dizaines de dépôts publics de recherche et filtrées pour limiter les fausses alertes | public ; chaque règle garde son auteur et sa licence dans ses métadonnées (`Signatures\yara-forge-LICENCE.txt`) |
-| [LOLDrivers](https://www.loldrivers.io) (Magic Sword et contributeurs) | SHA-256 d'environ 1 900 pilotes noyau vulnérables et 300 malveillants | public, Apache-2.0 (`Signatures\loldrivers-LICENCE.txt`) |
+| [LOLDrivers](https://www.loldrivers.io) (Magic Sword et contributeurs) | empreintes d'environ 1 900 pilotes noyau vulnérables et 300 malveillants, fichier entier et partie signée | public, Apache-2.0 (`Signatures\loldrivers-LICENCE.txt`) |
 | Catalogues [Scoop](https://scoop.sh) (Main et Extras) | ~5 200 empreintes SHA-256 publiées de programmes officiels, seulement pour leur épargner le modèle d'apprentissage ; signatures, règles et comportement s'appliquent toujours | public, Unlicense |
 | [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | adresses IP de serveurs de commande actifs (bloquées par le pare-feu WFP ; adresses privées toujours ignorées) | public |
 | [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) (Robert J. Joyce et al.) | caractéristiques et étiquettes d'environ 2,9 millions de programmes Windows (aucun programme lui-même), qui ont servi à entraîner le modèle de détection par apprentissage automatique, livré dans Rempart et exécuté sur le PC | public, Apache-2.0 |
+| [SigmaHQ](https://github.com/SigmaHQ/sigma) (Sigma HQ et 415 auteurs de règles) | 1 428 règles de détection qu'une ligne de commande suffit à juger ; l'alerte nomme la règle et son auteur | public, licence **DRL 1.1** |
+| [LOLBAS](https://lolbas-project.github.io) (projet LOLBAS) | façons publiées de détourner les outils de Windows, qui ont servi à vérifier le catalogue de Rempart | public, GPL-3.0 |
+| [HijackLibs](https://hijacklibs.net) (Wietze Beukema et contributeurs) | couples de programmes honnêtes et de bibliothèques que les pirates glissent à côté | public, GPL-3.0 |
+| Autorités de certification ([CCADB](https://www.ccadb.org) et 61 listes officielles de révocation) | autorités publiques et environ 50 900 certificats de signature retirés | public |
+| [Étude NDSS 2026](https://doi.org/10.5281/zenodo.17666996) sur les certificats de signature détournés | environ 1 900 certificats connus pour avoir signé des malwares | public, MIT |
+| [CESNET-CC25](https://zenodo.org/records/16753890) (CESNET), [TQH-C2](https://zenodo.org/records/21523144), [UMUDGA](https://doi.org/10.17632/y8ph45msv8.1) (université de Murcie), [Selvi](https://zenodo.org/records/4643821), [Patsakis et Casino](https://zenodo.org/records/4010620) | trafic enregistré de serveurs d'attaque et noms de sites fabriqués par des malwares, pour régler et vérifier le gardien du réseau | public, CC BY 4.0 (UMUDGA : MIT) |
 | [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | empreintes SHA-256 des malwares récents (48 dernières heures, cumulées à chaque mise à jour) | clé gratuite (auth.abuse.ch), facultative |
 | [ThreatFox](https://threatfox.abuse.ch/) et [URLhaus](https://urlhaus.abuse.ch/) (abuse.ch) | serveurs qui commandent ou distribuent des malwares, pour que le gardien du réseau les reconnaisse (jamais pour entraîner un modèle) | clé gratuite (auth.abuse.ch), facultative |
 
@@ -429,6 +435,10 @@ livrée avec Rempart (`Signatures\signature-base-LICENCE.txt`).
 Le modèle de détection par apprentissage automatique a été entraîné par Rempart sur le jeu de données **EMBER2024**
 (licence Apache 2.0) ; son extraction de caractéristiques reproduit en C# la bibliothèque libre `thrember` (licence
 Apache 2.0).
+
+Les règles **SigmaHQ** intégrées à Rempart sont utilisées selon la **Detection Rule License (DRL) 1.1** : chaque règle garde son
+auteur, affiché avec l'alerte. Les autres sources publiques (LOLBAS, HijackLibs, CCADB, NDSS 2026, CESNET-CC25…) sont citées avec
+leur licence dans [Base de signatures](#base-de-signatures) et dans [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 Le bac à sable des scripts exécute le JavaScript avec **Jint** (Sebastien Ros, licence BSD 2-Clause) et son analyseur
 **Acornima** (Adam Simon, licence BSD 3-Clause) ; leurs mentions sont livrées avec Rempart

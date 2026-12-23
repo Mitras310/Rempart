@@ -65,8 +65,8 @@ internal sealed class SentinelColony : IDisposable
     {
         IgnoreInaccessible = true,
         RecurseSubdirectories = false,
-        // Liens, fichiers hors ligne et fichiers « cloud » non téléchargés : jamais suivis.
-        AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Offline | (FileAttributes)0x00400000 | (FileAttributes)0x00040000
+        // Liens et fichiers « cloud » non téléchargés : jamais suivis. (L'attribut « hors ligne », lui, se pose sur n'importe quel fichier.)
+        AttributesToSkip = FileAttributes.ReparsePoint | (FileAttributes)0x00400000 | (FileAttributes)0x00040000
     };
 
     private readonly ISentinelHost _host;

@@ -472,6 +472,18 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Margin="0,0,20,0">
+                                <TextBlock Text="Accord de Windows pour baisser la protection" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}" Text="Couper un bouclier, exclure un dossier ou restaurer un fichier affiche la fenêtre de confirmation de Windows (une fois toutes les 10 minutes). Un virus ne peut pas cliquer dessus à votre place." />
+                            </StackPanel>
+                            <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding ConfirmWeakening, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Style="{StaticResource Separator}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,20,0">
                                 <TextBlock Text="Couper le réseau des menaces" Style="{StaticResource SettingTitle}" />
                                 <TextBlock Style="{StaticResource Body}" Text="Tout processus détecté perd immédiatement l'accès à Internet : vos données ne peuvent pas être exfiltrées." />
                             </StackPanel>

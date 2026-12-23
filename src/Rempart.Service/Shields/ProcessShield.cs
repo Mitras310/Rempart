@@ -229,7 +229,7 @@ public sealed partial class ProcessShield : ShieldBase
 
         var creator = Engine.Processes.Get(request.CreatingProcessId) ?? Engine.Processes.Get(request.ParentProcessId);
         string? parentImage = Engine.Processes.Get(request.CreatingProcessId)?.ImagePath ?? Engine.Processes.Get(request.ParentProcessId)?.ImagePath;
-        ScanResult? scan = File.Exists(image) ? Engine.Scanner.ScanFile(image, Engine.CurrentScanOptions()) : null;
+        ScanResult? scan = ScanImage(image);
         var cmd = AnalyzeCommand(image, request.CommandLine, parentImage, scan, creator?.CommandLine);
 
         var (malicious, suspicious) = settings.Thresholds;
@@ -534,6 +534,14 @@ public sealed partial class ProcessShield : ShieldBase
     {
         var cmd = CommandLineAnalyzer.Analyze(Engine.Scanner.Rules, image, commandLine, parentImage, running: true);
         bool changed = false;
+
+        // Programme lancé directement depuis un serveur d'Internet, sans jamais être copié sur le PC : la ruse des raccourcis piégés
+        // (« \\adresse@80\dossier\facture.exe »). Aucun logiciel honnête ne se lance ainsi.
+        if (RemoteImage(image, readable: scan is not null) is { } away)
+        {
+            cmd.Findings.Add(away);
+            changed = true;
+        }
 
         // Programme inconnu qui reçoit une adresse Internet et un fichier à écrire.
         bool unknown = scan is null || scan.Trust is not (TrustLevel.Microsoft or TrustLevel.Signed);
@@ -1050,7 +1058,8 @@ public sealed partial class ProcessShield : ShieldBase
                     }
 
                     _mainStarts[pid] = DateTime.UtcNow;
-                    OnProcessStarted(pid, ppid, image, fromEtw: true);
+                    // En-tête de l'événement = programme qui crée vraiment celui-ci ; le parent annoncé, lui, peut être faux.
+                    OnProcessStarted(pid, ppid, image, fromEtw: true, creator: e.ProcessID);
                 }
 
                 break;
@@ -1208,9 +1217,10 @@ public sealed partial class ProcessShield : ShieldBase
 
     // ------------------------------------------------------------------ Lancement de processus
 
-    private void OnProcessStarted(int pid, int ppid, string image, bool fromEtw)
+    private void OnProcessStarted(int pid, int ppid, string image, bool fromEtw, int creator = 0)
     {
-        var rec = Engine.Processes.OnStart(pid, ppid, image, DateTime.UtcNow);
+        var rec = Engine.Processes.OnStart(pid, ppid, image, DateTime.UtcNow, creator);
+        ppid = rec.ParentPid > 0 ? rec.ParentPid : ppid;
         _judge?.OnProcessStarted(rec);
         Engine.Stories.OnLaunch(pid, ppid, image, rec.StartUtc);
         if (Engine.Settings.VigilanceBrain && Engine.Vigilance.HasMoments)
@@ -1410,6 +1420,68 @@ public sealed partial class ProcessShield : ShieldBase
         }
     }
 
+    /// <summary>
+    /// Programme en pause dont le code en mémoire n'est pas celui du fichier (null : rien d'anormal). Le constat est refait un instant plus
+    /// tard : une mise à jour qui remplace un fichier au même moment ne doit pas passer pour une ruse.
+    /// </summary>
+    private static string? Impostor(ProcessRecord rec)
+    {
+        var found = ImageIntegrity.Check(rec.Pid, rec.ImagePath);
+        if (found == ImageIntegrity.Finding.None)
+        {
+            return null;
+        }
+
+        Thread.Sleep(40);
+        return ImageIntegrity.Check(rec.Pid, rec.ImagePath) != found ? null : found == ImageIntegrity.Finding.Vanished
+            ? "Ce programme a effacé son propre fichier avant de démarrer : rien ne pouvait être analysé"
+            : "Le programme chargé en mémoire n'est pas le fichier du disque : ce qui s'exécute est caché aux antivirus";
+    }
+
+    /// <summary>
+    /// Contenu du programme lancé (null : illisible). Rangé sur un autre ordinateur, il est lu sans jamais attendre longtemps ; sur un serveur
+    /// d'Internet, il n'est pas lu du tout : le lancer de là suffit à le juger.
+    /// </summary>
+    private ScanResult? ScanImage(string path)
+    {
+        var options = Engine.CurrentScanOptions().ForLaunch();
+        if (!LocalFile.IsRemote(path))
+        {
+            return File.Exists(path) ? Engine.Scanner.ScanFile(path, options) : null;
+        }
+
+        if (LocalFile.InternetServer(path) is not null)
+        {
+            return null;
+        }
+
+        var reading = Task.Run(() => File.Exists(path) ? Engine.Scanner.ScanFile(path, options) : null);
+        return reading.Wait(ProcessTracker.RemoteReadMs) ? reading.Result : null;
+    }
+
+    /// <summary>Programme rangé sur un autre ordinateur (null : rien à en dire).</summary>
+    internal static ThreatFinding? RemoteImage(string image, bool readable) =>
+        LocalFile.InternetServer(image) is { } server
+            ? new ThreatFinding("CMD.REMOTE", "Rempart:Trojan/RemoteLaunch", ThreatCategory.Trojan, 95,
+                $"Programme lancé directement depuis un serveur d'Internet ({server}), sans être copié sur ce PC.")
+            : !readable && LocalFile.IsRemote(image)
+                ? new ThreatFinding("CMD.REMOTE.UNREAD", "Rempart:Behavior/RemoteLaunch", ThreatCategory.Trojan, 45,
+                    "Programme lancé depuis un autre ordinateur, que Rempart n'a pas pu lire.")
+                : null;
+
+    /// <summary>Programme non approuvé qui en lance un autre en désignant un faux parent (l'Explorateur, un service de Windows…).</summary>
+    private ThreatFinding? FalseParent(ProcessRecord rec, ProcessRecord creator)
+    {
+        if (rec.ClaimedParentPid == 0 || Engine.Processes.IsProven(creator))
+        {
+            return null;
+        }
+
+        string claimed = Engine.Processes.GetRecent(rec.ClaimedParentPid)?.Name ?? $"PID {rec.ClaimedParentPid}";
+        return new ThreatFinding("CMD.PARENT", "Rempart:Evasion/FakeParent", ThreatCategory.Evasion, 45,
+            $"« {creator.Name} » lance ce programme en le faisant passer pour lancé par « {claimed} » : une ruse pour brouiller les pistes.");
+    }
+
     private void AnalyzeStart(ProcessRecord rec)
     {
         bool keepSuspended = false;
@@ -1419,9 +1491,9 @@ public sealed partial class ProcessShield : ShieldBase
             var parentRecord = Engine.Processes.Get(rec.ParentPid);
             string? parentImage = parentRecord?.ImagePath;
             ScanResult? image = null;
-            if (File.Exists(rec.ImagePath))
+            if (ScanImage(rec.ImagePath) is { } scanned)
             {
-                image = Engine.Scanner.ScanFile(rec.ImagePath, Engine.CurrentScanOptions());
+                image = scanned;
                 rec.ImageSha256 ??= image.Sha256?.ToLowerInvariant();
             }
 
@@ -1432,8 +1504,26 @@ public sealed partial class ProcessShield : ShieldBase
                 rec.Trust = null;
             }
 
+            if (rec.Suspended && Impostor(rec) is { } trick)
+            {
+                _holds.TryRemove(rec.Pid, out _);
+                rec.LaunchHold = false;
+                keepSuspended = Engine.Response.HandleProcessThreat(rec, 95, "Rempart:Behavior/HiddenImage", ThreatCategory.Evasion, trick, this,
+                    quarantineImage: false, suspendOnSuspicious: true) == ActionTaken.Suspended;
+                return;
+            }
+
             Engine.Processes.GetTrust(rec);
             var cmd = AnalyzeCommand(rec.ImagePath, rec.CommandLine, parentImage, image, parentRecord?.CommandLine);
+            if (parentRecord is not null && FalseParent(rec, parentRecord) is { } lie)
+            {
+                cmd.Findings.Add(lie);
+                cmd.Score = Math.Min(100, cmd.Score + lie.Score);
+                if (cmd.ThreatName is null)
+                {
+                    (cmd.ThreatName, cmd.Category) = (lie.Name, lie.Category);
+                }
+            }
 
             int imageScore = image?.Score ?? 0;
             int total = Math.Min(100, imageScore + cmd.Score);
@@ -1728,7 +1818,7 @@ public sealed partial class ProcessShield : ShieldBase
     private void CheckSelfTermination(int callerPid)
     {
         var caller = Engine.Processes.Get(callerPid);
-        if (caller is null || Engine.Processes.IsTrustedForBehavior(caller) || Engine.Processes.IsCritical(caller))
+        if (caller is null || Engine.Processes.IsProven(caller) || Engine.Processes.IsCritical(caller))
         {
             return;
         }

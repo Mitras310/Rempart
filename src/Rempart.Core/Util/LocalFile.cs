@@ -53,6 +53,40 @@ public static class LocalFile
         return b[0] is 10 or 127 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 169 && b[1] == 254);
     }
 
+    /// <summary>
+    /// Adresse exacte d'un fichier dont Windows « corrige » le nom : « virus.exe. » ou « virus.exe  » (point ou espace final) se lancent,
+    /// mais une ouverture ordinaire cherche « virus.exe » et ne trouve rien. L'adresse « \\?\ » est prise au mot.
+    /// </summary>
+    public static string Exact(string path)
+    {
+        if (path.Length < 4 || path[1] != ':' || path[2] != '\\')
+        {
+            return path;
+        }
+
+        try
+        {
+            // Seulement quand la correction change le nom sans que le chemin contienne de « . » ou de « .. » à résoudre.
+            return path[^1] is '.' or ' ' || path.Contains(@".\", StringComparison.Ordinal) || path.Contains(@" \", StringComparison.Ordinal) || IsDeviceName(path)
+                ? path.Contains(@"\..\", StringComparison.Ordinal) || path.Contains(@"\.\", StringComparison.Ordinal) || path.EndsWith(@"\..", StringComparison.Ordinal) || path.EndsWith(@"\.", StringComparison.Ordinal) ||
+                  Path.GetFullPath(path).Equals(path, StringComparison.Ordinal) ? path : @"\\?\" + path
+                : path;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return path;
+        }
+    }
+
+    /// <summary>Nom réservé par Windows (« aux.exe », « con.dll ») : lui aussi change de sens dans une ouverture ordinaire.</summary>
+    private static bool IsDeviceName(string path)
+    {
+        string name = Path.GetFileName(path);
+        int dot = name.IndexOf('.');
+        string stem = (dot >= 0 ? name[..dot] : name).TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" || stem.Length == 4 && char.IsAsciiDigit(stem[3]) && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal));
+    }
+
     /// <summary>Le fichier existe sur ce PC. Un chemin vers un autre ordinateur répond toujours non, sans le contacter.</summary>
     public static bool Exists([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? path) => !string.IsNullOrEmpty(path) && !IsRemote(path) && File.Exists(path);
 }

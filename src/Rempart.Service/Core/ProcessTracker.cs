@@ -9,6 +9,12 @@ public sealed class ProcessRecord
 {
     public int Pid { get; init; }
     public int ParentPid { get; set; }
+
+    /// <summary>
+    /// Parent annoncé à Windows quand il est faux : un programme peut désigner n'importe quel autre comme « parent » de ce qu'il lance, pour
+    /// faire croire à un geste de l'Explorateur. <see cref="ParentPid"/> est alors le vrai créateur. 0 : aucun mensonge.
+    /// </summary>
+    public int ClaimedParentPid { get; set; }
     public string ImagePath { get; set; } = "";
     public string Name => string.IsNullOrEmpty(ImagePath) ? $"PID {Pid}" : Path.GetFileName(ImagePath);
     public string? CommandLine { get; set; }
@@ -112,7 +118,37 @@ public sealed class ProcessTracker
     /// Lancement annoncé par Windows. Un programme qui agit dès sa première seconde (connexion, fichier) a déjà sa fiche, ouverte
     /// par <see cref="Get"/> : elle est gardée, sinon tout ce que les cerveaux y ont noté serait perdu.
     /// </summary>
-    public ProcessRecord OnStart(int pid, int parentPid, string imagePath, DateTime startUtc)
+    /// <param name="pid">Le nouveau programme.</param>
+    /// <param name="parentPid">Parent annoncé.</param>
+    /// <param name="imagePath">Son fichier.</param>
+    /// <param name="startUtc">Heure du lancement.</param>
+    /// <param name="creatorPid">Programme qui l'a réellement créé, vu par le noyau (0 : inconnu).</param>
+    public ProcessRecord OnStart(int pid, int parentPid, string imagePath, DateTime startUtc, int creatorPid = 0)
+    {
+        int claimed = 0;
+        if (creatorPid > 4 && creatorPid != parentPid && creatorPid != pid && Get(creatorPid) is { } creator && !IsBroker(creator.ImagePath, _windowsDir))
+        {
+            (claimed, parentPid) = (parentPid, creatorPid);
+        }
+
+        var record = Register(pid, parentPid, imagePath, startUtc);
+        if (claimed != 0)
+        {
+            record.ClaimedParentPid = claimed;
+        }
+
+        return record;
+    }
+
+    /// <summary>
+    /// Composant de Windows qui lance un programme au nom d'un autre (élévation des droits, applications du Store) : le parent qu'il annonce est
+    /// le vrai demandeur. Un outil de Windows détournable (PowerShell…) n'en fait pas partie.
+    /// </summary>
+    internal static bool IsBroker(string imagePath, string windowsDir) =>
+        imagePath.StartsWith(windowsDir, StringComparison.OrdinalIgnoreCase) && !IsAbusable(imagePath) &&
+        Rempart.Core.Engine.ScanEngine.GetLocationTrust(imagePath) == Rempart.Core.Engine.ScanEngine.LocationTrust.AdminProtected;
+
+    private ProcessRecord Register(int pid, int parentPid, string imagePath, DateTime startUtc)
     {
         var fresh = new ProcessRecord { Pid = pid, ParentPid = parentPid, ImagePath = imagePath, StartUtc = startUtc };
         var rec = _processes.AddOrUpdate(pid, fresh, (_, known) => IsSameProcess(known, imagePath, startUtc, ProcessNative.GetStartTime(pid)) ? known : fresh);
@@ -210,11 +246,28 @@ public sealed class ProcessTracker
             return rec.Trust;
         }
 
-        rec.Trust = string.IsNullOrEmpty(rec.ImagePath) || !rec.ImagePath.Contains('\\')
-            ? new TrustInfo(TrustLevel.Unknown, null, "Chemin inconnu")
-            : _trust.Verify(rec.ImagePath);
+        if (string.IsNullOrEmpty(rec.ImagePath) || !rec.ImagePath.Contains('\\'))
+        {
+            rec.Trust = new TrustInfo(TrustLevel.Unknown, null, "Chemin inconnu");
+        }
+        else if (Rempart.Core.Util.LocalFile.IsRemote(rec.ImagePath))
+        {
+            // Fichier d'un autre ordinateur : jamais de confiance par défaut, et jamais d'attente sans fin s'il ne répond plus.
+            string path = rec.ImagePath;
+            var reading = Task.Run(() => _trust.Verify(path));
+            rec.Trust = Rempart.Core.Util.LocalFile.InternetServer(path) is null && reading.Wait(RemoteReadMs) ? reading.Result
+                : new TrustInfo(TrustLevel.Unknown, null, "Fichier d'un autre ordinateur");
+        }
+        else
+        {
+            rec.Trust = _trust.Verify(rec.ImagePath);
+        }
+
         return rec.Trust;
     }
+
+    /// <summary>Attente maximale d'un fichier rangé sur un autre ordinateur.</summary>
+    internal const int RemoteReadMs = 2500;
 
     public static bool IsAbusable(string imagePath) => AbusableSignedBinaries.Contains(Path.GetFileName(imagePath));
 
@@ -234,6 +287,20 @@ public sealed class ProcessTracker
         return level is TrustLevel.Microsoft or TrustLevel.Signed;
     }
 
+    /// <summary>Programme lancé ici régulièrement depuis des jours, d'après la mémoire du PC (null : mémoire éteinte).</summary>
+    public Func<string, bool>? Habitual { get; set; }
+
+    /// <summary>Signé par un inconnu et tout nouveau ici : sa signature ne le dispense pas d'être surveillé.</summary>
+    public bool IsUnprovenSigner(ProcessRecord rec)
+    {
+        var trust = GetTrust(rec);
+        return trust.Level == TrustLevel.Signed && EstablishedPublishers.IsUnproven(trust.Level, trust.Signer, rec.ImagePath, habitual: false) &&
+               !(Habitual is { } known && HashOf(rec) is { Length: 64 } hash && known(hash));
+    }
+
+    /// <summary>Programme dont les gestes graves peuvent être crus honnêtes : signé, et par quelqu'un que l'on connaît.</summary>
+    public bool IsProven(ProcessRecord rec) => IsTrustedForBehavior(rec) && !IsUnprovenSigner(rec);
+
     public bool IsMicrosoftSigned(ProcessRecord rec) => GetTrust(rec).Level == TrustLevel.Microsoft;
 
     /// <summary>
@@ -252,7 +319,13 @@ public sealed class ProcessTracker
             return false;
         }
 
-        if (rec.ImageSha256 is null)
+        return HashOf(rec) is { } hash && exclusions.IsHashExcluded(hash);
+    }
+
+    /// <summary>Empreinte du fichier du programme (null : illisible, ou rangé sur un autre ordinateur et pas encore lu).</summary>
+    private static string? HashOf(ProcessRecord rec)
+    {
+        if (rec.ImageSha256 is null && !Rempart.Core.Util.LocalFile.IsRemote(rec.ImagePath))
         {
             try
             {
@@ -261,16 +334,20 @@ public sealed class ProcessTracker
             }
             catch
             {
-                return false;
+                return null;
             }
         }
 
-        return exclusions.IsHashExcluded(rec.ImageSha256);
+        return rec.ImageSha256;
     }
 
-    /// <summary>Chemin complet connu et vérifiable (C:\...) ?</summary>
+    /// <summary>
+    /// Chemin complet connu : « C:\… », disque sans lettre (« \\?\GLOBALROOT\… ») ou autre ordinateur (« \\serveur\… »). Un programme lancé
+    /// d'un partage réseau est jugé et arrêté comme les autres.
+    /// </summary>
     public static bool HasVerifiablePath(ProcessRecord rec) =>
-        rec.ImagePath.Length > 3 && rec.ImagePath[1] == ':' && rec.ImagePath[2] == '\\';
+        rec.ImagePath.Length > 4 && (rec.ImagePath[1] == ':' && rec.ImagePath[2] == '\\' ||
+                                     rec.ImagePath.StartsWith(@"\\", StringComparison.Ordinal) && rec.ImagePath.IndexOf('\\', 2) > 2);
 
     /// <summary>Processus qu'il ne faut JAMAIS arrêter automatiquement (stabilité du système).</summary>
     public bool IsCritical(ProcessRecord rec)

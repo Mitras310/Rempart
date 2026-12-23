@@ -48,6 +48,13 @@ public sealed partial class PersistenceShield : ShieldBase
     private const string Ifeo = @"Software\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
     private const string RecycleBinShell = @"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell";
 
+    /// <summary>Variables qui font charger une bibliothèque dans chaque programme .NET (greffon de mesure, crochet de démarrage).</summary>
+    private static readonly string[] DotNetHooks =
+    {
+        "COR_PROFILER_PATH", "COR_PROFILER_PATH_64", "COR_PROFILER_PATH_32", "CORECLR_PROFILER_PATH", "CORECLR_PROFILER_PATH_64",
+        "CORECLR_PROFILER_PATH_32", "DOTNET_STARTUP_HOOKS"
+    };
+
     private static readonly RegLocation[] Locations =
     {
         // Listes de commandes lancées à l'ouverture de session
@@ -93,6 +100,18 @@ public sealed partial class PersistenceShield : ShieldBase
         new(Scope.User, @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", PersistenceKind.SensitiveValue,
             "Emplacement du dossier Démarrage", 85, new[] { "Startup" }, @"%USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"),
 
+        new(Scope.Machine, @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", PersistenceKind.SensitiveValue, "Winlogon Taskman", 85,
+            new[] { "Taskman" }, ""),
+        // Lancée par Windows avant l'ouverture de session, avec tous les droits : ne sert qu'à l'installation de Windows.
+        new(Scope.Machine, @"SYSTEM\Setup", PersistenceKind.SensitiveValue, "Commande lancée avant l'ouverture de session (installation de Windows)", 60,
+            new[] { "CmdLine" }, ""),
+        // Bibliothèques chargées par Office et par l'aide de Windows : réglages d'essai que personne n'utilise.
+        new(Scope.User, @"Software\Microsoft\Office test\Special\Perf", PersistenceKind.SensitiveValue, "Bibliothèque chargée par Office (réglage d'essai)", 85, new[] { "" }, ""),
+        new(Scope.Machine, @"Software\Microsoft\Office test\Special\Perf", PersistenceKind.SensitiveValue, "Bibliothèque chargée par Office (réglage d'essai)", 85, new[] { "" }, ""),
+        new(Scope.User, @"Software\Microsoft\HtmlHelp Author", PersistenceKind.SensitiveValue, "Bibliothèque chargée par l'aide de Windows", 85, new[] { "location" }, ""),
+        new(Scope.User, @"Software\Microsoft\Windows\CurrentVersion\App Paths\control.exe", PersistenceKind.SensitiveValue,
+            "Panneau de configuration remplacé (contournement UAC via sdclt)", 90, new[] { "" }, ""),
+
         // Commandes du shell (menus contextuels, corbeille)
         new(Scope.MachineClasses, @"*\shell", PersistenceKind.ShellCommand, "Menu contextuel des fichiers", 20),
         new(Scope.MachineClasses, @"Directory\Background\shell", PersistenceKind.ShellCommand, "Menu contextuel du bureau / des dossiers", 20),
@@ -133,9 +152,17 @@ public sealed partial class PersistenceShield : ShieldBase
         new(Scope.Machine, @"Software\Microsoft\Windows NT\CurrentVersion\SilentProcessExit", PersistenceKind.DebuggerHijack,
             "Programme lancé à la fermeture d'un autre (SilentProcessExit)", 75, new[] { "MonitorProcess" }),
 
+        new(Scope.Machine, @"Software\Microsoft\Windows NT\CurrentVersion\AeDebug", PersistenceKind.CommandList, "Programme lancé quand un autre plante", 30, new[] { "Debugger" }),
+        new(Scope.Machine, @"Software\WOW6432Node\Microsoft\Windows NT\CurrentVersion\AeDebug", PersistenceKind.CommandList, "Programme lancé quand un autre plante", 30,
+            new[] { "Debugger" }),
+
         // Autres démarrages discrets
         new(Scope.User, @"Environment", PersistenceKind.SensitiveValue, "Script d'ouverture de session caché (UserInitMprLogonScript)", 80,
             new[] { "UserInitMprLogonScript" }, ""),
+        // Bibliothèque que Windows charge dans tous les programmes .NET de l'utilisateur, dont ceux lancés en administrateur (contournement UAC).
+        new(Scope.User, @"Environment", PersistenceKind.SensitiveValue, "Bibliothèque imposée aux programmes .NET (utilisateur)", 60, DotNetHooks, ""),
+        new(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Session Manager\Environment", PersistenceKind.SensitiveValue,
+            "Bibliothèque imposée aux programmes .NET (machine)", 30, DotNetHooks, ""),
         new(Scope.User, @"Control Panel\Desktop", PersistenceKind.CommandList, "Écran de veille", 15, new[] { "SCRNSAVE.EXE" }),
         new(Scope.Machine, @"Software\Microsoft\Command Processor", PersistenceKind.SensitiveValue, "Commande lancée à chaque terminal (AutoRun)", 30,
             new[] { "AutoRun" }, ""),
@@ -220,7 +247,9 @@ public sealed partial class PersistenceShield : ShieldBase
         { @"\run", "winlogon", "session manager", "user shell folders", "bootverification", "terminal server", @"\shell\", "image file execution",
           @"currentversion\windows", "policies", @"\services\", "clsid", @"control\lsa", "netsh", "silentprocessexit", "active setup",
           "command processor", @"\environment", @"control panel\desktop", "appcertdlls", @"control\print",
-          "security center", @"\office\", "runmru", "curver" };
+          "security center", @"\office\", "runmru", "curver", "securityproviders", "networkprovider", @"cryptography\", "winsock2", @"system\setup", "safeboot",
+          @"amsi\providers", "authentication", "app paths", "office test", "htmlhelp author", "autologger", "windows defender", "windows script",
+          "currentversion\\explorer", "telemetrycontroller", "aedebug", "typedpaths" };
 
     private void OnRegistryWrite(TraceEvent e)
     {
@@ -288,7 +317,7 @@ public sealed partial class PersistenceShield : ShieldBase
     /// </summary>
     public static List<PersistenceChange> CurrentEntries()
     {
-        return CaptureAll(null).Values.Concat(CaptureDeep(null).Values).Select(e => ToChangeStatic(e, null)).Where(c => c is not null).Select(c => c!).ToList();
+        return CaptureAll(null).Values.Concat(CaptureDeep(null).Values).Concat(CaptureHidden((Action<string>?)null).Values).Select(e => ToChangeStatic(e, null)).Where(c => c is not null).Select(c => c!).ToList();
     }
 
     private Dictionary<string, Entry> Capture() => CaptureAll(m => Log.LogDebug("{Message}", m));
@@ -1101,7 +1130,7 @@ public sealed partial class PersistenceShield : ShieldBase
                 return "programme " + lineage.Clue + " il y a moins d'un jour";
             }
 
-            return Rempart.Core.Engine.ScanEngine.HasInternetZone(path) && now - File.GetCreationTimeUtc(path) <= TimeSpan.FromDays(1)
+            return Rempart.Core.Engine.ScanEngine.HasInternetZone(path) && now - Rempart.Core.Util.Arrival.Utc(path) <= TimeSpan.FromDays(1)
                 ? "programme venu d'Internet (marque du Web) il y a moins d'un jour"
                 : null;
         }

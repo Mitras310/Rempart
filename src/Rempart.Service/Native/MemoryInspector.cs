@@ -185,6 +185,35 @@ internal static class MemoryInspector
         return new AddressVerdict(true, r.Backing, r.Executable, r.WritableCode, module is null ? null : Path.GetFileName(module));
     }
 
+    /// <summary>Tous les programmes et bibliothèques présents dans un processus, vus par Windows (et non par la liste qu'il tient lui-même).</summary>
+    public static HashSet<string> ImageFiles(int pid, int maxRegions = 60_000)
+    {
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var h = ProcessNative.OpenProcess(ProcessNative.PROCESS_QUERY_INFORMATION, false, pid);
+        if (h.IsInvalid)
+        {
+            return files;
+        }
+
+        ulong address = 0;
+        for (int i = 0; i < maxRegions && address < UserSpaceEnd && TryQuery(h, address, out var r); i++)
+        {
+            if (r.Type == MEM_IMAGE && r.Base == r.AllocationBase && MappedFileName(h, r.Base) is { } name)
+            {
+                files.Add(name);
+            }
+
+            if (r.Base + r.Size <= address)
+            {
+                break;
+            }
+
+            address = r.Base + r.Size;
+        }
+
+        return files;
+    }
+
     /// <summary>Inventaire des zones de code d'un processus (lecture seule, quelques millisecondes).</summary>
     public static MemoryReport? Scan(int pid, int maxRegions = 60_000)
     {

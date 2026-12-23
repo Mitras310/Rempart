@@ -42,6 +42,9 @@ public sealed class ProgramBrain
     /// <summary>Avis du modèle réservé aux programmes signés (voir <see cref="LoadSigned"/>).</summary>
     public const string SignedRuleId = "ML.SIGNED";
 
+    /// <summary>Nom donné à un programme signé que le modèle tient pour un virus.</summary>
+    public const string SignedMalicious = "Rempart:AI/Signed.Malicious";
+
     private const string ModelResource = "Rempart.Brain.Model";
     private const string SettingsResource = "Rempart.Brain.Settings";
 
@@ -166,9 +169,9 @@ public sealed class ProgramBrain
     {
         (int score, string name, string opinion) = _signed ? verdict.Level switch
         {
-            BrainLevel.Certain => (_settings.Certain.Score, "Rempart:AI/Signed.Malicious",
+            BrainLevel.Certain => (_settings.Certain.Score, SignedMalicious,
                 "Programme signé, mais le modèle de détection est quasi certain qu'il est malveillant"),
-            BrainLevel.Malicious => (_settings.Malicious.Score, "Rempart:AI/Signed.Malicious",
+            BrainLevel.Malicious => (_settings.Malicious.Score, SignedMalicious,
                 "Programme signé, mais le modèle de détection lui trouve l'allure d'un virus signé"),
             BrainLevel.Suspicious => (_settings.Suspicious.Score, "Rempart:AI/Signed.Suspicious",
                 "Programme signé, mais le modèle de détection le juge suspect"),

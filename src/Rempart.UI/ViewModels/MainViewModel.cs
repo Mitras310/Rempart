@@ -56,6 +56,7 @@ public sealed class MainViewModel : ObservableObject
         Scan = new ScanViewModel(this);
         Protection = new ProtectionViewModel(this);
         Client.CodePrompt = AskCodeAsync;
+        Client.ConsentPrompt = Services.ConsentMode.AskAsync;
         Firewall = new FirewallViewModel(this);
         ActivityPage = new ActivityViewModel(this);
         Quarantine = new QuarantineViewModel(this);

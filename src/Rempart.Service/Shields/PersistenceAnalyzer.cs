@@ -628,7 +628,7 @@ public static class PersistenceAnalyzer
     {
         try
         {
-            var age = DateTime.UtcNow - File.GetCreationTimeUtc(path);
+            var age = DateTime.UtcNow - Rempart.Core.Util.Arrival.Utc(path); // la date affichée se falsifie
             return age > TimeSpan.FromMinutes(-1) && age < TimeSpan.FromMinutes(30);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

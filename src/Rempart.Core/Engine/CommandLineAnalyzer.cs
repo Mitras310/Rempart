@@ -29,6 +29,9 @@ public static partial class CommandLineAnalyzer
         "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "iexplore.exe", "vivaldi.exe", "browser.exe"
     };
 
+    /// <summary>Navigateur Internet, d'après son nom.</summary>
+    public static bool IsBrowser(string imagePath) => Browsers.Contains(Path.GetFileName(imagePath));
+
     private static readonly HashSet<string> Interpreters = new(StringComparer.OrdinalIgnoreCase)
     {
         "powershell.exe", "pwsh.exe", "mshta.exe", "wscript.exe", "cscript.exe", "cmd.exe"
