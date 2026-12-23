@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using Rempart.Core.Models;
+using Rempart.Core.Native;
 using Rempart.Core.Util;
 using static Rempart.Core.Native.WinTrustNative;
 
@@ -30,6 +31,12 @@ public sealed record TrustInfo(TrustLevel Level, string? Signer, string? Detail)
     /// signé. Une signature dit qui a payé le certificat, pas que le programme est honnête.
     /// </summary>
     public bool Doubted { get; init; }
+
+    /// <summary>
+    /// Signature rangée à côté du fichier, dans un catalogue de Windows (pilotes d'imprimante…). Le cerveau des programmes signés n'a appris
+    /// que des signatures intégrées : un fichier sans la sienne lui paraît toujours anormal (contrôle du 23/12 : 15 pilotes Canon et Epson).
+    /// </summary>
+    public bool ByCatalog { get; init; }
 
     /// <summary>Script ou programme glissé dans la zone de signature, que Windows ne vérifie pas.</summary>
     public HiddenPayload? Hidden { get; init; }
@@ -104,7 +111,7 @@ public sealed class TrustVerifier
         try
         {
             fi = new FileInfo(path);
-            if (!fi.Exists)
+            if (!fi.Exists && !GuardedFile.Present(path))
             {
                 return new TrustInfo(TrustLevel.Unknown, null, "Fichier introuvable");
             }
@@ -219,7 +226,7 @@ public sealed class TrustVerifier
                     return new TrustInfo(TrustLevel.UntrustedSignature, catSigner, LocalAuthority);
                 }
 
-                return new TrustInfo(Classify(catSigner, catMsRoot), catSigner, "Signé par catalogue système");
+                return new TrustInfo(Classify(catSigner, catMsRoot), catSigner, "Signé par catalogue système") { ByCatalog = true };
             }
 
             return new TrustInfo(TrustLevel.Unsigned, null, "Aucune signature numérique");
@@ -262,6 +269,7 @@ public sealed class TrustVerifier
     {
         IntPtr pathPtr = Marshal.StringToHGlobalUni(path);
         IntPtr fileInfoPtr = IntPtr.Zero;
+        FileStream? forced = null;
         try
         {
             var fileInfo = new WINTRUST_FILE_INFO
@@ -269,6 +277,24 @@ public sealed class TrustVerifier
                 cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(),
                 pcwszFilePath = pathPtr
             };
+            try
+            {
+                var opened = GuardedFile.OpenRead(path, out bool denied);
+                if (denied)
+                {
+                    forced = opened; // Windows ne pourrait pas l'ouvrir lui-même : il le lit par notre accès
+                    fileInfo.hFile = opened.SafeFileHandle.DangerousGetHandle();
+                }
+                else
+                {
+                    opened.Dispose();
+                }
+            }
+            catch (IOException)
+            {
+                // verrouillé : Windows essaie à sa façon
+            }
+
             fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_FILE_INFO>());
             Marshal.StructureToPtr(fileInfo, fileInfoPtr, false);
 
@@ -282,6 +308,7 @@ public sealed class TrustVerifier
                 Marshal.FreeHGlobal(fileInfoPtr);
             }
 
+            forced?.Dispose();
             Marshal.FreeHGlobal(pathPtr);
         }
     }
@@ -314,8 +341,9 @@ public sealed class TrustVerifier
         try
         {
             byte[] hash;
-            using (SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var opened = GuardedFile.OpenRead(path))
             {
+                SafeFileHandle handle = opened.SafeFileHandle;
                 uint size = 0;
                 CryptCATAdminCalcHashFromFileHandle2(catAdmin, handle, ref size, null, 0);
                 if (size == 0 || size > 256)

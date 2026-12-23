@@ -142,7 +142,7 @@ public sealed partial class PersistenceShield
             {
                 foreach (string sid in users.GetSubKeyNames())
                 {
-                    if (!sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) || sid.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase))
+                    if (!Rempart.Core.Util.UserProfiles.IsPerson(sid) || sid.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
@@ -160,6 +160,7 @@ public sealed partial class PersistenceShield
                     }
 
                     PollOffice(hive, root, baseline, seen);
+                    PollProxy(hive, root, baseline, seen);
                     PollRunMru(hive, root, RunMruKey, baseline, seen);
                     PollRunMru(hive, root, TypedPathsKey, baseline, seen);
                     PollForcedExtensions(hive, root, baseline, seen);

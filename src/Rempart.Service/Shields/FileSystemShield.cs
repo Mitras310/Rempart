@@ -630,7 +630,7 @@ public sealed class FileSystemShield : ShieldBase
         Interlocked.Decrement(ref _waitingScans);
         try
         {
-            if (!File.Exists(path))
+            if (!Rempart.Core.Native.GuardedFile.Present(path))
             {
                 return;
             }
@@ -641,7 +641,7 @@ public sealed class FileSystemShield : ShieldBase
             }
 
             var fi = new FileInfo(path);
-            if ((fi.Attributes & FileAttributes.Directory) != 0)
+            if (fi.Exists && (fi.Attributes & FileAttributes.Directory) != 0)
             {
                 return;
             }

@@ -576,7 +576,7 @@ internal static class ImmuneAgents
         var hives = new List<(RegistryKey Root, string Label)> { (Registry.LocalMachine, "HKLM") };
         try
         {
-            foreach (string sid in Registry.Users.GetSubKeyNames().Where(s => s.StartsWith("S-1-5-21-") && !s.EndsWith("_Classes")))
+            foreach (string sid in Registry.Users.GetSubKeyNames().Where(s => Rempart.Core.Util.UserProfiles.IsPerson(s) && !s.EndsWith("_Classes")))
             {
                 var k = Registry.Users.OpenSubKey(sid);
                 if (k is not null)

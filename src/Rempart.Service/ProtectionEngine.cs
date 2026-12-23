@@ -57,6 +57,7 @@ public sealed class ProtectionEngine : IDisposable
         Exclusions = new ExclusionManager(RempartPaths.ExclusionsFile);
         Signatures = new SignatureDatabase();
         Trust = new TrustVerifier();
+        Exclusions.SignerOf = path => Trust.Verify(path) is { Level: TrustLevel.Signed or TrustLevel.Microsoft } trust ? trust.Signer : null;
         var rules = RuleEngine.LoadDefault(RempartPaths.Rules, m => _log.LogInformation("{Message}", m));
         Scanner = new ScanEngine(Signatures, rules, Trust, Exclusions);
         Scanner.Hold = RuleHold.Load(RempartPaths.RuleHoldFile);
@@ -824,11 +825,12 @@ public sealed class ProtectionEngine : IDisposable
 
         string restored = Quarantine.Restore(id);
 
-        // Détection comportementale : l'empreinte change à chaque mise à jour du logiciel, on approuve donc aussi son chemin.
+        // Détection comportementale : ce sont les gestes du programme qui avaient déplu, pas son contenu. Il est approuvé tel qu'il est (et ses
+        // mises à jour s'il est signé), jamais un autre fichier qui prendrait sa place.
         bool behavioral = Shields.Where(s => s != FileShield).Any(s => s.Name == item.Source);
         if (addExclusion && behavioral)
         {
-            Exclusions.Add(ExclusionType.Process, restored, $"Restauré depuis la quarantaine ({item.Source})");
+            Exclusions.Add(ExclusionType.Process, restored, $"Restauré depuis la quarantaine ({item.Source})", bind: true);
         }
 
         Scanner.Invalidate(restored);
@@ -1450,7 +1452,7 @@ public sealed class ProtectionEngine : IDisposable
             case IpcCommands.ExclusionsAdd:
             {
                 var req = Require<ExclusionAddRequest>(data);
-                var item = Exclusions.Add(req.Type, req.Value, req.Note);
+                var item = Exclusions.Add(req.Type, req.Value, req.Note, req.Bind);
                 Activity.Publish(new ActivityEvent
                 {
                     Kind = ActivityKind.System,

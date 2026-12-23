@@ -369,8 +369,52 @@ public sealed class ProcessTracker
         }
 
         return CriticalNames.Contains(rec.Name) && rec.ImagePath.StartsWith(_windowsDir, StringComparison.OrdinalIgnoreCase) &&
-               IsMicrosoftSigned(rec) || IsInstallerService(rec);
+               IsMicrosoftSigned(rec) && !(IsImpostor(rec, ParentOf(rec), _windowsDir) && !SystemInfoNative.ReadIdentity(rec.Pid).Critical) ||
+               IsInstallerService(rec);
     }
+
+    /// <summary>
+    /// Vrai fichier de Windows, mais lancé par un programme qui n'a pas à le faire : un virus ouvre volontiers « svchost.exe » pour le vider
+    /// et s'y cacher. Ce processus-là ne sert à rien à Windows : il s'arrête comme un autre. L'Explorateur est à part (des outils honnêtes
+    /// le relancent). Parent inconnu : dans le doute, il reste protégé.
+    /// </summary>
+    internal static bool IsImpostor(ProcessRecord rec, ProcessRecord? parent, string windowsDir)
+    {
+        if (parent is null || !HasVerifiablePath(parent) || rec.Name.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!parent.ImagePath.StartsWith(windowsDir, StringComparison.OrdinalIgnoreCase))
+        {
+            // Defender et l'installateur de Windows vivent aussi hors du dossier Windows : leurs propres processus ne sont pas concernés.
+            return rec.Name.ToLowerInvariant() is "svchost.exe" or "spoolsv.exe" or "sihost.exe" or "ctfmon.exe" or "audiodg.exe" or "dwm.exe" or
+                       "fontdrvhost.exe" or "wudfhost.exe" or "tiworker.exe" or "trustedinstaller.exe" &&
+                   !parent.ImagePath.Contains(@"\Windows Defender\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return rec.Name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase) && AbusableSignedBinaries.Contains(parent.Name);
+    }
+
+    /// <summary>Créateur d'un processus, vivant ou déjà terminé, si son numéro n'a pas été repris par un autre depuis.</summary>
+    internal ProcessRecord? ParentOf(ProcessRecord rec)
+    {
+        if (rec.ParentPid <= 4)
+        {
+            return null;
+        }
+
+        if (_endedByPid.TryGetValue(rec.ParentPid, out var ended) && Launched(ended, rec))
+        {
+            return ended;
+        }
+
+        return Get(rec.ParentPid) is { } parent && Launched(parent, rec) ? parent : null;
+    }
+
+    /// <summary>Vrai si <paramref name="child"/> est né pendant la vie de <paramref name="parent"/> (Windows réutilise les numéros).</summary>
+    private static bool Launched(ProcessRecord parent, ProcessRecord child) =>
+        child.StartUtc >= parent.StartUtc.AddSeconds(-1) && (parent.EndUtc is not { } end || child.StartUtc <= end.AddSeconds(2));
 
     /// <summary>
     /// Service Windows Installer (« msiexec.exe /V », lancé par services.exe) : un seul processus sert TOUTES les installations
@@ -418,6 +462,57 @@ public sealed class ProcessTracker
                 seen.Add(child.Pid);
                 result.Add(child);
                 queue.Enqueue(child.Pid);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Tout ce qu'un programme a lancé et qui tourne encore, y compris à travers un intermédiaire déjà refermé (un virus passe souvent par
+    /// une commande qui ne vit qu'un instant). Ce que Windows ou l'Explorateur ont lancé ensuite n'en fait pas partie : un script qui
+    /// relance l'Explorateur n'est pas l'auteur des applications ouvertes après.
+    /// </summary>
+    /// <param name="ask">Demander aussi à Windows la liste des processus : un enfant né à l'instant n'est pas encore annoncé.</param>
+    public List<ProcessRecord> Family(ProcessRecord root, bool ask = false)
+    {
+        if (ask)
+        {
+            foreach (var entry in ProcessNative.Snapshot().Where(e => !_processes.ContainsKey(e.Pid)))
+            {
+                if (Get(entry.Pid) is { ParentPid: 0 } found)
+                {
+                    found.ParentPid = entry.ParentPid;
+                }
+            }
+        }
+
+        return Family(root, _processes.Values.Concat(_ended).ToList(), IsCritical);
+    }
+
+    internal static List<ProcessRecord> Family(ProcessRecord root, IReadOnlyCollection<ProcessRecord> known, Func<ProcessRecord, bool> spared)
+    {
+        var children = known.Where(p => p.ParentPid > 4).ToLookup(p => p.ParentPid);
+        var seen = new HashSet<ProcessRecord>(ReferenceEqualityComparer.Instance) { root };
+        var result = new List<ProcessRecord>();
+        var queue = new Queue<ProcessRecord>();
+        queue.Enqueue(root);
+        while (queue.Count > 0)
+        {
+            var parent = queue.Dequeue();
+            foreach (var child in children[parent.Pid])
+            {
+                if (child.Pid == root.Pid || !Launched(parent, child) || !seen.Add(child) || spared(child))
+                {
+                    continue;
+                }
+
+                if (child.EndUtc is null)
+                {
+                    result.Add(child);
+                }
+
+                queue.Enqueue(child);
             }
         }
 

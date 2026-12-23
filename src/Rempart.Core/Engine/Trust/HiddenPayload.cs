@@ -20,7 +20,7 @@ public sealed record HiddenPayload(HiddenKind Kind, int Size)
     {
         try
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);
+            using var file = Native.GuardedFile.OpenRead(path);
             return Find(file);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

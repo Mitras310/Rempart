@@ -250,7 +250,8 @@ public sealed record IdRequest(string Id);
 
 public sealed record QuarantineRestoreRequest(string Id, bool AddExclusion);
 
-public sealed record ExclusionAddRequest(Models.ExclusionType Type, string Value, string? Note);
+/// <param name="Bind">Approuver ce fichier tel qu'il est : remplacé par un autre, il n'est plus approuvé.</param>
+public sealed record ExclusionAddRequest(Models.ExclusionType Type, string Value, string? Note, bool Bind = false);
 
 public sealed record CountRequest(int Count);
 

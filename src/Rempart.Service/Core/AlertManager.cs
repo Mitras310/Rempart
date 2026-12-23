@@ -27,7 +27,8 @@ public sealed class AlertManager
             _alerts[alert.Id] = alert;
             while (_alerts.Count > 200)
             {
-                var oldest = _alerts.Values.OrderBy(a => a.CreatedUtc).First();
+                var oldest = _alerts.Values.Where(a => a.Id != alert.Id)
+                    .OrderBy(a => a.Kind == AlertKind.SuspendedProcess).ThenBy(a => a.Severity).ThenBy(a => a.CreatedUtc).First(); // un programme en pause attend une réponse : jamais noyé sous des avis
                 _alerts.Remove(oldest.Id);
             }
         }

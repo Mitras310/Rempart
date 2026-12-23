@@ -101,7 +101,7 @@ public sealed class QuarantineManager
     public QuarantineItem Quarantine(string path, string threatName, ThreatCategory category, int score, string source, string? sha256)
     {
         var fi = new FileInfo(path);
-        if (!fi.Exists)
+        if (!fi.Exists && !GuardedFile.Present(path))
         {
             throw new FileNotFoundException("Fichier introuvable", path);
         }

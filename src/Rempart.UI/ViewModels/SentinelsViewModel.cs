@@ -561,7 +561,7 @@ public sealed class SentinelsViewModel : ObservableObject
         }
 
         await DecideAsync(s, () => _shell.Client.RequestAsync<Exclusion>(IpcCommands.ExclusionsAdd, s.Sha256 is null
-                ? new ExclusionAddRequest(ExclusionType.File, s.Path, "Approuvé depuis les sentinelles")
+                ? new ExclusionAddRequest(ExclusionType.File, s.Path, "Approuvé depuis les sentinelles", Bind: true)
                 : new ExclusionAddRequest(ExclusionType.Hash, s.Sha256, $"Approuvé depuis les sentinelles ({Path.GetFileName(s.Path)})")),
             "Fichier approuvé", "Les sentinelles ne le signaleront plus.");
     }

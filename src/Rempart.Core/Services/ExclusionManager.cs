@@ -60,7 +60,53 @@ public sealed class ExclusionManager
         }
     }
 
-    public Exclusion Add(ExclusionType type, string value, string? note)
+    /// <summary>Éditeur d'un fichier dont la signature est valable (null : pas signé). Fourni par le service.</summary>
+    public Func<string, string?>? SignerOf { get; set; }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (FileStamp Stamp, bool Same)> _contents = new();
+
+    /// <summary>
+    /// Le fichier est-il toujours celui qui a été approuvé ? Même contenu, ou mise à jour du même éditeur. Dans un dossier où seul un
+    /// administrateur écrit, l'adresse suffit.
+    /// </summary>
+    private bool Holds(Exclusion item, string path)
+    {
+        if (item.Sha256 is null || Engine.ScanEngine.GetLocationTrust(path) != Engine.ScanEngine.LocationTrust.None)
+        {
+            return true;
+        }
+
+        if (!FileStamp.TryGet(path, out var stamp))
+        {
+            return false;
+        }
+
+        if (_contents.TryGetValue(item.Id, out var known) && known.Stamp == stamp)
+        {
+            return known.Same;
+        }
+
+        bool same = item.Sha256.Equals(ContentOf(path), StringComparison.OrdinalIgnoreCase) ||
+                    item.Signer is { Length: > 0 } && item.Signer.Equals(SignerOf?.Invoke(path), StringComparison.Ordinal);
+        _contents[item.Id] = (stamp, same);
+        return same;
+    }
+
+    private static string? ContentOf(string path)
+    {
+        try
+        {
+            using var file = Native.GuardedFile.OpenRead(path, out _, 1 << 16);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <param name="bind">Approuver le fichier tel qu'il est aujourd'hui, pas tout ce qui prendra un jour sa place.</param>
+    public Exclusion Add(ExclusionType type, string value, string? note, bool bind = false)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -84,16 +130,27 @@ public sealed class ExclusionManager
             throw new ArgumentException("Exclure un disque entier ou le dossier Windows est refusé (trop dangereux).");
         }
 
+        // Fichier disparu ou illisible : contenu inconnu (« »), jamais une adresse où n'importe quoi serait approuvé d'avance.
+        string? content = bind && type is ExclusionType.File or ExclusionType.Process && value.Contains('\\') && !Wildcard.HasWildcards(value) ? ContentOf(value) ?? "" : null;
+        string? signer = string.IsNullOrEmpty(content) ? null : SignerOf?.Invoke(value);
         Exclusion item;
         lock (_lock)
         {
             var existing = _items.FirstOrDefault(e => e.Type == type && string.Equals(e.Value, value, StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
             {
+                if (existing.Sha256 is not null && content is not null)
+                {
+                    // Approuvé de nouveau avec son nouveau contenu.
+                    (existing.Sha256, existing.Signer) = (content, signer);
+                    _contents.TryRemove(existing.Id, out _);
+                    Persist();
+                }
+
                 return existing;
             }
 
-            item = new Exclusion { Type = type, Value = value, Note = note };
+            item = new Exclusion { Type = type, Value = value, Note = note, Sha256 = content, Signer = signer };
             _items.Add(item);
             Compile();
             Persist();
@@ -180,7 +237,7 @@ public sealed class ExclusionManager
             switch (item.Type)
             {
                 case ExclusionType.File:
-                    if (regex is not null ? regex.IsMatch(path) : string.Equals(path, normalized, StringComparison.OrdinalIgnoreCase))
+                    if (regex is not null ? regex.IsMatch(path) : string.Equals(path, normalized, StringComparison.OrdinalIgnoreCase) && Holds(item, path))
                     {
                         return true;
                     }
@@ -255,7 +312,7 @@ public sealed class ExclusionManager
                     return true;
                 }
             }
-            else if (regex is not null ? regex.IsMatch(imagePath) : string.Equals(imagePath, normalized, StringComparison.OrdinalIgnoreCase))
+            else if (regex is not null ? regex.IsMatch(imagePath) : string.Equals(imagePath, normalized, StringComparison.OrdinalIgnoreCase) && Holds(item, imagePath))
             {
                 return true;
             }

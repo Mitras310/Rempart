@@ -705,7 +705,7 @@ public sealed class ScanViewModel : ObservableObject
                 if (!_shell.DemoMode)
                 {
                     var request = string.IsNullOrEmpty(r.Result.Sha256)
-                        ? new ExclusionAddRequest(ExclusionType.File, r.Path, "Approuvé depuis une analyse")
+                        ? new ExclusionAddRequest(ExclusionType.File, r.Path, "Approuvé depuis une analyse", Bind: true)
                         : new ExclusionAddRequest(ExclusionType.Hash, r.Result.Sha256, $"{r.FileName} (approuvé depuis une analyse)");
                     await _shell.Client.RequestAsync<Exclusion>(IpcCommands.ExclusionsAdd, request);
                 }

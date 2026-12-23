@@ -395,6 +395,20 @@ internal static class HardeningTests
             !PersistenceShield.WorksWith(wscript, "wscript.exe \"C:\\Users\\essai\\Downloads\\autre.vbs\"", inDownloads) &&
             !PersistenceShield.WorksWith(@"C:\Users\essai\Downloads\jeu.exe", "jeu.exe", inDownloads), "son dossier, jamais les autres fichiers de Téléchargements");
 
+        // Écran de connexion, accès à Internet, autorités : ce PC doit passer sans bruit.
+        string systemDir = Environment.SystemDirectory;
+        var checker = new TrustVerifier();
+        truth("Outils de l'écran de connexion : ceux de ce PC sont les vrais", PersistenceShield.LoginTools
+            .Select(n => Path.Combine(systemDir, n)).Where(File.Exists).All(p => PersistenceShield.LoginDoor(PersistenceShield.TrueName(p), checker.Verify(p).Level) is null), "");
+        truth("Outil de l'écran de connexion remplacé par une invite de commandes", PersistenceShield.LoginDoor(PersistenceShield.TrueName(Path.Combine(systemDir, S("cm", "d.exe"))), TrustLevel.Microsoft) is not null &&
+            PersistenceShield.LoginDoor(null, TrustLevel.Unsigned) is not null && PersistenceShield.LoginDoor("sr", TrustLevel.Unknown) is null, "vrai nom écrit dans le fichier, pas celui du fichier");
+        truth("Accès à Internet détourné", PersistenceShield.Proxy("1", "192.0.2.7:8080", null) == "192.0.2.7:8080" && PersistenceShield.Proxy("0", "192.0.2.7:8080", null) == "" &&
+            PersistenceShield.Proxy(null, null, "http://192.0.2.7/a.pac") == "http://192.0.2.7/a.pac" && PersistenceShield.Proxy(null, null, null) == "", "réglage éteint : rien");
+        truth("Autorité lue dans la liste de Windows", PersistenceShield.Certificate([3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 9, 9, 32, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 7, 8, 9]) is [7, 8, 9] &&
+            PersistenceShield.Certificate([32, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 127, 1]) is null, "longueur mensongère refusée");
+        truth("Comptes de personnes : PC, domaine et comptes professionnels", UserProfiles.IsPerson("S-1-5-21-1-2-3-1001") && UserProfiles.IsPerson("S-1-12-1-1-2-3-4") &&
+            !UserProfiles.IsPerson("S-1-5-18") && !UserProfiles.IsPerson("S-1-5-90-0-1"), "");
+
         truth("Nom qui imite Windows", PersistenceAnalyzer.IsWindowsLikeName(@"C:\Users\essai\AppData\Roaming\windows.exe") &&
             PersistenceAnalyzer.IsWindowsLikeName(@"C:\Users\essai\AppData\Roaming\WindowsUpdate.exe") &&
             !PersistenceAnalyzer.IsWindowsLikeName(@"C:\Users\essai\AppData\Roaming\Essai\essai.exe"), "« windows.exe » oui, « essai.exe » non");

@@ -80,6 +80,7 @@ public sealed partial class PersistenceShield
             return;
         }
 
+        PollDoors();
         try
         {
             var current = CaptureDeep(m => Log.LogDebug("{Message}", m));
@@ -363,7 +364,7 @@ public sealed partial class PersistenceShield
     {
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).OpenSubKey(@"Software\Classes\CLSID");
         using var users = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64);
-        foreach (string sid in users.GetSubKeyNames().Where(s => s.StartsWith("S-1-5-21-", StringComparison.Ordinal) && s.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase)))
+        foreach (string sid in users.GetSubKeyNames().Where(s => Rempart.Core.Util.UserProfiles.IsPerson(s) && s.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase)))
         {
             foreach (string branch in new[] { "CLSID", @"WOW6432Node\CLSID" })
             {

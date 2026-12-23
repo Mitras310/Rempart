@@ -87,6 +87,15 @@ public sealed class Exclusion
     public string Value { get; set; } = "";
     public string? Note { get; set; }
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Contenu approuvé (null : l'adresse suffit, choix écrit par l'utilisateur dans les règles). Un autre fichier mis à la même place n'est
+    /// pas celui qui a été approuvé : l'exclusion ne vaut plus pour lui.
+    /// </summary>
+    public string? Sha256 { get; set; }
+
+    /// <summary>Éditeur du fichier approuvé, s'il était signé : ses mises à jour restent approuvées.</summary>
+    public string? Signer { get; set; }
 }
 
 public sealed class ShieldInfo

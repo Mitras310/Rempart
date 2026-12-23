@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Models;
+using Rempart.Core.Native;
 using Rempart.Core.Util;
 using Rempart.Service.Native;
 using Rempart.Service.Shields;
@@ -76,7 +77,7 @@ public sealed class ResponseManager
     /// <summary>Isole l'image d'un processus malveillant (jamais un outil de Windows détournable ni un fichier signé Microsoft).</summary>
     private bool QuarantineImage(ProcessRecord proc, bool quarantineImage, string threatName, ThreatCategory category, int score, ShieldBase shield)
     {
-        if (!quarantineImage || LocalFile.IsRemote(proc.ImagePath) || !File.Exists(proc.ImagePath) || ProcessTracker.IsAbusable(proc.ImagePath) ||
+        if (!quarantineImage || LocalFile.IsRemote(proc.ImagePath) || !GuardedFile.Present(proc.ImagePath) || ProcessTracker.IsAbusable(proc.ImagePath) ||
             _engine.Processes.GetTrust(proc).Level == TrustLevel.Microsoft)
         {
             return false;
@@ -103,9 +104,7 @@ public sealed class ResponseManager
     private bool QuarantineSubject(ProcessRecord proc, string? subjectPath, string threatName, ThreatCategory category, int score, ShieldBase shield)
     {
         if (string.IsNullOrEmpty(subjectPath) || subjectPath.Equals(proc.ImagePath, StringComparison.OrdinalIgnoreCase) ||
-            !File.Exists(subjectPath) ||
-            subjectPath.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase) ||
-            _engine.Trust.Verify(subjectPath).Level == TrustLevel.Microsoft)
+            !GuardedFile.Present(subjectPath) || BelongsToWindows(subjectPath) || _engine.Trust.Verify(subjectPath).Level == TrustLevel.Microsoft)
         {
             return false;
         }
@@ -122,6 +121,14 @@ public sealed class ResponseManager
             return false;
         }
     }
+
+    /// <summary>
+    /// Fichier rangé dans une partie de Windows où seul le système écrit. Les dossiers de Windows ouverts à tous (Temp, Tasks, Tracing…) n'en
+    /// font pas partie : les virus y déposent volontiers leurs bibliothèques, justement parce que « c'est dans Windows ».
+    /// </summary>
+    internal static bool BelongsToWindows(string path) =>
+        path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) &&
+        Rempart.Core.Engine.ScanEngine.GetLocationTrust(path) != Rempart.Core.Engine.ScanEngine.LocationTrust.None;
 
     /// <summary>
     /// Un programme vient d'être jugé malveillant : le script venu d'Internet qui l'a lancé (directement, ou à travers d'autres
@@ -636,13 +643,26 @@ public sealed class ResponseManager
             return false;
         }
 
-        var victims = _engine.Processes.Descendants(root.Pid);
-        victims.Reverse();
-        foreach (var child in victims)
+        // Figés d'abord, arrêtés ensuite : un programme et son complice qui se relancent l'un l'autre n'en ont plus le temps. La liste est
+        // redemandée jusqu'à ce qu'elle soit vide : un enfant né pendant l'arrêt n'y échappe pas.
+        ProcessNative.Suspend(root.Pid);
+        var done = new HashSet<ProcessRecord>(ReferenceEqualityComparer.Instance);
+        for (int pass = 0; pass < 4; pass++)
         {
-            if (!_engine.Processes.IsCritical(child))
+            var victims = _engine.Processes.Family(root, ask: true).Where(done.Add).ToList();
+            if (victims.Count == 0)
+            {
+                break;
+            }
+
+            foreach (var child in victims)
             {
                 child.Handled = true;
+                ProcessNative.Suspend(child.Pid);
+            }
+
+            foreach (var child in victims)
+            {
                 ProcessNative.Terminate(child.Pid);
             }
         }
@@ -660,7 +680,7 @@ public sealed class ResponseManager
             _log.LogWarning("Impossible d'arrêter {Name} ({Pid}) : {Reason}", root.Name, root.Pid, reason);
         }
 
-        root.Suspended = false;
+        root.Suspended = !ok; // pas arrêté : il reste figé, et la réponse de l'utilisateur pourra le laisser repartir
         return ok;
     }
 
@@ -687,7 +707,12 @@ public sealed class ResponseManager
                 if (proc is not null)
                 {
                     proc.Handled = true;
-                    TerminateTree(proc, "Décision de l'utilisateur");
+                    if (!TerminateTree(proc, "Décision de l'utilisateur"))
+                    {
+                        _engine.Alerts.Raise(alert); // rien n'est réglé : la question reste posée
+                        throw new InvalidOperationException($"Windows a refusé d'arrêter {proc.Name} : il reste figé et ne peut plus rien faire. Redémarrez le PC pour vous en débarrasser.");
+                    }
+
                     Publish(ActivityKind.Detection, Severity.High, $"Processus arrêté par l'utilisateur : {proc.Name}", alert.ThreatName,
                         proc.ImagePath, proc.Name, proc.Pid, alert.ShieldId, ActionTaken.Terminated, alert.ThreatName, alert.Score);
                 }
@@ -718,7 +743,7 @@ public sealed class ResponseManager
                 bool windowsTool = IsWindowsTool(alert.Path);
                 if (action.Equals("allow", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(alert.Path) && !windowsTool)
                 {
-                    _engine.Exclusions.Add(ExclusionType.Process, alert.Path, "Autorisé depuis une alerte");
+                    _engine.Exclusions.Add(ExclusionType.Process, alert.Path, "Autorisé depuis une alerte", bind: true);
                 }
 
                 Publish(ActivityKind.Detection, Severity.Low, $"Autorisé par l'utilisateur : {alert.ProcessName ?? alert.Path}",
@@ -728,9 +753,21 @@ public sealed class ResponseManager
                     : "Processus autorisé et ajouté aux exclusions.";
 
             case "quarantine":
-                if (string.IsNullOrEmpty(alert.Path) || !File.Exists(alert.Path))
+                if (string.IsNullOrEmpty(alert.Path) || !GuardedFile.Present(alert.Path))
                 {
                     throw new InvalidOperationException("Fichier introuvable.");
+                }
+
+                if (BelongsToWindows(alert.Path) && _engine.Trust.Verify(alert.Path).Level == TrustLevel.Microsoft)
+                {
+                    // L'outil de Windows dont on s'est servi n'est pas le coupable : le retirer abîmerait le PC. Il est seulement arrêté.
+                    if (proc is not null)
+                    {
+                        proc.Handled = true;
+                        TerminateTree(proc, "Mise en quarantaine demandée");
+                    }
+
+                    return "Processus arrêté. Son fichier fait partie de Windows : il reste en place.";
                 }
 
                 if (proc is not null)
@@ -751,7 +788,7 @@ public sealed class ResponseManager
                 if (!string.IsNullOrEmpty(alert.Path))
                 {
                     _engine.Exclusions.Add(alert.Kind == AlertKind.SuspiciousFile ? ExclusionType.File : ExclusionType.Process, alert.Path,
-                        "Exclu depuis une alerte");
+                        "Exclu depuis une alerte", bind: true);
                 }
 
                 Release(proc);

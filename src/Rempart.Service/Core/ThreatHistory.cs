@@ -214,12 +214,12 @@ public sealed class ThreatHistory
             if (r.QuarantineId is not null)
             {
                 string restored = _engine.RestoreFromQuarantine(r.QuarantineId, addExclusion: true);
-                _engine.Exclusions.Add(ExclusionType.Process, restored, $"Débloqué depuis « Menaces bloquées » ({r.ThreatName})");
+                _engine.Exclusions.Add(ExclusionType.Process, restored, $"Débloqué depuis « Menaces bloquées » ({r.ThreatName})", bind: true);
                 done = $"{name} : restauré dans {Path.GetDirectoryName(restored)} et approuvé";
             }
             else
             {
-                _engine.Exclusions.Add(ExclusionType.Process, r.Path!, $"Débloqué depuis « Menaces bloquées » ({r.ThreatName})");
+                _engine.Exclusions.Add(ExclusionType.Process, r.Path!, $"Débloqué depuis « Menaces bloquées » ({r.ThreatName})", bind: true);
                 if (!r.SystemTool && r.Sha256 is not null)
                 {
                     _engine.Exclusions.Add(ExclusionType.Hash, r.Sha256, $"Débloqué depuis « Menaces bloquées » ({name})");

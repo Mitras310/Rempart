@@ -87,6 +87,7 @@ public sealed partial class ScanJobManager
         var results = new List<ScanResult>();
         var resultsLock = new object();
         long scanned = 0;
+        int unread = 0;
         using var reporter = new Timer(_ =>
         {
             progress.FilesScanned = Interlocked.Read(ref scanned);
@@ -117,6 +118,11 @@ public sealed partial class ScanJobManager
                     var result = _engine.Scanner.ScanFile(file, hush ? quiet : options, ct);
                     Interlocked.Increment(ref scanned);
                     _engine.IncrementFilesScanned();
+                    if (result.Error is not null && Rempart.Core.Native.GuardedFile.Present(file))
+                    {
+                        Interlocked.Increment(ref unread); // pas lu n'est pas « sain » : le bilan le dit
+                    }
+
                     if (!result.IsThreat)
                     {
                         return;
@@ -170,7 +176,9 @@ public sealed partial class ScanJobManager
                 Kind = ActivityKind.Scan,
                 Severity = results.Any(r => r.Verdict == Verdict.Malicious) ? Severity.High : results.Count > 0 ? Severity.Medium : Severity.Low,
                 Title = $"Analyse {KindLabel(kind)} {StateLabel(progress.State)}",
-                Detail = $"{progress.FilesScanned} fichiers en {progress.ElapsedSeconds:F0} s — {progress.Message}"
+                Detail = unread == 0
+                    ? $"{progress.FilesScanned} fichiers en {progress.ElapsedSeconds:F0} s — {progress.Message}"
+                    : $"{progress.FilesScanned} fichiers en {progress.ElapsedSeconds:F0} s — {progress.Message}. Pas pu être lus (occupés par Windows ou protégés) : {unread}."
             });
 
             lock (_lock)
@@ -424,7 +432,7 @@ public sealed partial class ScanJobManager
 
         try
         {
-            foreach (string sid in Registry.Users.GetSubKeyNames().Where(s => s.StartsWith("S-1-5-21-") && !s.EndsWith("_Classes")))
+            foreach (string sid in Registry.Users.GetSubKeyNames().Where(s => Rempart.Core.Util.UserProfiles.IsPerson(s) && !s.EndsWith("_Classes")))
             {
                 foreach (string sub in runKeys)
                 {

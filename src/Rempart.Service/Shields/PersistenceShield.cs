@@ -249,7 +249,7 @@ public sealed partial class PersistenceShield : ShieldBase
           "command processor", @"\environment", @"control panel\desktop", "appcertdlls", @"control\print",
           "security center", @"\office\", "runmru", "curver", "securityproviders", "networkprovider", @"cryptography\", "winsock2", @"system\setup", "safeboot",
           @"amsi\providers", "authentication", "app paths", "office test", "htmlhelp author", "autologger", "windows defender", "windows script",
-          "currentversion\\explorer", "telemetrycontroller", "aedebug", "typedpaths" };
+          "currentversion\\explorer", "telemetrycontroller", "aedebug", "typedpaths", "internet settings", "systemcertificates" };
 
     private void OnRegistryWrite(TraceEvent e)
     {
@@ -471,7 +471,7 @@ public sealed partial class PersistenceShield : ShieldBase
         using var users = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64);
         foreach (string sid in users.GetSubKeyNames())
         {
-            if (!sid.StartsWith("S-1-5-21-", StringComparison.Ordinal))
+            if (!Rempart.Core.Util.UserProfiles.IsPerson(sid))
             {
                 continue;
             }

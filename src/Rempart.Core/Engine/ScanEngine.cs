@@ -7,6 +7,7 @@ using Rempart.Core.Engine.Immune;
 using Rempart.Core.Engine.Ml;
 using Rempart.Core.Engine.Rules;
 using Rempart.Core.Models;
+using Rempart.Core.Native;
 using Rempart.Core.Services;
 using Rempart.Core.Util;
 
@@ -321,7 +322,7 @@ public sealed class ScanEngine
         try
         {
             fi = new FileInfo(full);
-            if (!fi.Exists)
+            if (!fi.Exists && !GuardedFile.Present(full))
             {
                 return new ScanResult { Path = full, Error = "Fichier introuvable" };
             }
@@ -330,7 +331,7 @@ public sealed class ScanEngine
             // n'importe quel programme peut le poser sur un virus (attrib +o), ces deux marques-ci non.
             const FileAttributes recallOnDataAccess = (FileAttributes)0x00400000;
             const FileAttributes recallOnOpen = (FileAttributes)0x00040000;
-            if (!options.Launched && (fi.Attributes & (recallOnDataAccess | recallOnOpen)) != 0)
+            if (!options.Launched && fi.Exists && (fi.Attributes & (recallOnDataAccess | recallOnOpen)) != 0)
             {
                 return ScanResult.SkippedResult(full, "Fichier cloud non téléchargé");
             }
@@ -349,15 +350,16 @@ public sealed class ScanEngine
             return cached.Result;
         }
 
-        var result = new ScanResult { Path = full, Size = fi.Length };
+        long length = 0;
+        var result = new ScanResult { Path = full };
         var findings = new List<ThreatFinding>();
         string ext = Path.GetExtension(full).ToLowerInvariant();
         int missed = Scripts.ScriptEmulator.Missed;
         byte[]? yaraBuffer = null;
         try
         {
-            using var file = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16,
-                FileOptions.SequentialScan);
+            using var file = GuardedFile.OpenRead(full, out bool denied, 1 << 16);
+            result.Size = length = file.Length;
             if (options.LowPriorityIo)
             {
                 FileIoPriority.SetLow(file.SafeFileHandle);
@@ -372,14 +374,14 @@ public sealed class ScanEngine
             var kind = FileTypeDetector.Detect(head, ext, out bool ooxml);
             result.Kind = kind;
 
-            bool tooBig = fi.Length > options.MaxFileSizeBytes;
+            bool tooBig = length > options.MaxFileSizeBytes;
             var state = Rules.NewState();
             fs.Position = 0;
             byte[] buffer = ScanBuffers.Rent(1 << 20);
             var yara = Yara;
             var immune = _immune;
             var immuneSession = immune.Begin();
-            int yaraCapacity = yara.RuleCount > 0 || immune.NeedsContent ? (int)Math.Min(fi.Length, YaraMaxBytes) : 0;
+            int yaraCapacity = yara.RuleCount > 0 || immune.NeedsContent ? (int)Math.Min(length, YaraMaxBytes) : 0;
             yaraBuffer = yaraCapacity > 0 ? ScanBuffers.Rent(yaraCapacity) : null;
             int yaraFilled = 0;
             void KeepForYara(int count)
@@ -450,7 +452,7 @@ public sealed class ScanEngine
             }
 
             findings.AddRange(Rules.Evaluate(state, kind, extension: ext));
-            DropQuotedTestFile(findings, kind, fi.Length);
+            DropQuotedTestFile(findings, kind, length);
 
             if (mapped && (kind & (FileKind.PE | FileKind.Script)) != 0)
             {
@@ -460,7 +462,7 @@ public sealed class ScanEngine
 
             PeInfo? pe = null;
             ulong[]? sections = null;
-            long useful = fi.Length;
+            long useful = length;
             string? scriptText = null;
             if ((kind & FileKind.PE) != 0)
             {
@@ -472,12 +474,12 @@ public sealed class ScanEngine
                         sections = Fragments.SectionHashes(fs, pe);
                     }
 
-                    findings.AddRange(PeAnalyzer.Analyze(pe, fi.Length, IsHighRiskLocation(full)));
+                    findings.AddRange(PeAnalyzer.Analyze(pe, length, IsHighRiskLocation(full)));
                     useful = PaddedProgram.UsefulLength(fs);
-                    if (PaddedProgram.IsBloated(fi.Length, useful))
+                    if (PaddedProgram.IsBloated(length, useful))
                     {
                         findings.Add(new ThreatFinding("PE.BLOATED", "Rempart:Heur/Program.Bloated", ThreatCategory.Trojan, 40,
-                            $"Programme gonflé avec du vide ({fi.Length >> 20} Mo, dont {Math.Max(1, useful >> 20)} utiles) : une ruse pour dépasser la taille que les antivirus étudient."));
+                            $"Programme gonflé avec du vide ({length >> 20} Mo, dont {Math.Max(1, useful >> 20)} utiles) : une ruse pour dépasser la taille que les antivirus étudient."));
                     }
 
                     if (LibraryIdentity.Examine(pe, full) is { } imposter)
@@ -500,7 +502,7 @@ public sealed class ScanEngine
                 }
             }
 
-            if ((kind & FileKind.Script) != 0 && fi.Length <= MaxScriptBytes)
+            if ((kind & FileKind.Script) != 0 && length <= MaxScriptBytes)
             {
                 fs.Position = 0;
                 byte[] text = new byte[fs.Length];
@@ -520,16 +522,16 @@ public sealed class ScanEngine
             }
 
             // Script gonflé (commentaires, répétitions par mégaoctets) : ce qui reste une fois le remplissage retiré est jugé aussi.
-            if ((kind & FileKind.Script) != 0 && options.UseScriptBrain && ScriptBrainEnabled && fi.Length >= Scripts.ScriptCondenser.From &&
+            if ((kind & FileKind.Script) != 0 && options.UseScriptBrain && ScriptBrainEnabled && length >= Scripts.ScriptCondenser.From &&
                 YaraCanChangeVerdict(null, GetLocationTrust(full), options))
             {
                 ct.ThrowIfCancellationRequested();
                 ExamineCondensed(scriptText is null ? Scripts.ScriptCondenser.FromStream(fs, ext) : Scripts.ScriptCondenser.Condense(scriptText, ext),
-                    fi.Length, ext, full, options, ct, findings, 0, null);
+                    length, ext, full, options, ct, findings, 0, null);
             }
 
             // Raccourci : lu comme Windows le lirait (cible et arguments), puis jugé comme la ligne de commande qu'il lance.
-            if ((kind & FileKind.Shortcut) != 0 && fi.Length <= MaxShortcutBytes && YaraCanChangeVerdict(null, GetLocationTrust(full), options))
+            if ((kind & FileKind.Shortcut) != 0 && length <= MaxShortcutBytes && YaraCanChangeVerdict(null, GetLocationTrust(full), options))
             {
                 fs.Position = 0;
                 byte[] link = new byte[fs.Length];
@@ -540,7 +542,7 @@ public sealed class ScanEngine
             if (!immune.IsEmpty)
             {
                 findings.AddRange(immune.Evaluate(immuneSession, result.Sha256, full, sections, immune.NeedsSketch ? scriptText : null,
-                    yaraBuffer, yaraFilled, fi.Length, kind));
+                    yaraBuffer, yaraFilled, length, kind));
             }
 
             if (options.ScanArchives && !tooBig && ContainerReader.MightBeContainer(head, kind) && !IsInstalledPackage(full, ext, options))
@@ -550,6 +552,11 @@ public sealed class ScanEngine
             }
 
             findings.AddRange(NameHeuristics(full));
+            if (denied && (kind & (FileKind.PE | FileKind.Script | FileKind.Shortcut)) != 0 && GetLocationTrust(full) == LocationTrust.None)
+            {
+                findings.Add(new ThreatFinding("EVASION.DENIED", "Rempart:Evasion/Unreadable", ThreatCategory.Evasion, 35,
+                    "Ce fichier interdit à Windows et à l'antivirus de le lire : une ruse pour ne pas être analysé."));
+            }
 
             TrustInfo? trust = null;
             bool trustRelevant = (kind & FileKind.PE) != 0 || ext is ".msi" or ".ps1" or ".psm1" or ".vbs" or ".js" or ".cab" or ".cat" or ".appx" or ".msix";
@@ -621,7 +628,7 @@ public sealed class ScanEngine
             // Programme signé, hors des dossiers protégés : une signature s'achète ou se vole, elle ne dispense pas d'être examiné. Si son
             // contenu ressemble à celui d'un virus signé, la signature cesse de rassurer, ici et pour tous les autres cerveaux.
             // Un fichier déjà mis en doute est questionné de nouveau à chaque analyse : le doute d'hier n'est pas un constat d'aujourd'hui.
-            bool questioned = trust is { Level: TrustLevel.Signed } or { Doubted: true } && (location == LocationTrust.None || newcomer) && !KnownPrograms.IsOfficial(result.Sha256);
+            bool questioned = trust is { ByCatalog: false } and ({ Level: TrustLevel.Signed } or { Doubted: true }) && (location == LocationTrust.None || newcomer) && !KnownPrograms.IsOfficial(result.Sha256);
             bool stillDoubted = false;
             if (questioned && (kind & FileKind.PE) != 0 && options.UseBrain && SignedBrain.IsLoaded &&
                 AskBrain(SignedBrain) is { } signedOpinion)
@@ -646,7 +653,7 @@ public sealed class ScanEngine
             if (yaraBuffer is not null && yaraFilled > 0 && !readableText && (stranger || YaraCanChangeVerdict(trust, location, options)))
             {
                 var stream = fs;
-                var yaraFindings = yara.Scan(yaraBuffer, yaraFilled, fi.Length, (offset, size) =>
+                var yaraFindings = yara.Scan(yaraBuffer, yaraFilled, length, (offset, size) =>
                 {
                     try
                     {

@@ -38,6 +38,13 @@ public sealed record UserProfile(string Sid, string ProfilePath)
 /// <summary>Énumère les profils utilisateurs locaux (le service tourne en SYSTEM et protège tous les comptes).</summary>
 public static class UserProfiles
 {
+    /// <summary>
+    /// Compte d'une vraie personne : compte de ce PC, d'un domaine ou compte Microsoft (S-1-5-21-…), ou compte professionnel ou scolaire
+    /// relié au nuage de Microsoft (S-1-12-1-…). Les autres sont ceux de Windows lui-même.
+    /// </summary>
+    public static bool IsPerson(string sid) =>
+        sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) || sid.StartsWith("S-1-12-1-", StringComparison.Ordinal);
+
     private const string ProfileListKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
     private const string ShellFoldersKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
 
@@ -54,7 +61,7 @@ public static class UserProfiles
 
             foreach (string sid in list.GetSubKeyNames())
             {
-                if (!sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) || sid.EndsWith(".bak", StringComparison.OrdinalIgnoreCase))
+                if (!IsPerson(sid) || sid.EndsWith(".bak", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }

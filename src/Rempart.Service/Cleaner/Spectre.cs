@@ -532,7 +532,7 @@ internal static class Spectre
         string[] sids;
         try
         {
-            sids = Registry.Users.GetSubKeyNames().Where(s => s.StartsWith("S-1-5-21-") && !s.EndsWith("_Classes")).ToArray();
+            sids = Registry.Users.GetSubKeyNames().Where(s => Rempart.Core.Util.UserProfiles.IsPerson(s) && !s.EndsWith("_Classes")).ToArray();
         }
         catch
         {

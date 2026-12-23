@@ -39,6 +39,7 @@ internal static class IntegrityTests
         try
         {
             QuarantineTests(root, truth);
+            DeniedTests(root, truth);
             ExclusionTests(root, truth);
             SignatureTests(root, truth);
             ScanTests(root, truth);
@@ -47,6 +48,7 @@ internal static class IntegrityTests
             DisguiseTests(root, truth);
             ControlTests(root, truth);
             ImageTests(truth);
+            FamilyTests(truth);
         }
         finally
         {
@@ -144,6 +146,39 @@ internal static class IntegrityTests
         truth("Quarantaine : reste effacé au démarrage suivant", Directory.GetFiles(Path.Combine(root, "quarantaine"), "*.attente").Length == 0, "");
     }
 
+    /// <summary>Programme qui s'interdit à l'antivirus : lu avec le droit de sauvegarde (service, administrateur), jamais donné pour sain sinon.</summary>
+    private static void DeniedTests(string root, Action<string, bool, string> truth)
+    {
+        static ScanEngine Fresh() => new(new SignatureDatabase(), Rempart.Core.Engine.Rules.RuleEngine.LoadDefault(null, _ => { }), new TrustVerifier(), new ExclusionManager(null));
+        string file = Path.Combine(root, "interdit.exe");
+        File.Copy(Path.Combine(Environment.SystemDirectory, "where.exe"), file);
+        var info = new FileInfo(file);
+        var closed = info.GetAccessControl();
+        var everyone = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.WorldSid, null);
+        var rule = new System.Security.AccessControl.FileSystemAccessRule(everyone, System.Security.AccessControl.FileSystemRights.ReadData,
+            System.Security.AccessControl.AccessControlType.Deny);
+        closed.AddAccessRule(rule);
+        info.SetAccessControl(closed);
+        try
+        {
+            bool backup = GuardedFile.EnablePrivilege("SeBackupPrivilege") && GuardedFile.EnablePrivilege("SeRestorePrivilege");
+            var engine = Fresh();
+            var result = engine.ScanFile(file, new ScanOptions { UseCache = false });
+            truth("Programme interdit de lecture : lu quand même, ou annoncé illisible", GuardedFile.Present(file) && (backup
+                    ? result.Error is null && result.Sha256 is not null && result.Findings.Any(f => f.RuleId == "EVASION.DENIED")
+                    : result.Error is not null),
+                backup ? $"droit de sauvegarde ; {engine.Trust.Verify(file).Level}, {result.Score} point(s)" : $"sans droits d'administrateur : « {result.Error} »");
+        }
+        finally
+        {
+            closed.RemoveAccessRule(rule);
+            info.SetAccessControl(closed);
+        }
+
+        truth("Accès rendu : fichier ordinaire de nouveau", Fresh().ScanFile(file, new ScanOptions { UseCache = false }) is { Error: null } plain &&
+            plain.Findings.All(f => f.RuleId != "EVASION.DENIED"), "");
+    }
+
     private static void ExclusionTests(string root, Action<string, bool, string> truth)
     {
         var exclusions = new ExclusionManager(null);
@@ -151,6 +186,33 @@ internal static class IntegrityTests
         truth("Exclusion : le dossier exclu l'est", exclusions.IsPathExcluded(Path.Combine(root, @"exclu\a.exe")), "");
         truth("Exclusion : « dossier exclu\\..\\virus.exe » ne passe pas", !exclusions.IsPathExcluded(Path.Combine(root, "exclu") + @"\..\virus.exe") &&
             !exclusions.IsPathExcluded(RempartPaths.DataRoot + @"\..\virus.exe") && !exclusions.IsProcessExcluded(RempartPaths.DataRoot + "/../virus.exe"), "");
+
+        // « Faire confiance » vaut pour ce fichier, pas pour celui qui prendra sa place.
+        string mine = Path.Combine(root, "mon-outil.exe"), typed = Path.Combine(root, "ecrit.exe"), signed = Path.Combine(root, "signe.exe");
+        foreach (string f in new[] { mine, typed, signed })
+        {
+            File.WriteAllText(f, "version honnête");
+        }
+
+        string signer = "Éditeur d'essai";
+        exclusions.SignerOf = p => p == signed ? signer : null;
+        exclusions.Add(ExclusionType.File, mine, null, bind: true);
+        exclusions.Add(ExclusionType.Process, signed, null, bind: true);
+        exclusions.Add(ExclusionType.File, typed, null);
+        exclusions.Add(ExclusionType.Process, Path.Combine(root, "disparu.exe"), null, bind: true);
+        bool before = exclusions.IsPathExcluded(mine) && exclusions.IsProcessExcluded(signed) && exclusions.IsPathExcluded(typed);
+        foreach (string f in new[] { mine, typed, signed, Path.Combine(root, "disparu.exe") })
+        {
+            File.WriteAllText(f, "autre contenu, bien plus long que le premier");
+        }
+
+        truth("Fichier approuvé puis remplacé : plus approuvé", before && !exclusions.IsPathExcluded(mine) && !exclusions.IsProcessExcluded(Path.Combine(root, "disparu.exe")), "");
+        truth("Mise à jour du même éditeur : toujours approuvée ; adresse écrite par l'utilisateur : respectée", exclusions.IsProcessExcluded(signed) && exclusions.IsPathExcluded(typed), "");
+        signer = "Un autre";
+        File.WriteAllText(signed, "signé par quelqu'un d'autre");
+        truth("Même adresse, autre éditeur : plus approuvé", !exclusions.IsProcessExcluded(signed), "");
+        exclusions.Add(ExclusionType.File, mine, null, bind: true);
+        truth("Approuvé de nouveau : le nouveau contenu l'est", exclusions.IsPathExcluded(mine), "");
     }
 
     private static void SignatureTests(string root, Action<string, bool, string> truth)
@@ -313,6 +375,62 @@ internal static class IntegrityTests
         truth("Élévation des droits par Windows : parent annoncé accepté", Core.ProcessTracker.IsBroker(windows + @"System32\svchost.exe", windows) &&
             !Core.ProcessTracker.IsBroker(windows + @"System32\WindowsPowerShell\v1.0\powershell.exe", windows) && !Core.ProcessTracker.IsBroker(windows + @"Temp\a.exe", windows) &&
             !Core.ProcessTracker.IsBroker(@"C:\Users\Public\svchost.exe", windows), "");
+    }
+
+    /// <summary>Un virus arrêté l'est avec tous ses complices, et jamais avec les applications de l'utilisateur.</summary>
+    private static void FamilyTests(Action<string, bool, string> truth)
+    {
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+        var t0 = DateTime.UtcNow.AddMinutes(-5);
+        Core.ProcessRecord Of(int pid, int parent, string path, double start, double end = -1) =>
+            new() { Pid = pid, ParentPid = parent, ImagePath = path, StartUtc = t0.AddSeconds(start), EndUtc = end < 0 ? null : t0.AddSeconds(end) };
+        var virus = Of(100, 50, @"C:\Users\u\Downloads\facture.exe", 0);
+        var relay = Of(101, 100, windows + @"System32\cmd.exe", 1, 2);
+        var accomplice = Of(102, 101, @"C:\Users\u\AppData\Local\Temp\suite.exe", 1.5);
+        var shell = Of(103, 100, windows + "explorer.exe", 3);
+        var game = Of(104, 103, @"C:\Program Files\Jeu\jeu.exe", 20);
+        var stranger = Of(105, 101, @"C:\Program Files\Autre\autre.exe", 60); // numéro 101 repris par un autre programme depuis
+        var family = Core.ProcessTracker.Family(virus, [virus, relay, accomplice, shell, game, stranger], p => p == shell);
+        truth("Virus arrêté avec son complice, même derrière une commande déjà refermée", family.Count == 1 && family[0] == accomplice,
+            $"{family.Count} : l'Explorateur relancé, le jeu ouvert ensuite et un numéro repris n'en font pas partie");
+
+        var hollow = Of(110, 100, windows + @"System32\svchost.exe", 4);
+        var services = Of(60, 4, windows + @"System32\services.exe", -900);
+        truth("« svchost » ouvert par un virus : arrêtable ; celui de Windows, jamais", Core.ProcessTracker.IsImpostor(hollow, virus, windows) &&
+            Core.ProcessTracker.IsImpostor(hollow, relay, windows) && !Core.ProcessTracker.IsImpostor(hollow, services, windows) &&
+            !Core.ProcessTracker.IsImpostor(hollow, null, windows) && !Core.ProcessTracker.IsImpostor(shell, virus, windows), "");
+
+        // Vrais processus, sans danger : une commande qui attend, et ce qu'elle a lancé.
+        using var parent = Process.Start(new ProcessStartInfo(windows + @"System32\cmd.exe", "/c \"ping -n 40 127.0.0.1 >nul\"") { CreateNoWindow = true, UseShellExecute = false });
+        if (parent is null)
+        {
+            truth("Commande d'essai lancée", false, "");
+            return;
+        }
+
+        try
+        {
+            var tracker = new Core.ProcessTracker(new TrustVerifier());
+            var root = tracker.OnStart(parent.Id, Environment.ProcessId, windows + @"System32\cmd.exe", DateTime.UtcNow);
+            List<Core.ProcessRecord> found = [];
+            for (int i = 0; i < 50 && !found.Any(p => p.Name.Equals("ping.exe", StringComparison.OrdinalIgnoreCase)); i++)
+            {
+                Thread.Sleep(100);
+                found = tracker.Family(root, ask: true);
+            }
+
+            bool seen = found.Any(p => p.Name.Equals("ping.exe", StringComparison.OrdinalIgnoreCase)) && found.All(p => p.Pid != Environment.ProcessId);
+            truth("Enfant pas encore annoncé : retrouvé en demandant à Windows", seen, string.Join(", ", found.Select(p => p.Name)));
+            truth("Vrai « svchost » de Windows : protégé", Process.GetProcessesByName("svchost").Take(5).All(p => tracker.Get(p.Id) is not { } r || tracker.IsCritical(r)), "");
+        }
+        finally
+        {
+            parent.Kill(entireProcessTree: true);
+        }
+
+        truth("Dossiers de Windows ouverts à tous : leurs fichiers ne sont pas « à Windows »", Core.ResponseManager.BelongsToWindows(windows + @"System32\kernel32.dll") &&
+            !Core.ResponseManager.BelongsToWindows(windows + @"Temp\charge.dll") && !Core.ResponseManager.BelongsToWindows(windows + @"Tasks\charge.dll") &&
+            !Core.ResponseManager.BelongsToWindows(@"C:\WindowsFaux\charge.dll"), "");
     }
 
     /// <summary>Dates falsifiées, pilotes retouchés, scripts qui se réclament du fichier d'un autre.</summary>

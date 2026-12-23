@@ -22,9 +22,75 @@ public static class GuardedFile
         if (handle.IsInvalid)
         {
             handle = CreateFileW(Extended(path), GenericRead, 7, IntPtr.Zero, 3, 0x08000000, IntPtr.Zero);
+            int refusal = Marshal.GetLastWin32Error();
+            if (refusal is 5 && AsBackup(path, GenericRead | DeleteAccess) is { } forced)
+            {
+                handle.Dispose();
+                removable = true;
+                return forced;
+            }
+
+            Marshal.SetLastPInvokeError(refusal);
         }
 
         return handle.IsInvalid ? throw Error(path) : handle;
+    }
+
+    /// <summary>
+    /// Lit un fichier même s'il refuse au système de le lire : un virus peut s'interdire à l'antivirus (« accès refusé ») tout en restant
+    /// lançable par l'utilisateur. Le service passe alors par le droit de sauvegarde de Windows. <paramref name="denied"/> : il a fallu le faire.
+    /// </summary>
+    public static FileStream OpenRead(string path, out bool denied, int buffer = 4096)
+    {
+        denied = false;
+        try
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, buffer, FileOptions.SequentialScan);
+        }
+        catch (UnauthorizedAccessException) when (AsBackup(path, GenericRead) is { } handle)
+        {
+            denied = true;
+            return new FileStream(handle, FileAccess.Read, buffer);
+        }
+        catch (FileNotFoundException) when (AsBackup(path, GenericRead) is { } handle)
+        {
+            denied = true;
+            return new FileStream(handle, FileAccess.Read, buffer);
+        }
+    }
+
+    public static FileStream OpenRead(string path) => OpenRead(path, out _);
+
+    /// <summary>Le fichier existe, même si son dossier et lui refusent de se laisser voir.</summary>
+    public static bool Present(string path)
+    {
+        if (File.Exists(path))
+        {
+            return true;
+        }
+
+        using var handle = AsBackup(path, 0x80);
+        return handle is not null;
+    }
+
+    private static readonly Lazy<bool> CanBackup = new(() => EnablePrivilege("SeBackupPrivilege") & EnablePrivilege("SeRestorePrivilege"));
+
+    /// <summary>Ouverture avec le droit de sauvegarde (null : pas ce droit, pas ce fichier, ou c'est un dossier).</summary>
+    private static SafeFileHandle? AsBackup(string path, uint access)
+    {
+        if (path.Length < 3 || path[1] != ':' || !CanBackup.Value)
+        {
+            return null;
+        }
+
+        var handle = CreateFileW(Extended(path), access, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        if (!handle.IsInvalid && GetFileType(handle) == 1 && (File.GetAttributes(handle) & FileAttributes.Directory) == 0)
+        {
+            return handle;
+        }
+
+        handle.Dispose();
+        return null;
     }
 
     /// <summary>Crée un fichier neuf (jamais un fichier existant), que personne d'autre ne peut ouvrir tant qu'il est écrit.</summary>
@@ -157,7 +223,7 @@ public static class GuardedFile
 
     private static Exception Error(string path)
     {
-        int code = Marshal.GetLastWin32Error();
+        int code = Marshal.GetLastPInvokeError();
         return code switch
         {
             2 => new FileNotFoundException("Fichier introuvable", path),
@@ -177,6 +243,9 @@ public static class GuardedFile
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetFileType(SafeFileHandle file);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);

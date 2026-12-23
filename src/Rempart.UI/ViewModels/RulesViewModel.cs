@@ -580,7 +580,7 @@ public sealed class RulesViewModel : ObservableObject
         _shell.ShowToast("Exclusion retirée", $"{row.Value} est de nouveau analysé.", Severity.Low);
     }
 
-    private sealed record ExportedExclusion(ExclusionType Type, string Value, string? Note);
+    private sealed record ExportedExclusion(ExclusionType Type, string Value, string? Note, bool Bind = false);
 
     private void Export()
     {
@@ -593,7 +593,7 @@ public sealed class RulesViewModel : ObservableObject
             return;
         }
 
-        var data = Rows.Select(r => new ExportedExclusion(r.Type, r.Value, r.Note)).ToList();
+        var data = Rows.Select(r => new ExportedExclusion(r.Type, r.Value, r.Note, r.Exclusion.Sha256 is not null)).ToList();
         File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }));
         _shell.ShowToast("Exclusions exportées", $"{data.Count} exclusion(s) dans {Path.GetFileName(dialog.FileName)}", Severity.Low);
     }
@@ -640,7 +640,7 @@ public sealed class RulesViewModel : ObservableObject
         {
             Exclusion? created = _shell.DemoMode
                 ? new Exclusion { Type = d.Type, Value = d.Value, Note = d.Note }
-                : await _shell.Client.RequestAsync<Exclusion>(IpcCommands.ExclusionsAdd, new ExclusionAddRequest(d.Type, d.Value, d.Note));
+                : await _shell.Client.RequestAsync<Exclusion>(IpcCommands.ExclusionsAdd, new ExclusionAddRequest(d.Type, d.Value, d.Note, d.Bind));
             if (created is not null)
             {
                 Rows.Add(new ExclusionRow(created));

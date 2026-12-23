@@ -583,10 +583,10 @@ public static class PersistenceAnalyzer
     {
         try
         {
-            var sid = System.Text.RegularExpressions.Regex.Match(location, @"S-1-5-21-[\d-]+");
+            var sid = System.Text.RegularExpressions.Regex.Match(location, @"S-1-(?:5-21|12-1)-[\d-]+");
             var sids = sid.Success
                 ? new[] { sid.Value }
-                : Microsoft.Win32.Registry.Users.GetSubKeyNames().Where(s => s.StartsWith("S-1-5-21-", StringComparison.Ordinal) && !s.EndsWith("_Classes", StringComparison.Ordinal)).ToArray();
+                : Microsoft.Win32.Registry.Users.GetSubKeyNames().Where(s => Rempart.Core.Util.UserProfiles.IsPerson(s) && !s.EndsWith("_Classes", StringComparison.Ordinal)).ToArray();
             foreach (string s in sids)
             {
                 using var key = Microsoft.Win32.Registry.Users.OpenSubKey(s + @"\Environment");

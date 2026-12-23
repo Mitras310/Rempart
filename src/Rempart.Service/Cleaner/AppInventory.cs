@@ -83,7 +83,7 @@ internal static class AppInventory
         var profiles = Profiles();
         try
         {
-            foreach (string sid in Registry.Users.GetSubKeyNames().Where(s => s.StartsWith("S-1-5-21-") && !s.EndsWith("_Classes")))
+            foreach (string sid in Registry.Users.GetSubKeyNames().Where(s => Rempart.Core.Util.UserProfiles.IsPerson(s) && !s.EndsWith("_Classes")))
             {
                 using var hive = Registry.Users.OpenSubKey(sid);
                 if (hive is null)
@@ -445,7 +445,7 @@ internal static class AppInventory
                 }
             }
 
-            foreach (string sid in store?.GetSubKeyNames().Where(s => s.StartsWith("S-1-5-21-", StringComparison.Ordinal)) ?? Enumerable.Empty<string>())
+            foreach (string sid in store?.GetSubKeyNames().Where(s => Rempart.Core.Util.UserProfiles.IsPerson(s)) ?? Enumerable.Empty<string>())
             {
                 using var user = store!.OpenSubKey(sid);
                 string who = profiles.TryGetValue(sid, out string? n) ? $"Microsoft Store · {n}" : "Microsoft Store";

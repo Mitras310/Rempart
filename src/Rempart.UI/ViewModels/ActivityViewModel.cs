@@ -110,7 +110,7 @@ public sealed class ActivityViewModel : ObservableObject
         if (!_shell.DemoMode)
         {
             await _shell.Client.RequestAsync<Exclusion>(IpcCommands.ExclusionsAdd,
-                new ExclusionAddRequest(ExclusionType.Process, e.Path, $"Approuvé depuis le journal ({e.ThreatName})"));
+                new ExclusionAddRequest(ExclusionType.Process, e.Path, $"Approuvé depuis le journal ({e.ThreatName})", Bind: true));
         }
 
         _shell.ShowToast("Programme approuvé", $"{name} ne sera plus arrêté. Vous pouvez annuler dans « Exclusions et règles ».", Severity.Low);

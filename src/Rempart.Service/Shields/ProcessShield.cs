@@ -542,6 +542,14 @@ public sealed partial class ProcessShield : ShieldBase
             cmd.Findings.Add(away);
             changed = true;
         }
+        else if (scan is { Error: not null } && !LocalFile.IsRemote(image) && ScanEngine.GetLocationTrust(image) == ScanEngine.LocationTrust.None &&
+                 Rempart.Core.Native.GuardedFile.Present(image))
+        {
+            // Jamais « sain » par défaut : ce qui n'a pas pu être lu compte comme un indice, et son comportement reste surveillé.
+            cmd.Findings.Add(new ThreatFinding("CMD.UNREAD", "Rempart:Evasion/Unreadable", ThreatCategory.Evasion, 35,
+                "Rempart n'a pas pu lire ce programme avant son lancement."));
+            changed = true;
+        }
 
         // Programme inconnu qui reçoit une adresse Internet et un fichier à écrire.
         bool unknown = scan is null || scan.Trust is not (TrustLevel.Microsoft or TrustLevel.Signed);
@@ -1447,7 +1455,7 @@ public sealed partial class ProcessShield : ShieldBase
         var options = Engine.CurrentScanOptions().ForLaunch();
         if (!LocalFile.IsRemote(path))
         {
-            return File.Exists(path) ? Engine.Scanner.ScanFile(path, options) : null;
+            return Rempart.Core.Native.GuardedFile.Present(path) ? Engine.Scanner.ScanFile(path, options) : null;
         }
 
         if (LocalFile.InternetServer(path) is not null)

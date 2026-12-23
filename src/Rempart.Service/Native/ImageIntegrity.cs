@@ -42,7 +42,7 @@ internal static class ImageIntegrity
 
         try
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);
+            using var file = Rempart.Core.Native.GuardedFile.OpenRead(path);
             byte[] head = new byte[(int)Math.Min(file.Length, 0x2000)];
             file.ReadExactly(head);
             return Parse(head) is { } onDisk && onDisk.SameProgram(loaded) ? Finding.None : Finding.Different;
