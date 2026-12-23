@@ -168,7 +168,15 @@ détection n'en dépend jamais.
     table) appris hors ligne sur UMUDGA (université de Murcie, licence MIT : 50 familles, un million de vrais sites). Sur des
     familles jamais vues à l'entraînement : 62 % des noms reconnus et 0,5 % des vrais sites signalés à tort, contre 50 % et
     2,3 % pour la règle précédente. Limite : les noms faits de vrais mots collés (Suppobox, Matsnu, Nymaim) lui échappent.
-    Il faut huit noms introuvables et fabriqués pour un seul indice.
+    Il faut huit noms introuvables et fabriqués pour un seul indice. Examen sur deux bases jamais vues à l'entraînement (Selvi,
+    Zenodo 4643821 ; Patsakis et Casino, Zenodo 4010620 ; CC BY 4.0) : 83 % des noms de virus de Selvi reconnus, 0,2 à 0,6 %
+    des vrais sites signalés à tort. Réapprendre avec les noms en vrais mots de Patsakis n'apportait rien (62,4 → 61,8 % sur des
+    familles jamais vues) : ces noms-là ne se voient pas un par un, mais par leur nombre (quinze sites introuvables différents en
+    dix minutes, indice faible).
+  * Le rythme des rappels : régulier à 25 % près sur six contacts, ou brouillé mais tenu sur vingt visites. Réglé et mesuré sur
+    TQH-C2 (Zenodo 21523144, CC BY 4.0 : Sliver, Merlin et Mythic, 48 réglages) : avec 70 % de hasard, 97 % des rappels vus au
+    lieu de 48 %, sans fausse alerte de plus sur les 5 191 liens ordinaires de la base. Les seuils ont été choisis sur ces mêmes
+    enregistrements : ce n'est pas un examen indépendant. `--rhythms liens.json` refait la mesure avec le programme compilé.
   * Ses indices : serveur rappelé à intervalle régulier, site de rendez-vous (tunnel, nom à adresse changeante, texte ou fichier
     anonyme, messagerie pour robots, minage, passerelle Tor), noms tirés au hasard, serveur appelé par son numéro, envoi massif,
     e-mails ou FTP, balayage des appareils voisins, serveur d'un programme déjà arrêté.
@@ -362,7 +370,8 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
 * **Gardien du réseau** : il ne suit ni un logiciel signé, ni un programme installé dans un dossier protégé, même détourné. Un
   virus qui parle rarement, à un site ordinaire, sans rythme et sans gros envoi lui échappe. Un programme qui fait lui-même
   ses demandes de noms (DNS chiffré) paraît appeler ses serveurs par leur numéro ; un virus peut imiter un partage de fichiers
-  entre particuliers pour cacher ses envois. Il n'a encore été essayé que sur des attaques imitées, sans vrai trafic.
+  entre particuliers pour cacher ses envois. Des rappels cachés dans une seule connexion restée ouverte, ou en HTTP/3 (UDP),
+  n'ont pas de rythme visible. Il n'a encore été essayé que sur des attaques imitées et des enregistrements, sans vrai trafic.
 * **Adaptation** : sur un petit PC ou pendant un long jeu, la patrouille avance moins vite : un fichier malveillant endormi
   depuis longtemps est trouvé plus tard (il est toujours analysé s'il se lance). Le plein écran n'est connu que si l'interface
   de Rempart tourne.

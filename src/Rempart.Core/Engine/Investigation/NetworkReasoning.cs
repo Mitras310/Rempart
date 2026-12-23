@@ -49,9 +49,20 @@ public sealed class NetworkDossier
     private const int MaxAddresses = 1024;
     private const int KeptTimes = 12;
 
-    internal readonly Dictionary<string, Queue<DateTime>> Rhythm = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Contacts d'un même serveur : tels quels, et par « visites » (des connexions ouvertes ensemble n'en font qu'une).
+    /// </summary>
+    internal sealed class Visits
+    {
+        internal readonly Queue<DateTime> Contacts = new(KeptTimes + 1);
+        internal readonly Queue<DateTime> Steps = new();
+        internal DateTime Last;
+    }
+
+    internal readonly Dictionary<string, Visits> Rhythm = new(StringComparer.Ordinal);
     internal readonly Dictionary<IPAddress, (int Port, DateTime Utc, bool Judged)> Direct = new();
     internal readonly HashSet<ulong> Failures = new();
+    internal readonly Dictionary<ulong, DateTime> Missing = new();
     internal readonly Dictionary<int, Dictionary<IPAddress, DateTime>> Doors = new();
     private readonly Dictionary<string, NetworkClue> _clues = new(StringComparer.Ordinal);
     private readonly HashSet<IPAddress> _named = new();
@@ -70,6 +81,11 @@ public sealed class NetworkDossier
 
     internal bool Keep(NetworkClue clue) => _clues.TryAdd(clue.Key, clue);
 
+    internal bool Has(string key) => _clues.ContainsKey(key);
+
+    /// <summary>Un indice plus précis raconte la même chose : le premier ne compte plus.</summary>
+    internal void Replace(string key) => _clues.Remove(key);
+
     internal bool IsNamed(IPAddress address) => _named.Contains(address);
 
     internal void Name(IPAddress address)
@@ -80,25 +96,37 @@ public sealed class NetworkDossier
         }
     }
 
-    internal Queue<DateTime>? Beat(string destination, DateTime utc)
+    /// <summary>Un contact de plus. <c>NewStep</c> : il commence une nouvelle visite.</summary>
+    internal (Visits Visits, bool NewStep)? Beat(string destination, DateTime utc)
     {
-        if (!Rhythm.TryGetValue(destination, out var times))
+        if (!Rhythm.TryGetValue(destination, out var visits))
         {
             if (Rhythm.Count >= MaxDestinations)
             {
                 return null;
             }
 
-            Rhythm[destination] = times = new Queue<DateTime>();
+            Rhythm[destination] = visits = new Visits();
         }
 
-        times.Enqueue(utc);
-        while (times.Count > KeptTimes)
+        Add(visits.Contacts, utc, KeptTimes);
+        bool step = visits.Steps.Count == 0 || (utc - visits.Last).Duration() >= NetworkReasoning.SameVisit;
+        if (step)
         {
-            times.Dequeue();
+            visits.Last = utc;
+            Add(visits.Steps, utc, NetworkReasoning.LooseContacts);
         }
 
-        return times;
+        return (visits, step);
+
+        static void Add(Queue<DateTime> times, DateTime utc, int kept)
+        {
+            times.Enqueue(utc);
+            while (times.Count > kept)
+            {
+                times.Dequeue();
+            }
+        }
     }
 }
 
@@ -123,6 +151,20 @@ public static class NetworkReasoning
     /// <summary>Écart accepté autour du rythme (les outils de prise de contrôle ajoutent un peu de hasard).</summary>
     public const double BeaconJitter = 0.25;
 
+    /// <summary>
+    /// Rappels brouillés exprès : les outils de prise de contrôle savent ajouter jusqu'à 70 % de hasard. Il faut alors beaucoup
+    /// plus de visites, toutes groupées autour du même écart ; un usage humain laisse des trous bien plus longs. Réglé sur
+    /// TQH-C2 (Zenodo 21523144, CC BY 4.0), de vrais outils sur 48 réglages.
+    /// </summary>
+    public const int LooseContacts = 20;
+    public const double LooseSpread = 0.46;
+    public const double LooseShortest = 0.2;
+    public const double LooseLongest = 1.8;
+    public static readonly TimeSpan LooseFastest = TimeSpan.FromSeconds(10);
+
+    /// <summary>Connexions ouvertes ensemble : une seule visite.</summary>
+    public static readonly TimeSpan SameVisit = TimeSpan.FromSeconds(2);
+
     public const long UploadBytes = 3L * 1024 * 1024;
 
     /// <summary>
@@ -145,6 +187,19 @@ public static class NetworkReasoning
 
     /// <summary>Noms de sites introuvables et d'allure tirée au hasard.</summary>
     public const int GeneratedNames = 8;
+
+    /// <summary>
+    /// Sites différents, tous introuvables, demandés en peu de temps. Des familles de virus composent leurs noms avec de vrais
+    /// mots : aucun de ces noms n'est suspect, seul leur nombre l'est.
+    /// </summary>
+    public const int MissingSites = 15;
+    public static readonly TimeSpan MissingWindow = TimeSpan.FromMinutes(10);
+
+    /// <summary>Terminaisons des réseaux privés : une imprimante éteinte n'est pas un site introuvable.</summary>
+    private static readonly HashSet<string> PrivateEndings = new(StringComparer.Ordinal)
+    {
+        "local", "lan", "home", "internal", "intranet", "corp", "localdomain", "arpa", "box", "maison", "private", "test", "invalid", "localhost", "onion"
+    };
 
     /// <summary>Délai avant de conclure « aucun nom demandé » : les deux flux d'événements n'arrivent pas en même temps.</summary>
     public static readonly TimeSpan NameDelay = TimeSpan.FromSeconds(5);
@@ -210,7 +265,7 @@ public static class NetworkReasoning
     // ------------------------------------------------------------------ Événements
 
     /// <summary>Le programme a demandé l'adresse d'un site. Rend l'indice nouveau, s'il y en a un.</summary>
-    public static NetworkClue? OnName(NetworkDossier dossier, string name, bool notFound, IEnumerable<IPAddress> addresses)
+    public static NetworkClue? OnName(NetworkDossier dossier, string name, bool notFound, IEnumerable<IPAddress> addresses, DateTime utc = default)
     {
         name = name.Trim().TrimEnd('.');
         if (name.Length is 0 or > 253 || !name.Contains('.'))
@@ -230,10 +285,17 @@ public static class NetworkReasoning
                 dossier.Failures.Add(Print(name));
             }
 
-            return dossier.Failures.Count >= GeneratedNames
-                ? New(dossier, "generated", 35, "Rempart:Network/GeneratedNames",
-                    "cherche son serveur parmi des noms de sites tirés au hasard qui n'existent pas")
-                : null;
+            if (dossier.Failures.Count < GeneratedNames)
+            {
+                return TooManyMissing(dossier, name, utc)
+                    ? New(dossier, "missing", 20, "Rempart:Network/MissingSites",
+                        $"demande à la suite beaucoup de sites qui n'existent pas ({MissingSites} en moins de dix minutes)")
+                    : null;
+            }
+
+            dossier.Replace("missing");
+            return New(dossier, "generated", 35, "Rempart:Network/GeneratedNames",
+                "cherche son serveur parmi des noms de sites tirés au hasard qui n'existent pas");
         }
 
         string site = name.ToLowerInvariant();
@@ -295,8 +357,30 @@ public static class NetworkReasoning
             dossier.Direct.TryAdd(remote, (port, utc, false));
         }
 
-        return dossier.Beat($"{remote}:{port}", utc) is { } times && Period(times) is { } period
-            ? New(dossier, "beacon", 30, "Rempart:Network/Beacon", $"rappelle le même serveur à intervalle régulier (toutes les {Duration(period)})")
+        return dossier.Has("beacon") ? null : OnRhythm(dossier, $"{remote}:{port}", utc);
+    }
+
+    private static NetworkClue? OnRhythm(NetworkDossier dossier, string destination, DateTime utc)
+    {
+        if (dossier.Beat(destination, utc) is not var (visits, step))
+        {
+            return null;
+        }
+
+        var period = Period(visits.Contacts);
+        if (period is null && step && Period(visits.Steps.TakeLast(12)) is { } grouped && grouped >= LooseFastest)
+        {
+            period = grouped;
+        }
+
+        if (period is { } exact)
+        {
+            dossier.Replace("rhythm");
+            return New(dossier, "beacon", 30, "Rempart:Network/Beacon", $"rappelle le même serveur à intervalle régulier (toutes les {Duration(exact)})");
+        }
+
+        return step && LoosePeriod(visits.Steps) is { } about
+            ? New(dossier, "rhythm", 25, "Rempart:Network/Beacon", $"rappelle sans relâche le même serveur, à intervalle à peu près régulier (environ toutes les {Duration(about)})")
             : null;
     }
 
@@ -440,6 +524,26 @@ public static class NetworkReasoning
         return off <= (gaps.Count >= 8 ? 1 : 0) ? TimeSpan.FromSeconds(median) : null;
     }
 
+    /// <summary>Rythme moyen de visites irrégulières mais tenues, ou null (voir <see cref="LooseContacts"/>).</summary>
+    public static TimeSpan? LoosePeriod(IEnumerable<DateTime> steps)
+    {
+        var times = steps.OrderBy(t => t).ToList();
+        if (times.Count < LooseContacts)
+        {
+            return null;
+        }
+
+        var gaps = times.Zip(times.Skip(1), (a, b) => (b - a).TotalSeconds).ToList();
+        double mean = gaps.Average();
+        if (mean < LooseFastest.TotalSeconds || mean > BeaconSlowest.TotalSeconds)
+        {
+            return null;
+        }
+
+        double spread = Math.Sqrt(gaps.Average(g => (g - mean) * (g - mean))) / mean;
+        return spread <= LooseSpread && gaps.Min() >= LooseShortest * mean && gaps.Max() <= LooseLongest * mean ? TimeSpan.FromSeconds(mean) : null;
+    }
+
     private static string Duration(TimeSpan period) =>
         period.TotalSeconds < 90 ? $"{(int)Math.Round(period.TotalSeconds)} s" : $"{(int)Math.Round(period.TotalMinutes)} min";
 
@@ -455,10 +559,44 @@ public static class NetworkReasoning
             return false;
         }
 
+        string chosen = labels[Chosen(labels)], longest = labels[..^1].MaxBy(l => l.Length)!;
+        return SiteNameBrain.LooksGenerated(chosen) || longest != chosen && SiteNameBrain.LooksGenerated(longest);
+    }
+
+    /// <summary>Place de la partie choisie par le propriétaire du site : « exemple » dans www.exemple.co.uk.</summary>
+    private static Index Chosen(string[] labels)
+    {
         string parent = labels[^2] + "." + labels[^1];
         bool shared = labels.Length > 2 && (labels[^1].Length == 2 && labels[^2].Length <= 3 || SharedParents.Contains(parent) || Classify(parent) == SiteKind.DynamicName);
-        string chosen = labels[shared ? ^3 : ^2], longest = labels[..^1].MaxBy(l => l.Length)!;
-        return SiteNameBrain.LooksGenerated(chosen) || longest != chosen && SiteNameBrain.LooksGenerated(longest);
+        return shared ? ^3 : ^2;
+    }
+
+    /// <summary>Compte les sites introuvables différents : dix noms d'un même site n'en font qu'un.</summary>
+    private static bool TooManyMissing(NetworkDossier dossier, string name, DateTime utc)
+    {
+        var labels = name.ToLowerInvariant().Split('.');
+        if (dossier.Has("missing") || PrivateEndings.Contains(labels[^1]))
+        {
+            return false;
+        }
+
+        var missing = dossier.Missing;
+        missing[Print(string.Join('.', labels[Chosen(labels)..]))] = utc;
+        if (missing.Count >= MissingSites)
+        {
+            foreach (var old in missing.Where(m => utc - m.Value > MissingWindow).Select(m => m.Key).ToList())
+            {
+                missing.Remove(old);
+            }
+        }
+
+        if (missing.Count < MissingSites)
+        {
+            return false;
+        }
+
+        missing.Clear();
+        return true;
     }
 
     /// <summary>Empreinte d'un nom : sert à compter des noms différents sans les garder.</summary>

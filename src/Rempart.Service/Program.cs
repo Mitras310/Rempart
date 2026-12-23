@@ -130,6 +130,11 @@ if (args.Length == 2 && args[0].Equals("--site-names", StringComparison.OrdinalI
     return Rempart.Service.Cli.GuardianTests.SiteNames(args[1]);
 }
 
+if (args.Length == 2 && args[0].Equals("--rhythms", StringComparison.OrdinalIgnoreCase))
+{
+    return Rempart.Service.Cli.GuardianTests.Rhythms(args[1]);
+}
+
 if (args.Any(a => a.Equals("--guardian-check", StringComparison.OrdinalIgnoreCase)))
 {
     return GuardianTests.Check();

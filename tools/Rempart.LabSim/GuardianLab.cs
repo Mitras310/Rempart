@@ -46,6 +46,8 @@ internal static class GuardianLab
         new() { Mode = "ver", File = "economiseur.exe", Title = "Ver : essaie les autres appareils du réseau de la maison", Attack = true },
         new() { Mode = "numero", File = "document-scan.exe", Title = "Prise de contrôle : serveur appelé par son numéro", Attack = true },
         new() { Mode = "hasard", File = "convertisseur.exe", Title = "Cherche son serveur parmi des noms tirés au hasard", Attack = true },
+        new() { Mode = "brouille", File = "visionneuse.exe", Title = "Prise de contrôle : rappels brouillés à 70 %", Attack = true },
+        new() { Mode = "mots", File = "traducteur.exe", Title = "Cherche son serveur parmi des noms faits de vrais mots, puis le rappelle", Attack = true },
         new() { Mode = "courrier", File = "releve-compte.exe", Title = "Voleur : envoie ses données par courrier", Attack = true },
         new() { Mode = "jeu", File = "mon-jeu.exe", Title = "Jeu : 20 Mo téléchargés puis une partie en ligne" },
         new() { Mode = "miseajour", File = "outil-photo.exe", Title = "Logiciel qui cherche ses mises à jour toutes les 8 s" },
@@ -236,7 +238,7 @@ internal static class GuardianLab
 
     private static void Prepare(string simulator)
     {
-        Say("2/4  Préparation des 12 programmes inoffensifs…", ConsoleColor.Cyan);
+        Say($"2/4  Préparation des {Cases.Length} programmes inoffensifs…", ConsoleColor.Cyan);
         string downloads = _rehearsal ? Path.Combine(AppContext.BaseDirectory, "repetition") : Path.Combine(Program.Downloads(), "test-gardien"), own = Path.Combine(AppContext.BaseDirectory, "test-gardien");
         Directory.CreateDirectory(downloads);
         Directory.CreateDirectory(own);
@@ -281,7 +283,7 @@ internal static class GuardianLab
 
     private static void Launch(string results)
     {
-        Say("3/4  Les programmes tournent ensemble (2 minutes). Ne réponds à aucune alerte et ne touche à rien.", ConsoleColor.Cyan);
+        Say("3/4  Les programmes tournent ensemble (4 à 5 minutes). Ne réponds à aucune alerte et ne touche à rien.", ConsoleColor.Cyan);
         _startUtc = DateTime.UtcNow;
         var real = Stopwatch.StartNew();
         foreach (var c in Cases)
@@ -320,7 +322,7 @@ internal static class GuardianLab
         }
 
         var clock = Stopwatch.StartNew();
-        while (clock.Elapsed.TotalSeconds < 110 && Cases.Any(c => c.Process is { HasExited: false } p && !Program.IsSuspended(p)))
+        while (clock.Elapsed.TotalSeconds < 290 && Cases.Any(c => c.Process is { HasExited: false } p && !Program.IsSuspended(p)))
         {
             Console.Write($"\r     {clock.Elapsed.TotalSeconds:0} s   ");
             Thread.Sleep(1000);

@@ -244,7 +244,7 @@ internal sealed class NetworkGuardian : IDisposable
 
         // Une habitude n'est plus un indice ; ses adresses restent « nommées ».
         var clue = signal.Name is { } name
-            ? NetworkReasoning.OnName(watch.Dossier, habit ? "habituel.invalid" : name, signal.NotFound && !habit, signal.Addresses ?? new())
+            ? NetworkReasoning.OnName(watch.Dossier, habit ? "habituel.invalid" : name, signal.NotFound && !habit, signal.Addresses ?? new(), signal.Utc)
             : habit ? null
             : signal.Attempt ? NetworkReasoning.OnAttempt(watch.Dossier, signal.Remote!, signal.Port, signal.Utc, server)
             : NetworkReasoning.OnContact(watch.Dossier, signal.Remote!, signal.Port, signal.Udp, signal.Incoming, signal.Utc, server);

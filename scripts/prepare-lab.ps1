@@ -602,12 +602,12 @@ New-Item -ItemType Directory -Force "$Out\GARDIEN" | Out-Null
     'powershell -NoProfile -Command "Start-Process C:\RempartLab\LabSim\Rempart.LabSim.exe -Verb RunAs -ArgumentList gardien"'
 ) | Set-Content -Path "$Out\GARDIEN\1-tester-gardien.cmd" -Encoding ASCII
 @'
-REMPART - TEST DU GARDIEN DU RESEAU (dans la machine virtuelle, SANS AUCUN VIRUS, environ 5 minutes)
+REMPART - TEST DU GARDIEN DU RESEAU (dans la machine virtuelle, SANS AUCUN VIRUS, environ 8 minutes)
 
 LE PRINCIPE : la VM est debranchee d'Internet. A l'interieur, un "faux Internet" repond a la place des vrais sites : rien ne
-peut sortir. Douze petits programmes INOFFENSIFS tournent alors ensemble. Sept imitent les habitudes d'un virus (rappeler son
+peut sortir. Quatorze petits programmes INOFFENSIFS tournent alors ensemble. Neuf imitent les habitudes d'un virus (rappeler son
 serveur, envoyer des donnees, miner...), cinq celles d'un logiciel honnete (jeu, mise a jour, sauvegarde...). Le gardien doit
-reperer les sept premiers et laisser les autres tranquilles.
+reperer les neuf premiers et laisser les autres tranquilles.
 
  1. VirtualBox : Instantanes > ton instantane habituel > Restaurer (decoche "Creer un instantane de l'etat actuel"), puis
     demarre la VM. Rien a changer dans la configuration.
@@ -618,10 +618,10 @@ reperer les sept premiers et laisser les autres tranquilles.
  4. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Desactive.
  5. Double-clic sur R:\GARDIEN\1-tester-gardien.cmd (le dossier PARTAGE R:), accepte la demande de Windows. Ne reponds a aucune alerte.
     Si Windows demande d'autoriser Rempart.LabSim sur le reseau : Annuler (cela ne change rien au test).
- 6. A la fin, la fenetre affiche le resultat sur 12. Le rapport arrive tout seul sur ton PC, dans E:\RempartLab\results.
+ 6. A la fin, la fenetre affiche le resultat sur 14. Le rapport arrive tout seul sur ton PC, dans E:\RempartLab\results.
  7. Eteins la VM, restaure ton instantane habituel, et dis a Claude que c'est fini.
 
-FACULTATIF, avant l'etape 7 : Rempart > Parametres > allume "Laisser le gardien agir", puis relance le meme test. Les sept
+FACULTATIF, avant l'etape 7 : Rempart > Parametres > allume "Laisser le gardien agir", puis relance le meme test. Les neuf
 attaques doivent alors etre VRAIMENT mises en pause.
 '@ | Set-Content -Path "$Out\GARDIEN\LISEZMOI.txt" -Encoding ASCII
 
@@ -809,7 +809,7 @@ REJOUER SEULEMENT LES TESTS RATES (quelques minutes au lieu de 3 h) :
    - Resultat : S:\rejeu-<date>\RAPPORT-GLOBAL.txt avec AVANT -> APRES pour chaque test et le score total mis a jour.
    - Relance apres un rejeu : il ne refait que ce qui reste a refaire.
 
-TEST DU GARDIEN DU RESEAU (sans virus, VM debranchee, 5 minutes) : dossier GARDIEN, mode d'emploi dans GARDIEN\LISEZMOI.txt.
+TEST DU GARDIEN DU RESEAU (sans virus, VM debranchee, 8 minutes) : dossier GARDIEN, mode d'emploi dans GARDIEN\LISEZMOI.txt.
 
 TEST SUR DE VRAIS VIRUS (VM ISOLEE uniquement) : dossier VRAIS-VIRUS, mode d'emploi pas a pas dans VRAIS-VIRUS\LISEZMOI.txt.
 

@@ -222,7 +222,7 @@ internal sealed class FakeInternet : IDisposable
     }
 
     private static bool Exists(string site) => site.Contains('.') && !site.EndsWith(".test") && !site.EndsWith(".local") && !site.EndsWith(".arpa") &&
-                                               !site.StartsWith("wpad.") && !site.StartsWith("_");
+                                               !site.StartsWith("absent-") && !site.StartsWith("wpad.") && !site.StartsWith("_");
 
     private IPAddress AddressOf(string site)
     {

@@ -71,6 +71,41 @@ internal static class GuardianTests
         Beat(burst, Server, 443, now, 0.4, 12);
         truth("Gardien : usage normal, pas un rappel", human.Clues.Count == 0 && burst.Clues.Count == 0, "contacts au hasard ; rafale au chargement d'une page");
 
+        // Vrais rappels, brouillés à 70 % : outil Mythic réglé sur 5 minutes (écarts en secondes, TQH-C2, CC BY 4.0).
+        int[] mythic = { 201, 486, 231, 111, 426, 99, 408, 396, 387, 456, 396, 342, 366, 318, 243, 255, 183, 147, 111, 126, 432 };
+        var masked = new NetworkDossier();
+        Follow(masked, mythic.Select(s => (double)s));
+        truth("Gardien : vrai rappel brouillé à 70 %", masked.Clues.SingleOrDefault() is { Key: "rhythm", Weight: 25 } && Judge(Downloaded(), masked).Ruling < Ruling.Pause,
+            masked.Clues.FirstOrDefault()?.Text ?? "rien");
+        var relay = new NetworkDossier();
+        Name(relay, dynamic, Server);
+        Follow(relay, mythic.Select(s => (double)s));
+        truth("Gardien : rappel brouillé vers un site de rendez-vous", Judge(Downloaded(), relay).Ruling == Ruling.Pause, $"{Judge(Downloaded(), relay).Weight}/100");
+
+        var pairs = new NetworkDossier();
+        Follow(pairs, Enumerable.Range(0, 7).SelectMany(_ => new[] { 0.3, 59.7 }));
+        truth("Gardien : deux connexions à chaque rappel", pairs.Clues.Any(c => c.Key == "beacon"), pairs.Clues.FirstOrDefault()?.Text ?? "rien");
+
+        // Personne qui consulte le même site : pauses très inégales, même hasard à chaque essai.
+        var chance = new Random(7);
+        int wrong = Enumerable.Range(0, 200).Count(_ =>
+        {
+            var reader = new NetworkDossier();
+            Follow(reader, Enumerable.Range(0, 60).Select(_ => 40 * Math.Exp(1.2 * Math.Sqrt(-2 * Math.Log(1 - chance.NextDouble())) * Math.Cos(2 * Math.PI * chance.NextDouble()))));
+            return reader.Clues.Count > 0;
+        });
+        truth("Gardien : usage humain, 200 essais de 60 visites", wrong <= 4, $"{wrong} pris pour un rappel");
+
+        void Follow(NetworkDossier dossier, IEnumerable<double> gaps)
+        {
+            var at = now;
+            NetworkReasoning.OnContact(dossier, Server, 443, false, false, at);
+            foreach (double gap in gaps)
+            {
+                NetworkReasoning.OnContact(dossier, Server, 443, false, false, at = at.AddSeconds(gap));
+            }
+        }
+
         var direct = new NetworkDossier();
         NetworkReasoning.OnContact(direct, Server, 4000, false, false, now);
         bool early = Tick(direct, now.AddSeconds(2)).Count > 0;
@@ -96,6 +131,35 @@ internal static class GuardianTests
         }
 
         truth("Gardien : noms tirés au hasard", lost.Clues.Any(c => c.Key == "generated") && typo.Clues.Count == 0, "8 noms introuvables sans aucun mot ; de vrais mots mal écrits, non");
+
+        // Noms composés de vrais mots : aucun n'est suspect, leur nombre l'est.
+        string[] words = { "maison", "jardin", "soleil", "montagne", "riviere", "voiture", "fenetre", "musique", "lumiere", "histoire", "couleur", "village", "chemin", "nuage", "hiver", "orange" };
+        NetworkDossier Ask(double seconds, Func<int, string> site, int count = 16)
+        {
+            var dossier = new NetworkDossier();
+            for (int i = 0; i < count; i++)
+            {
+                NetworkReasoning.OnName(dossier, site(i), notFound: true, Array.Empty<IPAddress>(), now.AddSeconds(i * seconds));
+            }
+
+            return dossier;
+        }
+
+        var composed = Ask(4, i => words[i] + words[(i + 5) % 16] + ".net");
+        truth("Gardien : sites introuvables à la suite", composed.Clues.SingleOrDefault() is { Key: "missing", Weight: 20 } && Judge(Downloaded(), composed).Ruling < Ruling.Alert,
+            $"{composed.Clues.FirstOrDefault()?.Text} ; indice faible, jamais une alerte à lui seul");
+        Beat(composed, Server, 443, now.AddMinutes(2), 30, 7);
+        truth("Gardien : sites introuvables puis rappels réguliers", Judge(Downloaded(), composed).Ruling == Ruling.Pause, $"{Judge(Downloaded(), composed).Weight}/100 : le virus a trouvé son serveur");
+        truth("Gardien : sites introuvables, usage normal", Ask(120, i => words[i] + ".fr").Clues.Count == 0 && Ask(1, i => words[i] + ".exemple.com").Clues.Count == 0 &&
+              Ask(1, i => words[i] + ".lan").Clues.Count == 0 && Ask(1, i => words[i] + ".fr", NetworkReasoning.MissingSites - 1).Clues.Count == 0,
+            "étalés dans le temps, d'un même site, ou du réseau de la maison : rien");
+        var both15 = Ask(1, i => i < 15 ? words[i] + ".fr" : "a.b");
+        foreach (string n in new[] { "xkqjvzwp", "qzxvkjtr", "wvxqzkjp", "zkxqvwjt", "jqxzvkwp", "vkzxqjwt", "pxqzjvkw", "tzqxkvjw" })
+        {
+            Name(both15, n + ".com");
+        }
+
+        truth("Gardien : le même fait ne compte pas deux fois", both15.Clues.SingleOrDefault()?.Key == "generated", string.Join(", ", both15.Clues.Select(c => c.Key)));
 
         // Modèle des noms de sites : mêmes notes qu'à l'entraînement, et noms introuvables qu'un logiciel honnête demande vraiment.
         var learnt = new (string Name, double Score)[] { ("ogicapitalinc", 0.18898551864052032), ("enterprisenetworkingplanet", 0.29370727763622195), ("gabfvxnrwdlwmwo", 0.9997696871819874), ("xgqbtdeaipclyln", 0.9997375041884824) };
@@ -299,6 +363,46 @@ internal static class GuardianTests
         Console.WriteLine($"{lines.Count} noms, écart maximal {worst:E2}, {clock.Elapsed.TotalMicroseconds / lines.Count:0.0} millionièmes de seconde par nom, modèle prêt en {ready:0} ms, {mb:0.00} Mo");
         return worst < 1e-6 ? 0 : 1;
     }
+
+    /// <summary>--rhythms liens.json : ce que le gardien voit de vrais rappels (TQH-C2, préparé par entrainement\c2\rythmes.py), réglage par réglage.</summary>
+    public static int Rhythms(string path)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var tally = new SortedDictionary<string, (int All, int Exact, int Loose)>(StringComparer.Ordinal);
+        foreach (var cell in json.RootElement.EnumerateObject())
+        {
+            foreach (var link in cell.Value.EnumerateArray())
+            {
+                string label = link[0][0].GetString()!;
+                int port = link[0][3].GetInt32();
+                bool hostile = label == "malicious_c2" && port is (80 or 8443);
+                if (link[1].GetArrayLength() < BeaconMinimum || link[0][4].GetString() != "tcp" || !hostile && !label.StartsWith("benign", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var dossier = new NetworkDossier();
+                foreach (var time in link[1].EnumerateArray())
+                {
+                    NetworkReasoning.OnContact(dossier, Server, 443, false, false, DateTime.UnixEpoch.AddSeconds(time.GetDouble()));
+                }
+
+                string key = hostile ? $"{cell.Name[0]}, hasard {cell.Name[(cell.Name.LastIndexOf('j') + 1)..]} %" : "trafic ordinaire";
+                var (all, exact, loose) = tally.GetValueOrDefault(key);
+                tally[key] = (all + 1, exact + (dossier.Clues.Any(c => c.Key == "beacon") ? 1 : 0), loose + (dossier.Clues.Any(c => c.Key == "rhythm") ? 1 : 0));
+            }
+        }
+
+        foreach (var (key, (all, exact, loose)) in tally)
+        {
+            Console.WriteLine($"  {key,-20} {all,5} liens : {100.0 * exact / all,5:0.0} % réguliers, {100.0 * loose / all,5:0.0} % irréguliers mais tenus");
+        }
+
+        return tally.Count > 0 ? 0 : 1;
+    }
+
+    private const int BeaconMinimum = NetworkReasoning.BeaconContacts;
 
     /// <summary>
     /// --guardian-check : le vrai moteur, protection NON démarrée et en surveillance seule. Des processus inventés (aucun n'est lancé)

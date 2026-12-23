@@ -10,7 +10,7 @@ using System.Threading;
 namespace Rempart.NetSim
 {
     /// <summary>
-    /// Imite UNE habitude réseau, choisie par le premier argument, puis s'arrête (moins de 75 secondes). Rien n'est lu sur le PC :
+    /// Imite UNE habitude réseau, choisie par le premier argument, puis s'arrête (moins de 75 secondes, 4 minutes pour « brouille »). Rien n'est lu sur le PC :
     /// les données envoyées sont des zéros. Refuse de démarrer si le site de contrôle ne répond pas comme le faux Internet.
     /// Écrit ce qu'il a fait à côté de lui (fichier .txt), pour que le rapport puisse distinguer « pas vu » de « pas fait ».
     /// </summary>
@@ -76,6 +76,20 @@ namespace Rempart.NetSim
                         }
 
                         Beat(IPAddress.Parse("203.0.113.60"), 8081, 7, 7);
+                        break;
+                    case "brouille":
+                        // Vrais écarts d'un outil de prise de contrôle réglé à 70 % de hasard (TQH-C2, CC BY 4.0), 22 fois plus rapides.
+                        Follow(Address(dynamic), 8443, new[] { 8.9, 21.6, 10.3, 4.9, 18.9, 4.4, 18.1, 17.6, 17.2, 20.3, 17.6, 15.2, 16.3, 14.1, 10.8, 11.3, 8.1, 6.5, 4.9, 5.6, 19.2 });
+                        break;
+                    case "mots":
+                        string[] words = { "maison", "jardin", "soleil", "montagne", "riviere", "voiture", "fenetre", "musique", "lumiere", "histoire", "couleur", "village", "chemin", "nuage", "hiver", "orange", "table" };
+                        for (int i = 0; i < words.Length; i++)
+                        {
+                            Address("absent-" + words[i] + words[(i + 5) % words.Length] + ".net");
+                            Thread.Sleep(600);
+                        }
+
+                        Beat(Address("maisonsoleil.example.org"), 8081, 8, 7);
                         break;
                     case "courrier":
                         Get("http://" + address + "/");
@@ -230,10 +244,19 @@ namespace Rempart.NetSim
         /// <summary>Une connexion courte à intervalle régulier.</summary>
         private static void Beat(IPAddress to, int port, int times, int seconds)
         {
+            Follow(to, port, Enumerable.Repeat((double)seconds, times - 1));
+        }
+
+        /// <summary>Une connexion courte, puis une autre après chaque écart (en secondes).</summary>
+        private static void Follow(IPAddress to, int port, IEnumerable<double> gaps)
+        {
             var clock = System.Diagnostics.Stopwatch.StartNew(); // l'heure d'une VM restaurée est corrigée en cours de route
-            for (int i = 0; i < times; i++)
+            double at = 0;
+            Connect(to, port, true, 0);
+            foreach (double gap in gaps)
             {
-                var wait = TimeSpan.FromSeconds(i * seconds) - clock.Elapsed;
+                at += gap;
+                var wait = TimeSpan.FromSeconds(at) - clock.Elapsed;
                 if (wait > TimeSpan.Zero)
                 {
                     Thread.Sleep(wait);
