@@ -13,7 +13,8 @@ public static class FileTypeDetector
         ".lnk", ".url", ".reg", ".inf", ".jar", ".zip", ".iso", ".img", ".vhd", ".vhdx", ".appx", ".msix", ".appxbundle",
         ".msixbundle", ".doc", ".docm", ".docx", ".dot", ".dotm", ".xls", ".xlsm", ".xlsx", ".xlsb", ".xlam", ".xla",
         ".ppt", ".pptm", ".pptx", ".ppam", ".rtf", ".pdf", ".one", ".html", ".htm", ".svg", ".chm", ".xll", ".wll",
-        ".application", ".gadget", ".settingcontent-ms", ".library-ms", ".searchconnector-ms"
+        ".application", ".gadget", ".settingcontent-ms", ".library-ms", ".searchconnector-ms",
+        ".rdp", ".wsb", ".appinstaller", ".iqy", ".slk", ".scf", ".theme"
     };
 
     public static readonly HashSet<string> ExecutableExtensions = new(StringComparer.OrdinalIgnoreCase)

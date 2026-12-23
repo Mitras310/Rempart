@@ -539,6 +539,14 @@ public sealed class ScanEngine
                 ExamineShortcut(link, findings);
             }
 
+            if (LureFile.Handles(ext) && length <= LureFile.MaxBytes)
+            {
+                fs.Position = 0;
+                byte[] lure = new byte[fs.Length];
+                fs.ReadExactly(lure);
+                ExamineLure(lure, ext, findings);
+            }
+
             if (!immune.IsEmpty)
             {
                 findings.AddRange(immune.Evaluate(immuneSession, result.Sha256, full, sections, immune.NeedsSketch ? scriptText : null,
@@ -1001,6 +1009,22 @@ public sealed class ScanEngine
 
     private const int MaxShortcutBytes = 1024 * 1024;
 
+    /// <summary>Petit fichier de réglage piégé (raccourci Internet, bibliothèque distante, Sandbox…), et la commande qu'il ferait lancer.</summary>
+    private void ExamineLure(byte[] data, string ext, List<ThreatFinding> findings)
+    {
+        findings.AddRange(LureFile.Examine(ScriptAnalyzer.DecodeText(data), ext, out string? command));
+        if (command is null || ToolAbuse.Split(command) is not { Count: > 0 } words)
+        {
+            return;
+        }
+
+        string image = Path.HasExtension(words[0]) ? words[0] : words[0] + ".exe";
+        foreach (var f in CommandLineAnalyzer.Analyze(Rules, image, command, null).Findings.Where(f => findings.All(k => k.RuleId != f.RuleId)).ToList())
+        {
+            findings.Add(new ThreatFinding(f.RuleId, f.Name, f.Category, f.Score, "Commande cachée dans ce fichier : " + f.Description) { NeedsWitness = f.NeedsWitness });
+        }
+    }
+
     /// <summary>
     /// Raccourci Windows : la commande qu'il lance (cible + arguments) passe par l'analyse des lignes de commande, comme au
     /// lancement d'un programme. Deux ruses propres aux raccourcis sont relevées en plus : la commande repoussée derrière des
@@ -1269,6 +1293,11 @@ public sealed class ScanEngine
         if ((kind & FileKind.Shortcut) != 0 && data.Length <= MaxShortcutBytes)
         {
             ExamineShortcut(data, findings);
+        }
+
+        if (!executed && LureFile.Handles(ext) && data.Length <= LureFile.MaxBytes)
+        {
+            ExamineLure(data, ext, findings);
         }
 
         var immune = _immune;

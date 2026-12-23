@@ -369,6 +369,9 @@ détection n'en dépend jamais.
     presse-papiers ou écran surveillés sans fenêtre, outil de dépannage à distance installé en silence. Sur 51 commandes d'essai, 23
     n'étaient pas remarquées avant, 1 après. 5 399 lancements d'un journal public de Windows sains (Nextron) : aucune de ces règles
     ne s'y déclenche.
+  * *Petits fichiers piégés* (`LureFile`) : raccourci Internet, bibliothèque ou recherche, thème, icône, tableau `.slk`, requête
+    Excel, Bureau à distance, Windows Sandbox, faux réglage de Windows. Lus sans être ouverts, sans contacter de serveur ; un
+    ordinateur du réseau local ne donne aucune remarque, et la commande qu'ils cachent est jugée comme les autres.
   * *Annuaire de Windows* (`HostsGuard`) : site de sécurité coupé, ou site connu envoyé à une adresse d'Internet. Alerte seulement.
   * *Assistants de programmation* (`PersistenceShield.Assistants.cs`) : commandes ajoutées aux réglages de Claude, Cursor, Gemini,
     Copilot, Windsurf ou VS Code (vers des paquets de 2025-2026), jugées comme un démarrage automatique. Alerte seulement ; les
