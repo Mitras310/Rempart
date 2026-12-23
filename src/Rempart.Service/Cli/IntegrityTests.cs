@@ -193,6 +193,9 @@ internal static class IntegrityTests
         var commands = Shields.PersistenceShield.AssistantCommands(settings);
         truth("Assistants de programmation : commandes trouvées, historique ignoré", commands.Count == 2 && commands[0] == "node outil.mjs" &&
             commands[1] == "npx -y \"mon serveur\" --api-key abcdef123456" && Shields.PersistenceShield.AssistantCommands("{ abîmé").Count == 0, string.Join(" | ", commands.Select(Shields.PersistenceShield.WithoutSecrets)));
+        var codex = Shields.PersistenceShield.TomlCommands("model = \"x\"\nnotify = [\"python\", 'C:\\a b\\n.py']\r\n[mcp_servers.a]\ncommand = \"npx\"\nargs = [\n  \"-y\",\n  \"x[1]\"\n]\n" +
+                                                               "[mcp_servers.a.env]\nK = \"v\"\n# command = \"non\"\n[mcp_servers.b]\nargs = [\"seul\"]\ncommand = 'b.exe'\n");
+        truth("Assistants de programmation : réglages de Codex (TOML)", codex.SequenceEqual(new[] { "python \"C:\\a b\\n.py\"", "npx -y x[1]", "b.exe seul" }), string.Join(" | ", codex));
         truth("Assistants de programmation : les clés d'accès ne sont jamais affichées", !Shields.PersistenceShield.WithoutSecrets(commands[1]).Contains("abcdef") &&
             !Shields.PersistenceShield.WithoutSecrets("outil --header \"Authorization: Bearer abcdef123456\"").Contains("abcdef") &&
             Shields.PersistenceShield.WithoutSecrets("node outil.mjs --port 8080") == "node outil.mjs --port 8080", "");

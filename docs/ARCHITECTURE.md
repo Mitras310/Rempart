@@ -373,7 +373,7 @@ détection n'en dépend jamais.
     Excel, Bureau à distance, Windows Sandbox, faux réglage de Windows. Lus sans être ouverts, sans contacter de serveur ; un
     ordinateur du réseau local ne donne aucune remarque, et la commande qu'ils cachent est jugée comme les autres.
   * *Annuaire de Windows* (`HostsGuard`) : site de sécurité coupé, ou site connu envoyé à une adresse d'Internet. Alerte seulement.
-  * *Assistants de programmation* (`PersistenceShield.Assistants.cs`) : commandes ajoutées aux réglages de Claude, Cursor, Gemini,
+  * *Assistants de programmation* (`PersistenceShield.Assistants.cs`) : commandes ajoutées aux réglages de Claude, Codex, Cursor, Gemini,
     Copilot, Windsurf ou VS Code (vers des paquets de 2025-2026), jugées comme un démarrage automatique. Alerte seulement ; les
     réglages rangés dans un projet ne sont pas lus, leur commande est jugée quand elle se lance.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
