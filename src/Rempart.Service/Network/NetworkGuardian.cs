@@ -53,6 +53,10 @@ internal sealed class NetworkGuardian : IDisposable
         new BoundedChannelOptions(4096) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
     private readonly ConcurrentDictionary<IPAddress, DateTime> _named = new();
     private readonly List<(ProcessRecord Process, NetworkWatch Watch)> _watched = new();
+
+    /// <summary>Programmes déjà notés : relancé dix fois dans la journée, un programme ne compte qu'une fois.</summary>
+    private readonly Dictionary<string, DateTime> _noted = new(StringComparer.OrdinalIgnoreCase);
+    private volatile bool _running;
     private Timer? _timer;
     private volatile bool _namesSeen;
     private int _watchedCount;
@@ -72,7 +76,8 @@ internal sealed class NetworkGuardian : IDisposable
 
     private bool Acts => _engine.Settings.NetworkBrainActs;
 
-    public GuardianInfo? Info => Enabled
+    /// <summary>Null s'il est éteint, ou si le bouclier Réseau l'est : il ne voit alors rien.</summary>
+    public GuardianInfo? Info => Enabled && _running
         ? new GuardianInfo
         {
             Acts = Acts, Watched = Volatile.Read(ref _watchedCount), StartedUtc = Memory.StartedUtc, WouldHaveActed = Memory.WouldHaveActed, Acted = Memory.Acted
@@ -84,11 +89,13 @@ internal sealed class NetworkGuardian : IDisposable
         firewall.NewFlow -= OnFlow;
         firewall.NewFlow += OnFlow;
         _engine.Etw.Subscribe(Owner, EtwHub.DnsClient, ulong.MaxValue, new[] { QueryCompleted }, OnQuery, TraceEventLevel.Informational);
+        _running = true;
         _timer ??= new Timer(_ => _queue.Writer.TryWrite(default), null, 5000, 5000);
     }
 
     public void Stop(FirewallEngine firewall)
     {
+        _running = false;
         firewall.NewFlow -= OnFlow;
         _engine.Etw.Unsubscribe(Owner);
         _timer?.Dispose();
@@ -295,7 +302,7 @@ internal sealed class NetworkGuardian : IDisposable
 
         if (!Acts)
         {
-            if (first && !process.Handled && !process.Suspended)
+            if (first && !process.Handled && !process.Suspended && IsNew(watch.Program, DateTime.UtcNow))
             {
                 Memory.CountDecision(acted: false);
                 _engine.Activity.Publish(new ActivityEvent
@@ -332,6 +339,18 @@ internal sealed class NetworkGuardian : IDisposable
         {
             Memory.CountDecision(acted: true);
         }
+    }
+
+    private bool IsNew(string program, DateTime utc)
+    {
+        if (_noted.TryGetValue(program, out var last) && utc - last < TimeSpan.FromDays(1))
+        {
+            return false;
+        }
+
+        _noted.ForgetOld(TimeSpan.FromDays(1), above: 200);
+        _noted[program] = utc;
+        return true;
     }
 
     /// <summary>Programme arrêté pour menace, par n'importe quel cerveau : ses serveurs directs sont retenus.</summary>

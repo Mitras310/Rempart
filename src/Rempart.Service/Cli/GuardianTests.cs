@@ -285,6 +285,12 @@ internal static class GuardianTests
                 notes.Count == 0 ? "rien" : notes[0].Title);
             Truth("Observation : rien d'autre ne change", observed is { Case: null, Handled: false, Suspended: false }, "aucun indice partagé, aucune action");
 
+            var again = new ProcessRecord { Pid = pid += 4, ImagePath = observed.ImagePath, CommandLine = observed.CommandLine, ImageSha256 = observed.ImageSha256 };
+            Name(again, dynamic);
+            Calls(again);
+            Truth("Observation : relancé, le même programme ne compte qu'une fois", again.Network is { Ignored: false, Highest: Ruling.Pause } &&
+                  events.All(e => e.Pid != again.Pid), "un programme par jour");
+
             var own = Fake("projet.exe", internet: false);
             Name(own, dynamic);
             Calls(own);
@@ -298,7 +304,7 @@ internal static class GuardianTests
             Name(shell, dynamic);
             Calls(shell);
             Truth("Logiciel de Windows et script de l'utilisateur : pas suivis", signed.Network is { Ignored: true } && shell.Network is { Ignored: true } &&
-                  events.All(e => e.Pid != signed.Pid && e.Pid != shell.Pid), $"{guardian.Info?.Watched} programmes inconnus suivis");
+                  events.All(e => e.Pid != signed.Pid && e.Pid != shell.Pid), guardian.Info is null ? "gardien non démarré : l'interface le montre éteint" : "ÉTAT FAUX");
 
             settings.NetworkBrainActs = true;
             var acting = Fake("relais.exe", internet: true);
