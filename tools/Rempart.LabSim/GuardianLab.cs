@@ -171,6 +171,7 @@ internal static class GuardianLab
             if (!_rehearsal)
             {
                 FakeInternet.Install();
+                NamesJournal("sl " + NamesLog + " /e:true /q:true");
             }
 
             using var net = new FakeInternet(Path.Combine(results, "faux-internet.tsv"), local: _rehearsal);
@@ -434,8 +435,34 @@ internal static class GuardianLab
         }
     }
 
+    private const string NamesLog = "Microsoft-Windows-DNS-Client/Operational";
+
+    /// <summary>Journal des noms demandés à Windows (éteint d'habitude) : explique après coup un serveur que le gardien croit nommé.</summary>
+    private static string NamesJournal(string arguments)
+    {
+        try
+        {
+            using var tool = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "wevtutil.exe"), arguments)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+            })!;
+            string text = tool.StandardOutput.ReadToEnd();
+            tool.WaitForExit(20_000);
+            return text;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return "";
+        }
+    }
+
     private static int Finish(string results, List<string> report, int code)
     {
+        if (!_rehearsal)
+        {
+            File.WriteAllText(Path.Combine(results, "noms-windows.xml"), NamesJournal("qe " + NamesLog + " /q:*[System[(EventID=3008)]] /f:xml"), new UTF8Encoding(false));
+        }
+
         string file = Path.Combine(results, "RAPPORT.txt");
         File.WriteAllLines(file, report, new UTF8Encoding(true));
         try

@@ -140,24 +140,42 @@ internal sealed class NetworkGuardian : IDisposable
             return;
         }
 
-        _namesSeen = true;
-        var now = DateTime.UtcNow;
-        var addresses = NetworkReasoning.ParseAnswer(EtwHub.GetString(e, "QueryResults"));
-        foreach (var address in addresses)
-        {
-            _named[address] = now; // l'adresse seule : le nom du site demandé par un logiciel de confiance n'est ni jugé ni gardé
-        }
-
+        string? asked = EtwHub.GetString(e, "QueryName");
+        var addresses = Answered(asked, NetworkReasoning.ParseAnswer(EtwHub.GetString(e, "QueryResults")));
         var steady = SteadyClock.UtcNow;
         if (e.ProcessID <= 4 || _engine.Processes.GetRecent(e.ProcessID) is not { } process || Skip(process, steady))
         {
             return;
         }
 
-        if (EtwHub.GetString(e, "QueryName") is { Length: > 0 } name)
+        if (asked is { Length: > 0 } name)
         {
             _queue.Writer.TryWrite(new Signal(process, name, EtwHub.GetInt(e, "QueryStatus") == NameNotFound, addresses, null, 0, false, false, steady));
         }
+    }
+
+    private static readonly string OwnName = Dns.GetHostName();
+
+    /// <summary>
+    /// Retient les adresses qu'un site a données, et les rend. L'adresse seule : le nom demandé par un logiciel de confiance n'est
+    /// ni jugé ni gardé. À la question « quelles sont mes adresses ? », Windows répond par toutes celles de ce PC : ce n'est pas
+    /// un site, elles ne nomment personne.
+    /// </summary>
+    internal List<IPAddress> Answered(string? name, List<IPAddress> addresses)
+    {
+        _namesSeen = true;
+        if (name is not null && name.Trim().TrimEnd('.').Split('.')[0].Equals(OwnName, StringComparison.OrdinalIgnoreCase))
+        {
+            return new List<IPAddress>();
+        }
+
+        var now = DateTime.UtcNow;
+        foreach (var address in addresses)
+        {
+            _named[address] = now;
+        }
+
+        return addresses;
     }
 
     // ------------------------------------------------------------------ Travail (un seul fil)

@@ -480,6 +480,21 @@ internal static class GuardianTests
             Truth("Logiciel de Windows et script de l'utilisateur : pas suivis", signed.Network is { Ignored: true } && shell.Network is { Ignored: true } &&
                   events.All(e => e.Pid != signed.Pid && e.Pid != shell.Pid), guardian.Info is null ? "gardien non démarré : l'interface le montre éteint" : "ÉTAT FAUX");
 
+            // Serveur appelé par son numéro : le nom de ce PC, demandé par n'importe qui, ne lui donne pas un nom ; un vrai site, si.
+            IPAddress bare = IPAddress.Parse("203.0.113.50"), known = IPAddress.Parse("203.0.113.51");
+            guardian.Answered(Dns.GetHostName().ToLowerInvariant() + ".maison.", new() { bare });
+            guardian.Answered(Dns.GetHostName(), new() { bare });
+            guardian.Answered("www.exemple.fr", new() { known });
+            var numbers = new[] { bare, known }.Select((ip, i) =>
+            {
+                var p = Fake($"numero{i}.exe", internet: true);
+                guardian.Handle(new Network.NetworkGuardian.Signal(p, null, false, null, ip, 7707, false, false, Rempart.Core.Util.SteadyClock.UtcNow.AddSeconds(-20)));
+                return p;
+            }).ToList();
+            guardian.Handle(default);
+            Truth("Serveur appelé par son numéro, malgré le nom de ce PC", numbers[0].Network!.Dossier.Clues.Any(c => c.Key == "direct") && numbers[1].Network!.Dossier.Clues.Count == 0,
+                "le serveur d'un vrai site, nommé par un autre programme, reste sans indice");
+
             settings.NetworkBrainActs = true;
             var acting = Fake("relais.exe", internet: true);
             Name(acting, dynamic);
