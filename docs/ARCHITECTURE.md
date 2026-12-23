@@ -363,7 +363,12 @@ détection n'en dépend jamais.
     depuis une commande, machine virtuelle cachée sous un autre nom, règle de Windows (WDAC) ou pare-feu qui interdit l'antivirus,
     service rendu invisible, droits ouverts à tous, fichier « .rdp » reçu qui donne les disques, administrateur ou compte caché créé
     par une commande, extension imposée au navigateur, rclone ou cloudflared renommés. Sur 40 commandes d'essai tirées des analyses
-    de 2024 à 2026, 29 n'étaient pas remarquées avant, 5 après (dont 3 vues par la surveillance du registre).
+    de 2024 à 2026, 28 n'étaient pas remarquées avant, 5 après (dont 3 vues par la surveillance du registre).
+  * *Vol et prise de contrôle écrits dans une commande* (`CommandLineAnalyzer.Theft.cs`) : portefeuille ou session de messagerie
+    recopiés, code d'Internet exécuté par Python, Node ou PowerShell depuis une adresse sans nom, code caché dans une réponse DNS,
+    presse-papiers ou écran surveillés sans fenêtre, outil de dépannage à distance installé en silence. Sur 51 commandes d'essai, 23
+    n'étaient pas remarquées avant, 1 après. 5 399 lancements d'un journal public de Windows sains (Nextron) : aucune de ces règles
+    ne s'y déclenche.
   * *Annuaire de Windows* (`HostsGuard`) : site de sécurité coupé, ou site connu envoyé à une adresse d'Internet. Alerte seulement.
   * *Assistants de programmation* (`PersistenceShield.Assistants.cs`) : commandes ajoutées aux réglages de Claude, Cursor, Gemini,
     Copilot, Windsurf ou VS Code (vers des paquets de 2025-2026), jugées comme un démarrage automatique. Alerte seulement ; les

@@ -30,7 +30,7 @@ public static partial class ToolAbuse
     };
 
     /// <summary>Emplacement où n'importe quel programme peut écrire (ou partage distant) : d'où part presque toute attaque.</summary>
-    private static bool Exposed(string? path)
+    internal static bool Exposed(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
         {

@@ -357,7 +357,7 @@ public static partial class CommandLineAnalyzer
                         : "La commande sort un code caché d'une variable d'environnement et le donne à PowerShell.");
         }
 
-        foreach (var chain in Chains(cmd, Interpreters.Contains(image) || Launchers.Contains(image)))
+        foreach (var chain in Chains(cmd, Interpreters.Contains(image) || Launchers.Contains(image)).Concat(Theft(cmd, image, imagePath ?? "")))
         {
             analysis.Findings.Add(chain);
         }

@@ -32,6 +32,9 @@ public static partial class ToolAbuse
             ? Note("Evasion.Sand{~}box", 45, "ouvre Windows Sandbox avec un réglage venu d'un dossier ordinaire : ce qui s'y passe échappe à l'antivirus") : null,
         ["net"] = NewAdministrator,
         ["net1"] = NewAdministrator,
+        ["vaultcmd"] = c => c.OptPrefix("listcreds") ? Note("Security.Vault{~}List", 45, "affiche la liste des mots de passe rangés par Windows") : null,
+        ["attrib"] = c => c.Word("+h") && c.Word("+s") && c.Args.Any(Exposed)
+            ? Note("Evasion.Hidden{~}File", 35, "cache un fichier comme s'il appartenait à Windows") : null,
         ["wsl"] = LinuxPipe,
         ["bash"] = LinuxPipe
     };
