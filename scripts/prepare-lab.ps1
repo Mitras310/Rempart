@@ -589,6 +589,16 @@ New-Item -ItemType Directory -Force "$Out\GARDIEN" | Out-Null
     '  pause'
     '  exit /b 1'
     ')'
+    'rem Lance depuis le dossier partage : on prend d''abord la derniere version du programme de test.'
+    'if /i not "%~d0"=="C:" ('
+    '  copy /y "%~dp0..\LabSim\Rempart.LabSim.exe" "C:\RempartLab\LabSim\" >nul'
+    '  if errorlevel 1 ('
+    '    echo Ferme d''abord l''ancienne fenetre du test, puis relance ce fichier.'
+    '    pause'
+    '    exit /b 1'
+    '  )'
+    '  copy /y "%~dp0..\LabSim\Rempart.NetSim.exe" "C:\RempartLab\LabSim\" >nul'
+    ')'
     'powershell -NoProfile -Command "Start-Process C:\RempartLab\LabSim\Rempart.LabSim.exe -Verb RunAs -ArgumentList gardien"'
 ) | Set-Content -Path "$Out\GARDIEN\1-tester-gardien.cmd" -Encoding ASCII
 @'
@@ -606,7 +616,7 @@ reperer les sept premiers et laisser les autres tranquilles.
  3. Debranche Internet : dans la fenetre de la VM, menu Peripheriques > Reseau > clique sur "Connecter la carte reseau" pour
     enlever la coche. Les dossiers partages R: et S: restent (il n'y a aucun virus).
  4. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Desactive.
- 5. Double-clic sur C:\RempartLab\GARDIEN\1-tester-gardien.cmd, accepte la demande de Windows. Ne reponds a aucune alerte.
+ 5. Double-clic sur R:\GARDIEN\1-tester-gardien.cmd (le dossier PARTAGE R:), accepte la demande de Windows. Ne reponds a aucune alerte.
     Si Windows demande d'autoriser Rempart.LabSim sur le reseau : Annuler (cela ne change rien au test).
  6. A la fin, la fenetre affiche le resultat sur 12. Le rapport arrive tout seul sur ton PC, dans E:\RempartLab\results.
  7. Eteins la VM, restaure ton instantane habituel, et dis a Claude que c'est fini.

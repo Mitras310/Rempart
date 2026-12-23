@@ -739,19 +739,24 @@ internal sealed class FakeInternet : IDisposable
 
     // ================================================================== Carte de bouclage (VM uniquement)
 
-    /// <summary>Identifiants (GUID) des cartes de bouclage de Windows : la seule carte « branchée » permise pendant un test.</summary>
-    private static List<string> LoopbackAdapters()
+    /// <summary>
+    /// Cartes connues de Windows (GUID) : de bouclage, ou cachées. Les cachées (« WAN Miniport », nommées « Connexion au réseau
+    /// local* 6 ») sont des rouages de Windows, toujours allumés, même câble débranché.
+    /// </summary>
+    private static Dictionary<string, (bool Loopback, bool Hidden)> Adapters()
     {
-        var found = new List<string>();
+        const int HiddenFlag = 0x8;
+        var found = new Dictionary<string, (bool, bool)>(StringComparer.OrdinalIgnoreCase);
         using var root = Registry.LocalMachine.OpenSubKey(NetClass);
         foreach (string sub in root?.GetSubKeyNames() ?? Array.Empty<string>())
         {
             try
             {
                 using var key = root!.OpenSubKey(sub);
-                if (string.Equals(key?.GetValue("ComponentId") as string, Component, StringComparison.OrdinalIgnoreCase) && key!.GetValue("NetCfgInstanceId") is string id)
+                if (key?.GetValue("NetCfgInstanceId") is string id)
                 {
-                    found.Add(id);
+                    found[id] = (string.Equals(key.GetValue("ComponentId") as string, Component, StringComparison.OrdinalIgnoreCase),
+                        key.GetValue("Characteristics") is int flags && (flags & HiddenFlag) != 0);
                 }
             }
             catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException)
@@ -765,20 +770,45 @@ internal sealed class FakeInternet : IDisposable
 
     private static NetworkInterface? Adapter()
     {
-        var ids = LoopbackAdapters();
-        return NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => ids.Contains(n.Id, StringComparer.OrdinalIgnoreCase));
+        var known = Adapters();
+        return NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => known.TryGetValue(n.Id, out var a) && a.Loopback);
     }
 
-    private static int? AdapterIndex() => Adapter()?.GetIPProperties().GetIPv4Properties()?.Index;
+    private static int? AdapterIndex()
+    {
+        try
+        {
+            return Adapter()?.GetIPProperties().GetIPv4Properties()?.Index;
+        }
+        catch (NetworkInformationException)
+        {
+            return null; // carte toute neuve : Windows ne lui a pas encore donné la parole en IPv4
+        }
+    }
 
-    /// <summary>Vraies cartes encore branchées (vide : la VM est bien coupée du monde).</summary>
+    /// <summary>
+    /// Vraies cartes encore branchées (vide : la VM est bien coupée du monde). Une carte compte si Windows la montre à
+    /// l'utilisateur, ou si elle a une adresse, quelle qu'elle soit : sans adresse, une carte cachée ne peut rien transporter.
+    /// </summary>
     public static List<string> RealNetworks()
     {
-        var ids = LoopbackAdapters();
+        var known = Adapters();
         return NetworkInterface.GetAllNetworkInterfaces()
-            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) &&
-                        !ids.Contains(n.Id, StringComparer.OrdinalIgnoreCase))
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel))
+            .Where(n => known.TryGetValue(n.Id, out var a) ? !a.Loopback && (!a.Hidden || HasAddress(n)) : HasAddress(n))
             .Select(n => n.Name).ToList();
+    }
+
+    private static bool HasAddress(NetworkInterface card)
+    {
+        try
+        {
+            return card.GetIPProperties().UnicastAddresses.Count > 0;
+        }
+        catch (NetworkInformationException)
+        {
+            return true; // illisible : dans le doute, elle compte
+        }
     }
 
     /// <summary>Crée la carte de bouclage si besoin, lui donne ses adresses et fait accepter les certificats du faux Internet.</summary>
@@ -941,6 +971,10 @@ internal sealed class FakeInternet : IDisposable
             failures += ok ? 0 : 1;
             Console.WriteLine($"  {(ok ? "RÉUSSI" : "ÉCHEC ")} {name} → {detail}");
         }
+
+        // Ce PC a un vrai réseau et les cartes cachées de Windows : seul le premier doit être vu.
+        var cards = RealNetworks();
+        Say("Vrais réseaux reconnus", cards.Count > 0 && !cards.Any(c => c.Contains('*') || c.Contains("Filter") || c.Contains("Scheduler")), string.Join(", ", cards));
 
         string log = Path.Combine(Path.GetTempPath(), $"rempart-faux-internet-{Environment.ProcessId}.tsv");
         try
