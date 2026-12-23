@@ -288,6 +288,7 @@ public sealed partial class PersistenceShield
         Try(() => CaptureCom(map), log, "objets COM");
         Try(() => CaptureProfiles(map), log, "profils PowerShell");
         Try(() => CaptureWmi(map), log, "abonnements WMI");
+        Try(() => CaptureAssistants(map), log, "assistants de programmation");
         return map;
     }
 
@@ -491,6 +492,11 @@ public sealed partial class PersistenceShield
     /// <summary>Annulation propre aux inscriptions profondes ; null = annulation ordinaire (valeur de registre, fichier).</summary>
     private bool? RevertDeep(Entry entry, DeepInfo deep, Entry? previous)
     {
+        if (entry.Key.StartsWith(AssistantPrefix, StringComparison.Ordinal))
+        {
+            return false; // réglages d'une application de l'utilisateur : signalés, jamais modifiés
+        }
+
         if (deep.WmiClass is { } cls)
         {
             return RemoveWmi(cls, entry.ValueName);

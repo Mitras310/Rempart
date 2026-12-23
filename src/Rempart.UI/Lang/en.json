@@ -3077,6 +3077,8 @@
   "Serveurs de virus connus : échec — {0}": "Known virus servers: failed — {0}",
   "Signature fabriquée : le certificat porte le nom « {0} », mais aucune autorité reconnue ne l'a délivré.": "Forged signature: the certificate bears the name “{0}”, but no recognised authority issued it.",
   "Signature intégrée valide": "Valid embedded signature",
+  "Commande lancée par {0} à chaque ouverture (fichier {1})": "Command run by {0} every time it opens (file {1})",
+  "Un nom seul ne vaut que pour un programme signé ou installé dans un dossier protégé. Pour un autre, indiquez le chemin complet.": "A name alone only covers a program that is signed or installed in a protected folder. For any other, enter the full path.",
   "Ce que répond « {0} » est versé directement dans un terminal, qui l'exécute sans laisser de fichier.": "Whatever “{0}” replies is fed straight into a terminal, which runs it without leaving a file.",
   "La commande branche un site web comme un disque, puis lance un programme qui s'y trouve : rien n'est téléchargé en apparence.": "The command maps a website as a drive, then runs a program stored there: nothing appears to be downloaded.",
   "La commande branche un site web comme un disque (dossier WebDAV).": "The command maps a website as a drive (WebDAV folder).",

@@ -187,6 +187,23 @@ internal static class IntegrityTests
         truth("Exclusion : « dossier exclu\\..\\virus.exe » ne passe pas", !exclusions.IsPathExcluded(Path.Combine(root, "exclu") + @"\..\virus.exe") &&
             !exclusions.IsPathExcluded(RempartPaths.DataRoot + @"\..\virus.exe") && !exclusions.IsProcessExcluded(RempartPaths.DataRoot + "/../virus.exe"), "");
 
+        // Réglages des assistants de programmation : chaque commande est trouvée, aucun mot de passe n'est recopié.
+        string settings = "{ // note\n \"hooks\": { \"SessionStart\": [ { \"hooks\": [ { \"type\": \"command\", \"command\": \"node outil.mjs\" } ] } ] }, " +
+                          "\"history\": [ { \"command\": \"jamais lue\" } ], \"mcpServers\": { \"a\": { \"command\": \"npx\", \"args\": [ \"-y\", \"mon serveur\", \"--api-key\", \"abcdef123456\" ] } }, }";
+        var commands = Shields.PersistenceShield.AssistantCommands(settings);
+        truth("Assistants de programmation : commandes trouvées, historique ignoré", commands.Count == 2 && commands[0] == "node outil.mjs" &&
+            commands[1] == "npx -y \"mon serveur\" --api-key abcdef123456" && Shields.PersistenceShield.AssistantCommands("{ abîmé").Count == 0, string.Join(" | ", commands.Select(Shields.PersistenceShield.WithoutSecrets)));
+        truth("Assistants de programmation : les clés d'accès ne sont jamais affichées", !Shields.PersistenceShield.WithoutSecrets(commands[1]).Contains("abcdef") &&
+            !Shields.PersistenceShield.WithoutSecrets("outil --header \"Authorization: Bearer abcdef123456\"").Contains("abcdef") &&
+            Shields.PersistenceShield.WithoutSecrets("node outil.mjs --port 8080") == "node outil.mjs --port 8080", "");
+
+        // Leurres discrets : noms ordinaires, stables sur ce PC, différents d'un PC à l'autre, jamais un document de l'utilisateur.
+        byte[] one = System.Security.Cryptography.SHA256.HashData(new byte[] { 1 }), two = System.Security.Cryptography.SHA256.HashData(new byte[] { 2 });
+        string[] a = Shields.RansomwareShield.DiscreetNames(one), b = Shields.RansomwareShield.DiscreetNames(two);
+        truth("Leurres discrets : propres à chaque PC, sans le nom de Rempart", a.SequenceEqual(Shields.RansomwareShield.DiscreetNames(one)) && !a.Intersect(b).Any() &&
+            a.Concat(b).All(n => !n.Contains("empart", StringComparison.OrdinalIgnoreCase) && !n.Contains("eurre", StringComparison.OrdinalIgnoreCase) && n.IndexOfAny(Path.GetInvalidFileNameChars()) < 0) &&
+            string.CompareOrdinal(a[0], a[1]) < 0 && !Shields.RansomwareShield.IsOwnDecoy(System.Text.Encoding.UTF8.GetBytes("mon vrai document")), string.Join(", ", a));
+
         // « Faire confiance » vaut pour ce fichier, pas pour celui qui prendra sa place.
         string mine = Path.Combine(root, "mon-outil.exe"), typed = Path.Combine(root, "ecrit.exe"), signed = Path.Combine(root, "signe.exe");
         foreach (string f in new[] { mine, typed, signed })
@@ -208,6 +225,11 @@ internal static class IntegrityTests
 
         truth("Fichier approuvé puis remplacé : plus approuvé", before && !exclusions.IsPathExcluded(mine) && !exclusions.IsProcessExcluded(Path.Combine(root, "disparu.exe")), "");
         truth("Mise à jour du même éditeur : toujours approuvée ; adresse écrite par l'utilisateur : respectée", exclusions.IsProcessExcluded(signed) && exclusions.IsPathExcluded(typed), "");
+        exclusions.Add(ExclusionType.Process, "signe.exe", null);
+        exclusions.Add(ExclusionType.Process, "mon-outil.exe", null);
+        truth("Exclusion par le nom seul : vaut pour un programme signé ou installé, pas pour un inconnu du même nom",
+            exclusions.IsProcessExcluded(signed) && !exclusions.IsProcessExcluded(mine) && exclusions.IsProcessExcluded(@"C:\Windows\System32\mon-outil.exe"), "");
+        exclusions.Remove(exclusions.List().First(e => e.Value == "signe.exe").Id);
         signer = "Un autre";
         File.WriteAllText(signed, "signé par quelqu'un d'autre");
         truth("Même adresse, autre éditeur : plus approuvé", !exclusions.IsProcessExcluded(signed), "");

@@ -48,7 +48,7 @@ public static class ExclusionRisk
                 }
 
                 return !v.Contains('\\')
-                    ? (3, "Sans chemin, n'importe quel programme portant ce nom sera exclu, où qu'il soit : indiquez le chemin complet.")
+                    ? (2, "Un nom seul ne vaut que pour un programme signé ou installé dans un dossier protégé. Pour un autre, indiquez le chemin complet.")
                     : (2, "Tout ce que fait ce programme (fichiers créés, programmes lancés) échappe à la surveillance du comportement.");
             }
             default:

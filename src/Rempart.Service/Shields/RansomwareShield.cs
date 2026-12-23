@@ -108,7 +108,7 @@ public sealed class RansomwareShield : ShieldBase
         }
     }
 
-    private sealed record Canary(string Path, string NtPath, string Sha256, byte[] Content);
+    private sealed record Canary(string Path, string NtPath, string Sha256, byte[] Content, bool Discreet);
 
     private readonly ConcurrentDictionary<int, BehaviorWindow> _windows = new();
     /// <summary>Derniers processus ayant ouvert chaque leurre (ETW), du plus ancien au plus récent.</summary>
@@ -287,7 +287,43 @@ public sealed class RansomwareShield : ShieldBase
               .Append(" - montant ").Append((i * 7919) % 100000).Append(" EUR - ").Append(seed).Append('\n');
         }
 
+        // Pour l'utilisateur curieux qui l'ouvre ; c'est aussi à cela que Rempart reconnaît le sien.
+        sb.Append(CanarySignature);
         return Encoding.UTF8.GetBytes(sb.ToString());
+    }
+
+    private const string CanarySignature = "Ce fichier est un leurre de Rempart contre les rançongiciels : il ne contient rien d'utile et se recrée tout seul.\n";
+
+    internal static bool IsOwnDecoy(byte[] content) => content.AsSpan().EndsWith(Encoding.UTF8.GetBytes(CanarySignature));
+
+    /// <summary>
+    /// Deux noms ordinaires, propres à ce PC et à ce dossier : un rançongiciel qui évite les « Rempart-Leurre » (le code de Rempart est
+    /// public) ne peut pas les distinguer des documents. L'un passe au début de la liste du dossier, l'autre à la fin.
+    /// </summary>
+    internal static string[] DiscreetNames(byte[] secret)
+    {
+        string[] first = { "Facture", "Releve", "Attestation", "Contrat", "Devis", "Scan" }, last = { "Virement", "Voiture", "Vacances", "Travaux", "Trajet", "Versement" };
+        int year = 2016 + secret[0] % 9, number = 1000 + BitConverter.ToUInt16(secret, 1) % 9000;
+        return new[]
+        {
+            $"{year}-{1 + secret[3] % 12:00}-{1 + secret[4] % 28:00}_{first[secret[5] % first.Length]}_{number}.docx",
+            $"{last[secret[6] % last.Length]}_{2016 + secret[7] % 9}_{1000 + BitConverter.ToUInt16(secret, 8) % 9000}.xlsx"
+        };
+    }
+
+    private List<(string Name, bool Discreet)> DecoyNames(string dir)
+    {
+        var names = new List<(string, bool)> { ("!" + CanaryMarker + "-0001.docx", false), ("zzz-" + CanaryMarker + "-9999.xlsx", false) };
+        try
+        {
+            names.AddRange(DiscreetNames(Engine.Quarantine.Derive("leurres|" + dir.ToLowerInvariant())).Select(n => (n, true)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            Log.LogDebug(ex, "Leurres discrets indisponibles");
+        }
+
+        return names;
     }
 
     private void DeployCanaries(List<UserProfile> profiles)
@@ -304,20 +340,26 @@ public sealed class RansomwareShield : ShieldBase
                     continue;
                 }
 
-                foreach (var (name, ext) in new[] { ("!" + CanaryMarker + "-0001", ".docx"), ("zzz-" + CanaryMarker + "-9999", ".xlsx") })
+                var names = DecoyNames(dir);
+                foreach (var (name, discreet) in names)
                 {
-                    string path = Path.Combine(dir, name + ext);
+                    string path = Path.Combine(dir, name);
                     try
                     {
                         byte[] content = BuildCanaryContent(path);
                         if (File.Exists(path))
                         {
+                            if (discreet && !IsOwnDecoy(File.ReadAllBytes(path)))
+                            {
+                                continue; // un document de l'utilisateur porte ce nom : jamais touché
+                            }
+
                             File.SetAttributes(path, FileAttributes.Normal);
                         }
 
                         File.WriteAllBytes(path, content);
                         File.SetAttributes(path, FileAttributes.Hidden | FileAttributes.NotContentIndexed);
-                        var canary = new Canary(path, NtPathConverter.ToNtPath(path), Convert.ToHexString(SHA256.HashData(content)), content);
+                        var canary = new Canary(path, NtPathConverter.ToNtPath(path), Convert.ToHexString(SHA256.HashData(content)), content, discreet);
                         byNt[canary.NtPath] = canary;
                         byDos[path] = canary;
                     }
@@ -335,6 +377,11 @@ public sealed class RansomwareShield : ShieldBase
                         IncludeSubdirectories = false,
                         NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
                     };
+                    foreach (var (name, _) in names.Where(n => n.Discreet))
+                    {
+                        watcher.Filters.Add(name);
+                    }
+
                     watcher.Changed += (_, e) => Post(() => VerifyCanary(e.FullPath, "modifié"));
                     watcher.Deleted += (_, e) => Post(() => VerifyCanary(e.FullPath, "supprimé"));
                     watcher.Renamed += (_, e) => Post(() => VerifyCanary(e.OldFullPath, "renommé en " + e.Name));
@@ -378,7 +425,7 @@ public sealed class RansomwareShield : ShieldBase
         {
             try
             {
-                if (File.Exists(canary.Path))
+                if (File.Exists(canary.Path) && (!canary.Discreet || IsOwnDecoy(File.ReadAllBytes(canary.Path))))
                 {
                     File.SetAttributes(canary.Path, FileAttributes.Normal);
                     File.Delete(canary.Path);
@@ -1103,7 +1150,7 @@ public sealed class RansomwareShield : ShieldBase
         string oldExt = Path.GetExtension(e.OldFullPath);
         string newExt = Path.GetExtension(e.FullPath);
         if (!DocExtensions.Contains(oldExt) || string.Equals(oldExt, newExt, StringComparison.OrdinalIgnoreCase) ||
-            DocExtensions.Contains(newExt) || BenignNewExtensions.Contains(newExt) || e.Name?.Contains(CanaryMarker) == true)
+            DocExtensions.Contains(newExt) || BenignNewExtensions.Contains(newExt) || e.Name?.Contains(CanaryMarker) == true || _canariesByDos.ContainsKey(e.OldFullPath))
         {
             return;
         }

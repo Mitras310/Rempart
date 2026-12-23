@@ -333,6 +333,35 @@ détection n'en dépend jamais.
     visé sont arrêtées (pas seulement la première), puis il est revérifié après 3 s et 15 s. S'il en reste, Rempart demande de
     redémarrer le PC. Auparavant, un virus déjà refermé pouvait laisser son code tourner dans l'Explorateur sans que Rempart le dise.
   * *Surveillance seule* : le jugement des comportements ne met plus rien en quarantaine et n'arrête plus rien dans ce mode.
+* **Ajouts de la nuit du 23/12** (relecture complète du code, puis essais ; rien de tout cela n'est encore revu face à de vrais virus) :
+  * *Complices* (`ProcessTracker.Family`) : quand un programme est jugé malveillant, tous ceux qu'il a lancés s'arrêtent avec lui, même
+    derrière une commande déjà refermée ; ils sont d'abord figés pour qu'aucun n'en relance un autre. Un composant critique de Windows
+    n'est jamais traversé : si un script a relancé l'Explorateur, les applications de l'utilisateur ne sont pas ses complices.
+  * *Faux composant critique* : un « svchost » ou un « spoolsv » lancé par un programme étranger à Windows n'est plus protégé par son nom.
+  * *Fichier qui refuse d'être lu* (`Native/GuardedFile.cs`) : un virus qui interdit sa lecture, même au système, est ouvert avec le
+    droit de sauvegarde de Windows ; ce refus compte contre lui (`EVASION.DENIED`, 35). Un fichier qu'on n'a pas pu lire est annoncé
+    comme tel, jamais donné pour sain, et le bilan d'une analyse en donne le nombre.
+  * *Portes d'entrée de Windows* (`PersistenceShield.Doors.cs`) : outils d'accessibilité de l'écran de connexion remplacés, nouvelle
+    autorité de confiance, passage par un serveur intermédiaire (proxy). Alerte seulement : une entreprise ou un outil de développement
+    peuvent le faire.
+  * *Comptes professionnels et scolaires* (Entra) : protégés comme les comptes ordinaires.
+  * *Confiance liée au contenu* (`ExclusionManager`) : « faire confiance » vaut pour ce fichier, ou les mises à jour du même éditeur ;
+    un autre fichier mis à la même place n'en hérite pas. Une adresse écrite à la main dans les réglages reste une adresse.
+  * *Enchaînements de 2026* (`CommandLineAnalyzer.Chains.cs`) : réponse d'un site versée dans un terminal (faux projets VS Code), site
+    web branché comme un disque puis programme lancé de là, recherche Windows ouverte sur un ordinateur d'Internet, paquet de
+    développeur pris à une adresse sans nom. 2 039 commandes honnêtes de ce PC relues : aucune refusée ni suspecte.
+  * *Mémoire immunitaire* : un fichier désigné par une seule règle téléchargée, sans autre indice, n'est retenu qu'à l'identique ; une
+    version voisine est signalée (70), pas retirée. « Restaurer et faire confiance » endort aussi le souvenir. Trouvé sur nous-mêmes :
+    une phrase de test avait fait prendre la version suivante de Rempart pour une variante de virus.
+  * *Signatures par catalogue* : le cerveau des programmes signés n'est pas consulté pour elles (il n'a appris que des signatures
+    contenues dans le fichier) ; 15 pilotes d'imprimante étaient signalés à tort.
+  * *Leurres discrets* (`RansomwareShield`) : en plus des deux « Rempart-Leurre », deux fichiers cachés au nom ordinaire, tiré d'un
+    secret propre au PC. Le code étant public, un rançongiciel pouvait éviter les premiers par leur nom. Un document de l'utilisateur
+    qui porterait ce nom n'est jamais touché.
+  * *Exclusion par le nom seul* : ne vaut que pour un programme signé ou installé dans un dossier protégé.
+  * *Assistants de programmation* (`PersistenceShield.Assistants.cs`) : commandes ajoutées aux réglages de Claude, Cursor, Gemini,
+    Copilot, Windsurf ou VS Code (vers des paquets de 2025-2026), jugées comme un démarrage automatique. Alerte seulement ; les
+    réglages rangés dans un projet ne sont pas lus, leur commande est jugée quand elle se lance.
 * **Confiance** : binaire Microsoft → heuristiques ignorées ; éditeur signé valide → heuristiques ×0,3 et plafonnées à 45
   (jamais de quarantaine automatique sur simple soupçon) ; signature invalide → +30.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
@@ -425,6 +454,8 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
 * **Virus signés** : environ un virus signé sur cinq passe encore sous le palier « suspect » du modèle ; il reste jugé sur ce qu'il
   fait. Les listes de certificats retirés datent du dernier téléchargement. Un certificat volé hier, chez un grand éditeur, à un
   programme sans autre défaut, passe jusqu'à son premier geste.
+* **Fichiers interdits de lecture** : le droit de sauvegarde n'existe que dans le service ; cette lecture est vérifiée par les tests sur
+  un fichier refusé à l'utilisateur, pas encore face à un vrai virus.
 * **Outils de prise de contrôle à distance signés** : rien ne distingue, dans le fichier, l'installateur d'un vrai service de
   dépannage de celui d'un escroc (même outil, même signature). Rempart pose donc la question à l'utilisateur ; il ne tranche pas.
   Un outil dont les réglages ne sont pas écrits dans l'installateur passe pour un logiciel ordinaire.

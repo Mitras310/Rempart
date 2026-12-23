@@ -81,6 +81,9 @@ public sealed class QuarantineManager
         }
     }
 
+    /// <summary>Secret propre à ce PC et à cet usage, tiré de la clé de la quarantaine (que seul le service lit).</summary>
+    public byte[] Derive(string purpose) => HMACSHA256.HashData(Key, System.Text.Encoding.UTF8.GetBytes(purpose));
+
     public List<QuarantineItem> List()
     {
         var items = new List<QuarantineItem>();

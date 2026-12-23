@@ -92,6 +92,13 @@ public sealed class ExclusionManager
         return same;
     }
 
+    /// <summary>
+    /// Un nom seul (« obs64.exe ») ne désigne personne : n'importe quel virus peut le prendre. Il ne vaut que pour un programme installé
+    /// dans un dossier protégé ou signé ; pour un autre, il faut son adresse complète.
+    /// </summary>
+    private bool Answerable(string imagePath) =>
+        SignerOf is null || Engine.ScanEngine.GetLocationTrust(imagePath) != Engine.ScanEngine.LocationTrust.None || SignerOf(imagePath) is not null;
+
     private static string? ContentOf(string path)
     {
         try
@@ -307,7 +314,7 @@ public sealed class ExclusionManager
 
             if (!normalized.Contains('\\'))
             {
-                if (regex is not null ? regex.IsMatch(fileName) : string.Equals(fileName, normalized, StringComparison.OrdinalIgnoreCase))
+                if ((regex is not null ? regex.IsMatch(fileName) : string.Equals(fileName, normalized, StringComparison.OrdinalIgnoreCase)) && Answerable(imagePath))
                 {
                     return true;
                 }
