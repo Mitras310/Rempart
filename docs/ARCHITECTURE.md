@@ -159,7 +159,16 @@ détection n'en dépend jamais.
   `Service/Network/NetworkGuardian.cs`, désactivable) : ce que les programmes INCONNUS font d'Internet et du réseau local. Ni les
   logiciels signés, ni les navigateurs, ni les dossiers protégés, ni les programmes approuvés ne sont suivis ; le contenu des
   échanges n'est jamais lu.
-  * Ses yeux : connexions et volumes du pare-feu, et noms de sites demandés à Windows (événement 3008 du client DNS).
+  * Ses yeux : connexions et volumes du pare-feu, noms de sites demandés à Windows (événement 3008 du client DNS), et, une fois
+    par seconde, les connexions restées sans réponse (table TCP, état « SYN envoyé ») : Windows n'annonce que celles qui
+    aboutissent, un ver devant des portes fermées serait sinon invisible.
+  * Sa mesure du temps (`Util/SteadyClock.cs`) : l'heure de l'échange donnée par le noyau, sur une horloge que les remises à
+    l'heure de Windows ne déforment pas.
+  * Les noms fabriqués par les virus (`Ml/SiteNameBrain.cs`) : petit modèle LightGBM (120 arbres, 16 mesures, 135 Ko avec sa
+    table) appris hors ligne sur UMUDGA (université de Murcie, licence MIT : 50 familles, un million de vrais sites). Sur des
+    familles jamais vues à l'entraînement : 62 % des noms reconnus et 0,5 % des vrais sites signalés à tort, contre 50 % et
+    2,3 % pour la règle précédente. Limite : les noms faits de vrais mots collés (Suppobox, Matsnu, Nymaim) lui échappent.
+    Il faut huit noms introuvables et fabriqués pour un seul indice.
   * Ses indices : serveur rappelé à intervalle régulier, site de rendez-vous (tunnel, nom à adresse changeante, texte ou fichier
     anonyme, messagerie pour robots, minage, passerelle Tor), noms tirés au hasard, serveur appelé par son numéro, envoi massif,
     e-mails ou FTP, balayage des appareils voisins, serveur d'un programme déjà arrêté.

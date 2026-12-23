@@ -63,7 +63,7 @@ namespace Rempart.NetSim
                         Thread.Sleep(25000);
                         break;
                     case "numero":
-                        Beat(IPAddress.Parse("203.0.113.50"), 4444, 8, 8);
+                        Beat(IPAddress.Parse("203.0.113.50"), 7707, 8, 8);
                         break;
                     case "hasard":
                         foreach (string name in new[]
@@ -230,10 +230,10 @@ namespace Rempart.NetSim
         /// <summary>Une connexion courte à intervalle régulier.</summary>
         private static void Beat(IPAddress to, int port, int times, int seconds)
         {
-            var start = DateTime.UtcNow;
+            var clock = System.Diagnostics.Stopwatch.StartNew(); // l'heure d'une VM restaurée est corrigée en cours de route
             for (int i = 0; i < times; i++)
             {
-                var wait = start.AddSeconds(i * seconds) - DateTime.UtcNow;
+                var wait = TimeSpan.FromSeconds(i * seconds) - clock.Elapsed;
                 if (wait > TimeSpan.Zero)
                 {
                     Thread.Sleep(wait);

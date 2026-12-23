@@ -42,6 +42,8 @@ internal static class TcpTable
     private static extern uint GetExtendedTcpTable(IntPtr pTcpTable, ref int pdwSize, [MarshalAs(UnmanagedType.Bool)] bool bOrder,
         int ulAf, int tableClass, uint reserved);
 
+    private const int SynSent = 3;
+
     public static List<TcpConnection> GetConnections()
     {
         var list = new List<TcpConnection>();
@@ -50,7 +52,16 @@ internal static class TcpTable
         return list;
     }
 
-    private static void Read(int family, List<TcpConnection> list)
+    /// <summary>Connexions demandées et encore sans réponse : Windows ne les annonce nulle part ailleurs tant qu'elles n'aboutissent pas.</summary>
+    public static List<TcpConnection> GetAttempts()
+    {
+        var list = new List<TcpConnection>();
+        Read(AF_INET, list, SynSent);
+        Read(AF_INET6, list, SynSent);
+        return list;
+    }
+
+    private static void Read(int family, List<TcpConnection> list, int only = 0)
     {
         int size = 0;
         GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, TCP_TABLE_OWNER_PID_ALL, 0);
@@ -84,6 +95,12 @@ internal static class TcpTable
                     for (int i = 0; i < count; i++)
                     {
                         int state = Marshal.ReadInt32(row);
+                        if (only != 0 && state != only)
+                        {
+                            row += 24;
+                            continue;
+                        }
+
                         uint localAddr = (uint)Marshal.ReadInt32(row, 4);
                         int localPort = PortFromNetwork(Marshal.ReadInt32(row, 8));
                         uint remoteAddr = (uint)Marshal.ReadInt32(row, 12);
@@ -98,13 +115,19 @@ internal static class TcpTable
                     // MIB_TCP6ROW_OWNER_PID : localAddr[16], localScopeId, localPort, remoteAddr[16], remoteScopeId, remotePort, state, owningPid
                     for (int i = 0; i < count; i++)
                     {
+                        int state = Marshal.ReadInt32(row, 48);
+                        if (only != 0 && state != only)
+                        {
+                            row += 56;
+                            continue;
+                        }
+
                         byte[] local = new byte[16];
                         Marshal.Copy(row, local, 0, 16);
                         int localPort = PortFromNetwork(Marshal.ReadInt32(row, 20));
                         byte[] remote = new byte[16];
                         Marshal.Copy(row + 24, remote, 0, 16);
                         int remotePort = PortFromNetwork(Marshal.ReadInt32(row, 44));
-                        int state = Marshal.ReadInt32(row, 48);
                         int pid = Marshal.ReadInt32(row, 52);
                         list.Add(new TcpConnection(pid, new IPAddress(local), localPort, new IPAddress(remote), remotePort, state, true));
                         row += 56;

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
 using Rempart.Service.Core;
+using Rempart.Service.Native;
 
 namespace Rempart.Service.Network;
 
@@ -24,6 +25,9 @@ internal sealed class NetFlow
     public string Path { get; set; } = "";
     public string Name { get; set; } = "";
     public DateTime FirstUtc { get; } = DateTime.UtcNow;
+
+    /// <summary>Instant de l'échange d'après l'horloge régulière (<see cref="SteadyClock"/>), et non celui où Rempart l'a appris.</summary>
+    public DateTime SteadyUtc { get; init; } = SteadyClock.UtcNow;
     public DateTime LastUtc { get; set; } = DateTime.UtcNow;
     public DateTime? ClosedUtc { get; set; }
     public long Sent;
@@ -77,6 +81,8 @@ internal sealed class NetworkMonitor : IDisposable
     private Thread? _thread;
     private Timer? _timer;
     private int _ticks;
+    private DateTime _sessionStart;
+    private HashSet<FlowKey> _attempts = new();
     private bool _usageDirty;
     private DateTime _lastTick = DateTime.UtcNow;
 
@@ -90,6 +96,12 @@ internal sealed class NetworkMonitor : IDisposable
 
     /// <summary>Nouvel échange (appelé depuis la boucle ETW : rester bref).</summary>
     public event Action<NetFlow>? NewFlow;
+
+    /// <summary>
+    /// Connexion demandée, restée sans réponse au moment du relevé (chaque seconde). Windows n'annonce que les connexions
+    /// abouties : sans ce relevé, un ver qui frappe à des portes fermées serait invisible.
+    /// </summary>
+    public event Action<NetFlow>? NewAttempt;
 
     public bool IsRunning => _session is not null && _thread?.IsAlive == true;
 
@@ -111,6 +123,7 @@ internal sealed class NetworkMonitor : IDisposable
         try
         {
             var session = new TraceEventSession(SessionName, TraceEventSessionOptions.Create) { StopOnDispose = true, BufferSizeMB = 32 };
+            _sessionStart = SteadyClock.UtcNow;
             session.Source.AllEvents += OnEvent;
             session.EnableProvider(KernelNetwork, TraceEventLevel.Informational, 0x30); // IPv4 + IPv6
             _session = session;
@@ -201,7 +214,7 @@ internal sealed class NetworkMonitor : IDisposable
             flow = new NetFlow
             {
                 Pid = pid, Udp = udp, Local = ToAddress(key.Local), LocalPort = key.LocalPort, Remote = ToAddress(key.Remote), RemotePort = key.RemotePort,
-                Incoming = accept || udp && receive
+                Incoming = accept || udp && receive, SteadyUtc = _sessionStart.AddMilliseconds(e.TimeStampRelativeMSec)
             };
             if (!_flows.TryAdd(key, flow))
             {
@@ -260,6 +273,29 @@ internal sealed class NetworkMonitor : IDisposable
         {
             // l'ancienne liste reste valable
         }
+    }
+
+    /// <summary>Connexions sans réponse apparues depuis le relevé précédent.</summary>
+    internal void ReadAttempts()
+    {
+        if (NewAttempt is not { } announce)
+        {
+            return;
+        }
+
+        var seen = new HashSet<FlowKey>();
+        foreach (var t in TcpTable.GetAttempts())
+        {
+            var key = new FlowKey(t.Pid, false, ToKey(t.LocalAddress), ToKey(t.RemoteAddress), t.LocalPort, t.RemotePort);
+            if (t.Pid <= 4 || IPAddress.IsLoopback(t.RemoteAddress) || !seen.Add(key) || _attempts.Contains(key))
+            {
+                continue;
+            }
+
+            announce(new NetFlow { Pid = t.Pid, Udp = false, Local = t.LocalAddress, LocalPort = t.LocalPort, Remote = t.RemoteAddress, RemotePort = t.RemotePort });
+        }
+
+        _attempts = seen;
     }
 
     // ------------------------------------------------------------------ Chaque seconde
@@ -336,6 +372,7 @@ internal sealed class NetworkMonitor : IDisposable
                 }
             }
 
+            ReadAttempts();
             _ticks++;
             if (_ticks % 30 == 0)
             {

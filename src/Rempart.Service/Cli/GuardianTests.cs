@@ -1,5 +1,6 @@
 using System.Net;
 using Rempart.Core.Engine.Investigation;
+using Rempart.Core.Engine.Ml;
 using Rempart.Core.Engine.Story;
 using Rempart.Core.Models;
 using Rempart.Service.Core;
@@ -96,6 +97,26 @@ internal static class GuardianTests
 
         truth("Gardien : noms tirés au hasard", lost.Clues.Any(c => c.Key == "generated") && typo.Clues.Count == 0, "8 noms introuvables sans aucun mot ; de vrais mots mal écrits, non");
 
+        // Modèle des noms de sites : mêmes notes qu'à l'entraînement, et noms introuvables qu'un logiciel honnête demande vraiment.
+        var learnt = new (string Name, double Score)[] { ("ogicapitalinc", 0.18898551864052032), ("enterprisenetworkingplanet", 0.29370727763622195), ("gabfvxnrwdlwmwo", 0.9997696871819874), ("xgqbtdeaipclyln", 0.9997375041884824) };
+        truth("Noms de sites : le modèle note comme à l'entraînement", SiteNameBrain.IsLoaded && learnt.All(l => Math.Abs(SiteNameBrain.Score(l.Name) - l.Score) < 1e-6),
+            string.Join(", ", learnt.Select(l => $"{l.Name} {SiteNameBrain.Score(l.Name):0.00}")));
+        string[] honest =
+        {
+            "wpad.home", "isatap.lan", "imprimante-hp.local", "serveur-fichiers.entreprise.local", "www.exemple-inexistant.fr", "telemetry.exemple.com", "crash-reports.exemple.net",
+            "update.monlogiciel.com", "googel.com", "facebok.com", "youtub.com", "wikipedai.org", "credit-agricole-banque.fr", "minecraft-serveur.net", "api.studio-independant.io",
+            "db5sch101110114.exemple.com", "r3---sn-25ge7nzs.exemple.com", "xn--bibliothque-46a.fr", "a.b", "nas.maison", "cdn-assets.jeu-video.gg", "vpn2.universite.ac.uk"
+        };
+        var accused = honest.Where(NetworkReasoning.LooksGenerated).ToList();
+        truth("Noms de sites : fautes de frappe, réseau de la maison et d'entreprise", accused.Count <= 1, accused.Count == 0 ? $"{honest.Length} noms, aucun signalé" : string.Join(", ", accused));
+        string[] made =
+        {
+            "qkdchxxxzn.com", "sauyxsjmubqmdjtrdm.com", "1cfci3lpp2g03jym.ru", "f3x1n345petw4wp30uhu." + S("dd", "ns.net"), "isquiavtmorxgg.co.uk", "ibbwnhgh.mooo.com",
+            "xd5c0a80e19a374b8980c4fc0df846e39b.cn", "ftqwmkragsyvkrbxjpmnw.nu", "mfcbaofdekellddb.net", "3w52nwpyr89e.net", "vhobmdkwchobjitcn.me", "xuconvvoonqr.us"
+        };
+        int found = made.Count(NetworkReasoning.LooksGenerated);
+        truth("Noms de sites : fabriqués par douze familles de virus", found >= 11, $"{found} sur {made.Length}, co.uk et noms gratuits compris");
+
         // ---------------------------------------------------------------- Attaques imitées
         var remote = new NetworkDossier();
         Name(remote, dynamic, Server);
@@ -123,6 +144,38 @@ internal static class GuardianTests
         var w = Judge(Downloaded(), worm);
         truth("Gardien : ver sur le réseau local", w.Ruling == Ruling.Pause && StoryStages.Of("Rempart:Network/Sweep", ThreatCategory.Backdoor) == AttackStage.Lateral,
             $"{w.Ruling} {w.Weight}/100");
+
+        var closed = new NetworkDossier();
+        for (int i = 1; i <= NetworkReasoning.LocalSweep; i++)
+        {
+            NetworkReasoning.OnAttempt(closed, IPAddress.Parse($"192.168.1.{i}"), 445, now.AddSeconds(i));
+        }
+
+        var knock = new NetworkDossier();
+        for (int i = 0; i < 40; i++)
+        {
+            NetworkReasoning.OnAttempt(knock, IPAddress.Parse($"203.0.113.{i + 1}"), 20000 + i * 37, now.AddSeconds(i)); // torrent
+            NetworkReasoning.OnAttempt(knock, IPAddress.Parse("192.168.1.50"), 445, now.AddSeconds(i)); // disque réseau éteint
+        }
+
+        var cw = Judge(Downloaded(), closed);
+        truth("Gardien : ver devant des portes fermées", cw.Ruling == Ruling.Pause && knock.Clues.Count == 0,
+            $"{cw.Ruling} {cw.Weight}/100 ; disque réseau éteint et partage de fichiers : rien");
+
+        // Fiche ouverte avant l'annonce du lancement (programme qui se connecte dès sa première seconde).
+        const string app = @"C:\Users\u\Downloads\outil.exe";
+        ProcessRecord Seen(string path, double seconds) => new() { Pid = 4242, ImagePath = path, StartUtc = now.AddSeconds(seconds) };
+        truth("Gardien : dossier gardé quand le lancement est annoncé en retard",
+            ProcessTracker.IsSameProcess(Seen(app, 0), app.ToUpperInvariant(), now.AddSeconds(4), now) && ProcessTracker.IsSameProcess(Seen(app, 0), app, now.AddSeconds(4), null) &&
+            !ProcessTracker.IsSameProcess(Seen(app, -600), app, now, now) && !ProcessTracker.IsSameProcess(Seen(app, 0), @"C:\autre.exe", now, now),
+            "même numéro et même départ ; un numéro repris par un autre programme repart de zéro");
+        var tracker = new ProcessTracker(new Rempart.Core.Engine.TrustVerifier());
+        int self = Environment.ProcessId;
+        var before = tracker.Get(self)!;
+        before.Network = new Network.NetworkWatch();
+        var after = tracker.OnStart(self, 77, before.ImagePath, DateTime.UtcNow);
+        truth("Gardien : fiche conservée, parent complété", ReferenceEquals(before, after) && after is { ParentPid: 77, Network: not null } &&
+              !ReferenceEquals(before, tracker.OnStart(self, 77, @"C:\autre.exe", DateTime.UtcNow)), "essai sur le processus de ce test");
 
         var miner = new NetworkDossier();
         Name(miner, S("pool.support", "xmr.com"), Server);
@@ -230,6 +283,23 @@ internal static class GuardianTests
         truth("Gardien : observe avant d'agir", defaults.NetworkBrain && !defaults.NetworkBrainActs, "réglage de départ : allumé, sans droit d'agir");
     }
 
+    /// <summary>--site-names liste.tsv (nom, note attendue) : mêmes notes qu'à l'entraînement, à la virgule près, et vitesse du modèle.</summary>
+    public static int SiteNames(string path)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        var lines = File.ReadLines(path).Select(l => l.Split('\t')).Where(p => p.Length == 2)
+            .Select(p => (Name: p[0], Expected: double.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture))).ToList();
+        long before = GC.GetTotalMemory(true);
+        var load = System.Diagnostics.Stopwatch.StartNew();
+        SiteNameBrain.Score("premier-appel");
+        double ready = load.Elapsed.TotalMilliseconds;
+        double mb = (GC.GetTotalMemory(true) - before) / 1048576.0;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double worst = lines.Max(l => Math.Abs(SiteNameBrain.Score(l.Name) - l.Expected));
+        Console.WriteLine($"{lines.Count} noms, écart maximal {worst:E2}, {clock.Elapsed.TotalMicroseconds / lines.Count:0.0} millionièmes de seconde par nom, modèle prêt en {ready:0} ms, {mb:0.00} Mo");
+        return worst < 1e-6 ? 0 : 1;
+    }
+
     /// <summary>
     /// --guardian-check : le vrai moteur, protection NON démarrée et en surveillance seule. Des processus inventés (aucun n'est lancé)
     /// font des gestes réseau inventés ; on vérifie ce que le gardien publie, partage avec l'enquête et le fil d'attaque.
@@ -326,6 +396,42 @@ internal static class GuardianTests
                 engine.Network, quarantineImage: false, suspendOnSuspicious: false);
             Name(late, dynamic);
             Truth("Geste d'abord, réseau ensuite : même conclusion", events.LastOrDefault(e => e.Pid == late.Pid) is { Severity: Severity.High }, "l'ordre ne compte pas");
+
+            // Porte fermée de ce PC : Windows insiste environ deux secondes avant de renoncer, sans rien annoncer.
+            var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int door = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            using (var client = new System.Net.Sockets.TcpClient())
+            {
+                var attempt = client.ConnectAsync(IPAddress.Loopback, door);
+                bool seen = false;
+                for (int i = 0; i < 40 && !seen && !attempt.IsCompleted; i++)
+                {
+                    Thread.Sleep(25);
+                    seen = Native.TcpTable.GetAttempts().Any(a => a.Pid == Environment.ProcessId && a.RemotePort == door);
+                }
+
+                try
+                {
+                    attempt.Wait();
+                }
+                catch (AggregateException)
+                {
+                    // refusée, comme prévu
+                }
+
+                Truth("Connexion sans réponse : visible dans la table de Windows", seen, $"porte {door} de ce PC");
+            }
+
+            var read = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < 50; i++)
+            {
+                Native.TcpTable.GetAttempts();
+            }
+
+            double cost = read.Elapsed.TotalMilliseconds / 50;
+            Truth("Relevé des connexions sans réponse", cost < 5, $"{cost:0.00} ms, une fois par seconde");
 
             var clock = System.Diagnostics.Stopwatch.StartNew();
             for (int i = 0; i < 200_000; i++)

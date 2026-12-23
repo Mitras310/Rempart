@@ -45,7 +45,7 @@ internal sealed class NetworkGuardian : IDisposable
     private const int NameNotFound = 9003;
 
     internal readonly record struct Signal(ProcessRecord? Process, string? Name, bool NotFound, List<IPAddress>? Addresses,
-        IPAddress? Remote, int Port, bool Udp, bool Incoming, DateTime Utc);
+        IPAddress? Remote, int Port, bool Udp, bool Incoming, DateTime Utc, bool Attempt = false);
 
     private readonly ProtectionEngine _engine;
     private readonly ILogger _log;
@@ -88,6 +88,8 @@ internal sealed class NetworkGuardian : IDisposable
     {
         firewall.NewFlow -= OnFlow;
         firewall.NewFlow += OnFlow;
+        firewall.Monitor.NewAttempt -= OnAttempt;
+        firewall.Monitor.NewAttempt += OnAttempt;
         _engine.Etw.Subscribe(Owner, EtwHub.DnsClient, ulong.MaxValue, new[] { QueryCompleted }, OnQuery, TraceEventLevel.Informational);
         _running = true;
         _timer ??= new Timer(_ => _queue.Writer.TryWrite(default), null, 5000, 5000);
@@ -97,6 +99,7 @@ internal sealed class NetworkGuardian : IDisposable
     {
         _running = false;
         firewall.NewFlow -= OnFlow;
+        firewall.Monitor.NewAttempt -= OnAttempt;
         _engine.Etw.Unsubscribe(Owner);
         _timer?.Dispose();
         _timer = null;
@@ -113,17 +116,20 @@ internal sealed class NetworkGuardian : IDisposable
 
     private static bool Skip(ProcessRecord process, DateTime utc) => process.Network is { Ignored: true } w && utc < w.RetryUtc;
 
-    private void OnFlow(NetFlow flow)
+    private void OnFlow(NetFlow flow) => Receive(flow, attempt: false);
+
+    private void OnAttempt(NetFlow flow) => Receive(flow, attempt: true);
+
+    private void Receive(NetFlow flow, bool attempt)
     {
         if (!Enabled || flow.Pid <= 4 || _engine.Processes.GetRecent(flow.Pid) is not { } process)
         {
             return;
         }
 
-        var now = DateTime.UtcNow;
-        if (!Skip(process, now))
+        if (!Skip(process, SteadyClock.UtcNow))
         {
-            _queue.Writer.TryWrite(new Signal(process, null, false, null, NetworkReasoning.Plain(flow.Remote), flow.RemotePort, flow.Udp, flow.Incoming, now));
+            _queue.Writer.TryWrite(new Signal(process, null, false, null, NetworkReasoning.Plain(flow.Remote), flow.RemotePort, flow.Udp, flow.Incoming, flow.SteadyUtc, attempt));
         }
     }
 
@@ -142,14 +148,15 @@ internal sealed class NetworkGuardian : IDisposable
             _named[address] = now; // l'adresse seule : le nom du site demandé par un logiciel de confiance n'est ni jugé ni gardé
         }
 
-        if (e.ProcessID <= 4 || _engine.Processes.GetRecent(e.ProcessID) is not { } process || Skip(process, now))
+        var steady = SteadyClock.UtcNow;
+        if (e.ProcessID <= 4 || _engine.Processes.GetRecent(e.ProcessID) is not { } process || Skip(process, steady))
         {
             return;
         }
 
         if (EtwHub.GetString(e, "QueryName") is { Length: > 0 } name)
         {
-            _queue.Writer.TryWrite(new Signal(process, name, EtwHub.GetInt(e, "QueryStatus") == NameNotFound, addresses, null, 0, false, false, now));
+            _queue.Writer.TryWrite(new Signal(process, name, EtwHub.GetInt(e, "QueryStatus") == NameNotFound, addresses, null, 0, false, false, steady));
         }
     }
 
@@ -238,7 +245,9 @@ internal sealed class NetworkGuardian : IDisposable
         // Une habitude n'est plus un indice ; ses adresses restent « nommées ».
         var clue = signal.Name is { } name
             ? NetworkReasoning.OnName(watch.Dossier, habit ? "habituel.invalid" : name, signal.NotFound && !habit, signal.Addresses ?? new())
-            : habit ? null : NetworkReasoning.OnContact(watch.Dossier, signal.Remote!, signal.Port, signal.Udp, signal.Incoming, signal.Utc, server);
+            : habit ? null
+            : signal.Attempt ? NetworkReasoning.OnAttempt(watch.Dossier, signal.Remote!, signal.Port, signal.Utc, server)
+            : NetworkReasoning.OnContact(watch.Dossier, signal.Remote!, signal.Port, signal.Udp, signal.Incoming, signal.Utc, server);
         if (clue is not null)
         {
             Found(process, watch, clue);
@@ -247,13 +256,13 @@ internal sealed class NetworkGuardian : IDisposable
 
     private void Tick()
     {
-        var now = DateTime.UtcNow;
+        DateTime now = DateTime.UtcNow, steady = SteadyClock.UtcNow;
         var monitor = _engine.Network.Firewall.Monitor;
         for (int i = _watched.Count - 1; i >= 0; i--)
         {
             var (process, watch) = _watched[i];
             var (_, _, sent, received) = monitor.OfProcess(process.Pid);
-            foreach (var clue in NetworkReasoning.OnTick(watch.Dossier, sent, received, now, _namesSeen, ip => _named.ContainsKey(ip)))
+            foreach (var clue in NetworkReasoning.OnTick(watch.Dossier, sent, received, steady, _namesSeen, ip => _named.ContainsKey(ip)))
             {
                 Found(process, watch, clue);
             }

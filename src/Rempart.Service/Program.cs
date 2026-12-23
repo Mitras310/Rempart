@@ -125,6 +125,11 @@ if (args.Any(a => a.Equals("--launch-check", StringComparison.OrdinalIgnoreCase)
     return LaunchTests.Check();
 }
 
+if (args.Length == 2 && args[0].Equals("--site-names", StringComparison.OrdinalIgnoreCase))
+{
+    return Rempart.Service.Cli.GuardianTests.SiteNames(args[1]);
+}
+
 if (args.Any(a => a.Equals("--guardian-check", StringComparison.OrdinalIgnoreCase)))
 {
     return GuardianTests.Check();

@@ -34,6 +34,7 @@ internal static class GuardianLab
         public string Journal { get; set; } = "";
         public string Status { get; set; } = "";
         public string Detail { get; set; } = "";
+        public bool ByGuardian { get; set; }
         public List<string> Clues { get; } = new();
     }
 
@@ -185,7 +186,7 @@ internal static class GuardianLab
                 return Finish(results, report, 4);
             }
 
-            net.Expect("203.0.113.50", 4444);
+            net.Expect("203.0.113.50", 7707);
             net.Expect("203.0.113.60", 8081);
             net.Expect("203.0.113.80");
             for (int i = 0; i < 40 && !_rehearsal; i++)
@@ -212,8 +213,13 @@ internal static class GuardianLab
         }
 
         int good = Cases.Count(c => c.Status == "RÉUSSI");
-        report.Add($"RÉSULTAT : {good} sur {Cases.Length}  (attaques repérées : {Cases.Count(c => c.Attack && c.Status == "RÉUSSI")} sur {Cases.Count(c => c.Attack)} ; " +
+        report.Add($"RÉSULTAT : {good} sur {Cases.Length}  (attaques repérées : {Cases.Count(c => c.Attack && c.Status == "RÉUSSI")} sur {Cases.Count(c => c.Attack)}, dont {Cases.Count(c => c.Attack && c.ByGuardian)} par le gardien ; " +
                    $"programmes honnêtes laissés tranquilles : {Cases.Count(c => !c.Attack && c.Status == "RÉUSSI")} sur {Cases.Count(c => !c.Attack)})");
+        if (Math.Abs(_clockDrift) > 2)
+        {
+            report.Add($"Horloge de la VM : remise à l'heure pendant le test ({_clockDrift:+0;-0} s d'écart avec le temps réel). Le gardien mesure les rythmes sans elle.");
+        }
+
         report.Add("");
         foreach (var c in Cases)
         {
@@ -271,11 +277,13 @@ internal static class GuardianLab
     }
 
     private static DateTime _startUtc;
+    private static double _clockDrift;
 
     private static void Launch(string results)
     {
         Say("3/4  Les programmes tournent ensemble (2 minutes). Ne réponds à aucune alerte et ne touche à rien.", ConsoleColor.Cyan);
         _startUtc = DateTime.UtcNow;
+        var real = Stopwatch.StartNew();
         foreach (var c in Cases)
         {
             c.Journal = Path.Combine(results, "gestes-" + Path.GetFileNameWithoutExtension(c.File) + ".txt");
@@ -320,6 +328,7 @@ internal static class GuardianLab
 
         Console.WriteLine();
         Thread.Sleep(7000); // dernier point régulier du gardien (toutes les 5 s)
+        _clockDrift = (DateTime.UtcNow - _startUtc - real.Elapsed).TotalSeconds;
     }
 
     private static int _signedPid;
@@ -358,12 +367,16 @@ internal static class GuardianLab
                 c.Status = c.Attack == (stopped || noted && !acts) ? "RÉUSSI" : "ÉCHEC";
             }
 
-            c.Detail = what;
+            // Une attaque arrêtée par un autre bouclier est une réussite de Rempart, pas du gardien : le rapport le dit.
+            c.ByGuardian = noted;
+            c.Detail = c.Attack && stopped && !noted ? what + " (par un autre bouclier, avant le gardien)" : what;
         }
 
         if (_signedPid > 0 && log.Any(l => l.Contains($"(PID {_signedPid})", StringComparison.Ordinal)))
         {
-            Cases[^1].Clues.Add("ATTENTION : curl.exe, signé par Microsoft, a été suivi par le gardien (il ne devrait pas l'être)");
+            // curl sert aussi aux virus : le gardien peut le suivre, mais une adresse douteuse ne doit pas suffire à l'arrêter.
+            bool judged = events.Any(e => Text(e, "title").StartsWith(NoteTitle, StringComparison.Ordinal) && Text(e, "title").Contains("curl", StringComparison.OrdinalIgnoreCase));
+            Cases[^1].Clues.Add(judged ? "ATTENTION : curl.exe, outil de Windows, aurait été mis en pause" : "curl.exe, outil de Windows : suivi, sans conséquence");
         }
     }
 

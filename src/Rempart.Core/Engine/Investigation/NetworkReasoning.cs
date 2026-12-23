@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using Rempart.Core.Engine.Ml;
 
 namespace Rempart.Core.Engine.Investigation;
 
@@ -224,7 +225,7 @@ public static class NetworkReasoning
 
         if (notFound)
         {
-            if (LooksGenerated(name) && dossier.Failures.Count < 256)
+            if (dossier.Failures.Count < GeneratedNames && LooksGenerated(name))
             {
                 dossier.Failures.Add(Print(name));
             }
@@ -269,11 +270,9 @@ public static class NetworkReasoning
             return isPublic ? New(dossier, "incoming", 20, "Rempart:Network/Incoming", $"laisse entrer une connexion venue d'Internet ({remote})") : null;
         }
 
-        if (SpreadPorts.Contains(port) && Sweep(dossier, remote, port, utc) is var tried && tried >= (isPublic ? PublicSweep : LocalSweep))
+        if (OnDoor(dossier, remote, port, utc, isPublic) is { } sweep)
         {
-            return New(dossier, "sweep", 45, "Rempart:Network/Sweep", isPublic
-                ? $"essaie d'entrer dans de nombreux PC d'Internet (porte {port})"
-                : $"essaie d'entrer dans les autres appareils de votre réseau (porte {port})");
+            return sweep;
         }
 
         if (!isPublic)
@@ -300,6 +299,26 @@ public static class NetworkReasoning
             ? New(dossier, "beacon", 30, "Rempart:Network/Beacon", $"rappelle le même serveur à intervalle régulier (toutes les {Duration(period)})")
             : null;
     }
+
+    /// <summary>
+    /// Connexion demandée, restée sans réponse. Elle ne dit rien d'un rythme ni d'un envoi (si elle finit par aboutir,
+    /// <see cref="OnContact"/> suivra), mais elle compte pour un balayage, et désigne aussi bien un serveur déjà connu.
+    /// </summary>
+    public static NetworkClue? OnAttempt(NetworkDossier dossier, IPAddress remote, int port, DateTime utc, bool knownServer = false)
+    {
+        bool isPublic = IsPublic(remote);
+        return knownServer && isPublic
+            ? New(dossier, "known", 60, "Rempart:Network/KnownServer", $"cherche à joindre le serveur d'un virus déjà arrêté sur ce PC ({remote})")
+            : OnDoor(dossier, remote, port, utc, isPublic);
+    }
+
+    /// <summary>La même porte essayée chez beaucoup d'appareils en une minute.</summary>
+    private static NetworkClue? OnDoor(NetworkDossier dossier, IPAddress remote, int port, DateTime utc, bool isPublic) =>
+        SpreadPorts.Contains(port) && Sweep(dossier, remote, port, utc) >= (isPublic ? PublicSweep : LocalSweep)
+            ? New(dossier, "sweep", 45, "Rempart:Network/Sweep", isPublic
+                ? $"essaie d'entrer dans de nombreux PC d'Internet (porte {port})"
+                : $"essaie d'entrer dans les autres appareils de votre réseau (porte {port})")
+            : null;
 
     /// <summary>
     /// Point régulier (toutes les quelques secondes) : volumes envoyés, et contacts restés sans nom de site.
@@ -424,11 +443,22 @@ public static class NetworkReasoning
     private static string Duration(TimeSpan period) =>
         period.TotalSeconds < 90 ? $"{(int)Math.Round(period.TotalSeconds)} s" : $"{(int)Math.Round(period.TotalMinutes)} min";
 
-    /// <summary>La plus longue partie du nom ne ressemble à aucun mot (même mesure que pour les noms de fichiers).</summary>
-    internal static bool LooksGenerated(string name)
+    /// <summary>Services de noms gratuits où des virus fabriquent leurs adresses : la partie choisie est celle d'avant.</summary>
+    private static readonly HashSet<string> SharedParents = new(StringComparer.Ordinal) { "mooo.com", "yi.org", "dyndns.org", "dynserv.com" };
+
+    /// <summary>Le nom choisi (« exemple » dans www.exemple.co.uk), ou la plus longue partie, semble fabriqué par un programme.</summary>
+    public static bool LooksGenerated(string name)
     {
         var labels = name.ToLowerInvariant().Split('.');
-        return labels.Length >= 2 && NameShape.LooksRandom(labels[..^1].MaxBy(l => l.Length));
+        if (labels.Length < 2)
+        {
+            return false;
+        }
+
+        string parent = labels[^2] + "." + labels[^1];
+        bool shared = labels.Length > 2 && (labels[^1].Length == 2 && labels[^2].Length <= 3 || SharedParents.Contains(parent) || Classify(parent) == SiteKind.DynamicName);
+        string chosen = labels[shared ? ^3 : ^2], longest = labels[..^1].MaxBy(l => l.Length)!;
+        return SiteNameBrain.LooksGenerated(chosen) || longest != chosen && SiteNameBrain.LooksGenerated(longest);
     }
 
     /// <summary>Empreinte d'un nom : sert à compter des noms différents sans les garder.</summary>

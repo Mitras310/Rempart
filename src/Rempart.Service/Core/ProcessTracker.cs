@@ -108,10 +108,19 @@ public sealed class ProcessTracker
         }
     }
 
+    /// <summary>
+    /// Lancement annoncé par Windows. Un programme qui agit dès sa première seconde (connexion, fichier) a déjà sa fiche, ouverte
+    /// par <see cref="Get"/> : elle est gardée, sinon tout ce que les cerveaux y ont noté serait perdu.
+    /// </summary>
     public ProcessRecord OnStart(int pid, int parentPid, string imagePath, DateTime startUtc)
     {
-        var rec = new ProcessRecord { Pid = pid, ParentPid = parentPid, ImagePath = imagePath, StartUtc = startUtc };
-        _processes[pid] = rec;
+        var fresh = new ProcessRecord { Pid = pid, ParentPid = parentPid, ImagePath = imagePath, StartUtc = startUtc };
+        var rec = _processes.AddOrUpdate(pid, fresh, (_, known) => IsSameProcess(known, imagePath, startUtc, ProcessNative.GetStartTime(pid)) ? known : fresh);
+        if (!ReferenceEquals(rec, fresh) && parentPid > 0)
+        {
+            rec.ParentPid = parentPid; // inconnu quand la fiche a été ouverte en route
+        }
+
         if (Path.GetFileName(imagePath).Equals("lsass.exe", StringComparison.OrdinalIgnoreCase) &&
             imagePath.StartsWith(_windowsDir, StringComparison.OrdinalIgnoreCase))
         {
@@ -120,6 +129,16 @@ public sealed class ProcessTracker
 
         return rec;
     }
+
+    /// <summary>
+    /// Même programme, ou numéro repris par un autre ? Windows ne donne jamais deux fois le même numéro et la même heure de départ.
+    /// <paramref name="kernelStartUtc"/> : heure de départ lue dans Windows, null si le programme est déjà terminé.
+    /// </summary>
+    internal static bool IsSameProcess(ProcessRecord known, string imagePath, DateTime announcedUtc, DateTime? kernelStartUtc) =>
+        known.EndUtc is null && known.ImagePath.Equals(imagePath, StringComparison.OrdinalIgnoreCase) &&
+        (kernelStartUtc is { } started
+            ? (known.StartUtc - started).Duration() < TimeSpan.FromSeconds(2)
+            : (known.StartUtc - announcedUtc).Duration() < TimeSpan.FromSeconds(10));
 
     public void OnStop(int pid)
     {
@@ -181,8 +200,7 @@ public sealed class ProcessTracker
             ImagePath = path,
             StartUtc = ProcessNative.GetStartTime(pid) ?? DateTime.UtcNow
         };
-        _processes[pid] = rec;
-        return rec;
+        return _processes.GetOrAdd(pid, rec); // le lancement a pu être annoncé entre-temps : sa fiche l'emporte
     }
 
     public TrustInfo GetTrust(ProcessRecord rec)
