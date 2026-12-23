@@ -41,6 +41,9 @@ public partial class MainWindow : Window
             WindowFrame.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
         };
         SourceInitialized += (_, _) => ApplyWindowsEffects();
+        _sleep.Tick += (_, _) => Sleep();
+        IsVisibleChanged += (_, _) => Doze();
+        StateChanged += (_, _) => Doze();
         ThemeManager.ThemeChanging += KeepOldTheme;
         ThemeManager.ThemeChanged += OnThemeChanged;
         Closed += (_, _) =>
@@ -48,6 +51,51 @@ public partial class MainWindow : Window
             ThemeManager.ThemeChanging -= KeepOldTheme;
             ThemeManager.ThemeChanged -= OnThemeChanged;
         };
+    }
+
+    // ------------------------------------------------------------------ Fenêtre rangée : la citadelle n'est plus gardée en mémoire
+
+    private readonly System.Windows.Threading.DispatcherTimer _sleep = new() { Interval = TimeSpan.FromMinutes(1) };
+    private bool _asleep;
+
+    /// <summary>Temps passé rangée (ou réduite) avant de lâcher les images de l'accueil.</summary>
+    internal TimeSpan SleepAfter { set => _sleep.Interval = value; }
+
+    private void Doze()
+    {
+        _sleep.Stop();
+        if (IsVisible && WindowState != WindowState.Minimized)
+        {
+            Wake();
+        }
+        else if (!_asleep)
+        {
+            _sleep.Start();
+        }
+    }
+
+    /// <summary>Seul l'accueil s'endort : ses images sont lourdes, et il se reconstruit à l'identique, bastion ouvert compris.</summary>
+    private void Sleep()
+    {
+        _sleep.Stop();
+        if ((DataContext as MainViewModel)?.CurrentPageKey != "dashboard")
+        {
+            return;
+        }
+
+        _asleep = true;
+        System.Windows.Data.BindingOperations.ClearBinding(PageHost, System.Windows.Controls.ContentControl.ContentProperty);
+        PageHost.Content = null;
+        WindowMemory.Settle();
+    }
+
+    private void Wake()
+    {
+        if (_asleep)
+        {
+            _asleep = false;
+            PageHost.SetBinding(System.Windows.Controls.ContentControl.ContentProperty, new System.Windows.Data.Binding(nameof(MainViewModel.CurrentPage)));
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -151,8 +199,16 @@ public partial class MainWindow : Window
         base.OnClosing(e);
     }
 
+    /// <summary>Pour l'outil de mesure : rouvre la fenêtre là où elle est (hors de l'écran), sans prendre la main.</summary>
+    internal void ShowForMeasure()
+    {
+        Wake();
+        Show();
+    }
+
     public void ShowAndActivate()
     {
+        Wake();
         Show();
         if (WindowState == WindowState.Minimized)
         {

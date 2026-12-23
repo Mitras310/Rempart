@@ -535,7 +535,7 @@ public static class YaraParser
                         throw new YaraSkipException("modificateur xor/base64 combiné");
                     }
 
-                    str = new YaraString { Id = id, IsHex = true };
+                    str = new YaraString(id) { IsHex = true };
                     foreach (byte[] form in EncodedForms(text, ascii || !wide, wide, encoding))
                     {
                         if (form.Length < 3)
@@ -550,7 +550,7 @@ public static class YaraParser
                 }
                 else
                 {
-                    str = new YaraString { Id = id, Text = text, Ascii = ascii || !wide, Wide = wide, NoCase = nocase, Fullword = fullword };
+                    str = new YaraString(id) { Text = text, Ascii = ascii || !wide, Wide = wide, NoCase = nocase, Fullword = fullword };
                 }
             }
             else if (kind == '{')
@@ -558,7 +558,7 @@ public static class YaraParser
                 c.Pos++;
                 string hex = c.Until('}');
                 ReadModifiers(c, ref ascii, ref wide, ref nocase, ref fullword, null);
-                str = new YaraString { Id = id, IsHex = true };
+                str = new YaraString(id) { IsHex = true };
                 foreach (var variant in ParseHex(hex))
                 {
                     str.HexVariants.Add(variant);
@@ -569,10 +569,10 @@ public static class YaraParser
                 var (pattern, flagNoCase, flagDotAll) = c.RegexLiteral();
                 ReadModifiers(c, ref ascii, ref wide, ref nocase, ref fullword, null);
                 var compiled = YaraRegex.Compile(pattern, flagNoCase || nocase, flagDotAll) ?? throw new YaraSkipException("expression régulière sans atome");
-                str = new YaraString
+                str = new YaraString(id, compiled.Atoms)
                 {
-                    Id = id, Ascii = ascii || !wide, Wide = wide, NoCase = flagNoCase || nocase, Fullword = fullword, Regex = compiled.Regex,
-                    RegexAtoms = compiled.Atoms, RegexMaxLength = compiled.MaxLength
+                    Ascii = ascii || !wide, Wide = wide, NoCase = flagNoCase || nocase, Fullword = fullword, Regex = compiled.Regex,
+                    RegexMaxLength = compiled.MaxLength
                 };
             }
             else

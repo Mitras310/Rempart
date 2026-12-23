@@ -19,7 +19,7 @@ internal sealed class EmberPe
     private const int MaxSymbolExports = 0x2000;
     private const int MaxRepeatedSymbol = 120;
 
-    public readonly byte[] Data;
+    public readonly ReadOnlyMemory<byte> Data;
 
     // En-tête DOS : les 17 membres retenus par thrember, dans son ordre.
     public readonly uint[] DosMembers = new uint[17];
@@ -86,10 +86,10 @@ internal sealed class EmberPe
     private Section? _lastUsed;
     private uint _totalImportSymbols;
 
-    private EmberPe(byte[] data) => Data = data;
+    private EmberPe(ReadOnlyMemory<byte> data) => Data = data;
 
     /// <summary>Lit le fichier comme pefile.PE(data=...) ; null quand pefile (via thrember) le refuserait.</summary>
-    public static EmberPe? TryParse(byte[] data)
+    public static EmberPe? TryParse(ReadOnlyMemory<byte> data)
     {
         try
         {
@@ -107,7 +107,7 @@ internal sealed class EmberPe
 
     private void Parse()
     {
-        byte[] d = Data;
+        ReadOnlySpan<byte> d = Data.Span;
         if (d.Length < 64)
         {
             throw new NotPeException();
@@ -173,7 +173,7 @@ internal sealed class EmberPe
         }
 
         byte[] oh = new byte[0x200];
-        Array.Copy(d, opt, oh, 0, available);
+        d.Slice(checked((int)opt), (int)available).CopyTo(oh);
         Magic = U16(oh, 0);
         if (Magic == 0x20B)
         {
@@ -244,7 +244,7 @@ internal sealed class EmberPe
             else if (d.Length - offset > 0)
             {
                 byte[] tmp = new byte[8];
-                Array.Copy(d, offset, tmp, 0, d.Length - offset);
+                d[checked((int)offset)..].CopyTo(tmp);
                 va = U32(tmp, 0);
                 size = U32(tmp, 4);
             }
@@ -282,7 +282,7 @@ internal sealed class EmberPe
 
     private long ParseSections(long offset)
     {
-        byte[] d = Data;
+        ReadOnlySpan<byte> d = Data.Span;
         var list = new List<Section>();
         for (int i = 0; i < NumberOfSections; i++)
         {
@@ -421,12 +421,12 @@ internal sealed class EmberPe
         {
             if (rva < _headerLength)
             {
-                return PySlice(Data, _headerLength, rva, rva + length);
+                return PySlice(Data.Span, _headerLength, rva, rva + length);
             }
 
             if (rva < Data.Length)
             {
-                return PySlice(Data, Data.Length, rva, rva + length);
+                return PySlice(Data.Span, Data.Length, rva, rva + length);
             }
 
             throw new PeFormatException();
@@ -439,13 +439,13 @@ internal sealed class EmberPe
     public byte[] GetStringAtRva(long rva, int maxLength)
     {
         Section? s = GetSectionByRva(rva);
-        ReadOnlySpan<byte> raw = s is null ? PySlice(Data, Data.Length, rva, rva + maxLength) : s.GetData(rva, maxLength);
+        ReadOnlySpan<byte> raw = s is null ? PySlice(Data.Span, Data.Length, rva, rva + maxLength) : s.GetData(rva, maxLength);
         int end = raw.IndexOf((byte)0);
         return (end >= 0 ? raw[..end] : raw).ToArray();
     }
 
     /// <summary>Tranche façon Python (indices négatifs comptés depuis la fin, bornes rognées).</summary>
-    public static ReadOnlySpan<byte> PySlice(byte[] data, int length, long start, long end)
+    public static ReadOnlySpan<byte> PySlice(ReadOnlySpan<byte> data, int length, long start, long end)
     {
         length = Math.Min(length, data.Length);
         if (start < 0)
@@ -466,7 +466,7 @@ internal sealed class EmberPe
             end = length;
         }
 
-        return end <= start ? [] : data.AsSpan((int)start, (int)(end - start));
+        return end <= start ? [] : data.Slice((int)start, (int)(end - start));
     }
 
     // ------------------------------------------------------------------ répertoires de données (pefile.parse_data_directories)
@@ -560,7 +560,7 @@ internal sealed class EmberPe
             {
                 long sizeOfData = BinaryPrimitives.ReadUInt32LittleEndian(entry[16..]);
                 long pointer = BinaryPrimitives.ReadUInt32LittleEndian(entry[24..]);
-                if (PySlice(Data, Data.Length, pointer, pointer + sizeOfData).Length < 4)
+                if (PySlice(Data.Span, Data.Length, pointer, pointer + sizeOfData).Length < 4)
                 {
                     throw new NotPeException();
                 }
@@ -1218,9 +1218,9 @@ internal sealed class EmberPe
     private void ParseRichHeader()
     {
         const uint rich = 0x68636952;
-        byte[] d = Data;
+        ReadOnlySpan<byte> d = Data.Span;
         int searchEnd = Math.Min(OptionalHeaderOffset, d.Length);
-        int richIndex = searchEnd - 0x80 >= 4 ? d.AsSpan(0x80, searchEnd - 0x80).IndexOf("Rich"u8) : -1;
+        int richIndex = searchEnd - 0x80 >= 4 ? d.Slice(0x80, searchEnd - 0x80).IndexOf("Rich"u8) : -1;
         if (richIndex < 0)
         {
             return;
@@ -1320,11 +1320,11 @@ internal sealed class EmberPe
 
     // ------------------------------------------------------------------ types
 
-    internal static ushort U16(byte[] d, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan(offset));
+    internal static ushort U16(ReadOnlySpan<byte> d, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(d[offset..]);
 
-    internal static uint U32(byte[] d, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(offset));
+    internal static uint U32(ReadOnlySpan<byte> d, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(d[offset..]);
 
-    private static ulong U64(byte[] d, int offset) => BinaryPrimitives.ReadUInt64LittleEndian(d.AsSpan(offset));
+    private static ulong U64(ReadOnlySpan<byte> d, int offset) => BinaryPrimitives.ReadUInt64LittleEndian(d[offset..]);
 
     internal sealed class Section(EmberPe pe)
     {
@@ -1382,7 +1382,7 @@ internal sealed class EmberPe
                 end = cap;
             }
 
-            return PySlice(pe.Data, pe.Data.Length, offset, end);
+            return PySlice(pe.Data.Span, pe.Data.Length, offset, end);
         }
     }
 

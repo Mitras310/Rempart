@@ -1,5 +1,4 @@
-﻿using System.Buffers;
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -335,12 +334,12 @@ public sealed class ScanEngine
             bool tooBig = fi.Length > options.MaxFileSizeBytes;
             var state = Rules.NewState();
             fs.Position = 0;
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(1 << 20);
+            byte[] buffer = ScanBuffers.Rent(1 << 20);
             var yara = Yara;
             var immune = _immune;
             var immuneSession = immune.Begin();
             int yaraCapacity = yara.RuleCount > 0 || immune.NeedsContent ? (int)Math.Min(fi.Length, YaraMaxBytes) : 0;
-            yaraBuffer = yaraCapacity > 0 ? ArrayPool<byte>.Shared.Rent(yaraCapacity) : null;
+            yaraBuffer = yaraCapacity > 0 ? ScanBuffers.Rent(yaraCapacity) : null;
             int yaraFilled = 0;
             void KeepForYara(int count)
             {
@@ -391,7 +390,7 @@ public sealed class ScanEngine
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                ScanBuffers.Return(buffer);
             }
 
             if (result.Sha256 is not null && Exclusions.IsHashExcluded(result.Sha256))
@@ -530,24 +529,38 @@ public sealed class ScanEngine
                 YaraCanChangeVerdict(trust, location, options))
             {
                 ct.ThrowIfCancellationRequested();
-                byte[] whole;
-                if (yaraBuffer is not null && yaraFilled == fs.Length)
+                byte[]? extra = null;
+                try
                 {
-                    whole = yaraBuffer.AsSpan(0, yaraFilled).ToArray();
-                }
-                else
-                {
-                    fs.Position = 0;
-                    whole = new byte[fs.Length];
-                    fs.ReadExactly(whole);
-                }
-
-                if (brain.Evaluate(whole) is { } opinion)
-                {
-                    result.BrainProbability = opinion.Probability;
-                    if (brain.ToFinding(opinion) is { } finding)
+                    // Fichier déjà lu en entier : le modèle l'étudie là où il est, sans copie.
+                    ReadOnlyMemory<byte> whole;
+                    if (yaraBuffer is not null && yaraFilled == fs.Length)
                     {
-                        findings.Add(finding);
+                        whole = yaraBuffer.AsMemory(0, yaraFilled);
+                    }
+                    else
+                    {
+                        fs.Position = 0;
+                        int length = checked((int)fs.Length);
+                        extra = ScanBuffers.Rent(length);
+                        fs.ReadExactly(extra, 0, length);
+                        whole = extra.AsMemory(0, length);
+                    }
+
+                    if (brain.Evaluate(whole) is { } opinion)
+                    {
+                        result.BrainProbability = opinion.Probability;
+                        if (brain.ToFinding(opinion) is { } finding)
+                        {
+                            findings.Add(finding);
+                        }
+                    }
+                }
+                finally
+                {
+                    if (extra is not null)
+                    {
+                        ScanBuffers.Return(extra);
                     }
                 }
             }
@@ -621,7 +634,7 @@ public sealed class ScanEngine
         {
             if (yaraBuffer is not null)
             {
-                ArrayPool<byte>.Shared.Return(yaraBuffer);
+                ScanBuffers.Return(yaraBuffer);
             }
         }
 

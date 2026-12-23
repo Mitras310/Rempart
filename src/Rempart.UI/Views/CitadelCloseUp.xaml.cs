@@ -136,6 +136,8 @@ public partial class CitadelCloseUp : UserControl
         {
             image.Source = null;
         }
+
+        Services.WindowMemory.Settle();
     }
 
     private void OnHomeChanged(object? sender, PropertyChangedEventArgs e)

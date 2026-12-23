@@ -194,6 +194,35 @@ internal static class HardeningTests
         truth("Mémoire : second rangement au calme", MemoryTrim.ShouldConfirm(640 * mb, 380 * mb, TimeSpan.FromMinutes(3), false) && !MemoryTrim.ShouldConfirm(640 * mb, 380 * mb, TimeSpan.FromMinutes(1), false) &&
             !MemoryTrim.ShouldConfirm(640 * mb, 380 * mb, TimeSpan.FromHours(1), true) && !MemoryTrim.ShouldConfirm(440 * mb, 380 * mb, TimeSpan.FromHours(1), false), "une seule fois, et seulement si la mémoire est restée haute");
 
+        truth("Mémoire : rangée dès que les analyses s'arrêtent", MemoryTrim.ShouldTrimQuiet(200 * mb, 110 * mb, TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(10)) &&
+            !MemoryTrim.ShouldTrimQuiet(200 * mb, 110 * mb, TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(2)) && !MemoryTrim.ShouldTrimQuiet(200 * mb, 110 * mb, TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(5)) &&
+            !MemoryTrim.ShouldTrimQuiet(150 * mb, 110 * mb, TimeSpan.FromHours(1), TimeSpan.FromHours(1)), "jamais pendant une analyse, jamais pour peu de chose");
+        truth("Mémoire : réglage économe actif", GC.GetConfigurationVariables().TryGetValue("GCConserveMem", out object? economy) && Convert.ToInt64(economy) == 7, "System.GC.ConserveMemory");
+
+        // Tampons d'analyse (23/12) : une réserve commune et plafonnée, au lieu d'un jeu complet par fil.
+        ScanBuffers.ReleaseIdle(TimeSpan.Zero);
+        byte[][] rented = Enumerable.Range(0, 6).Select(_ => ScanBuffers.Rent((9 << 20) + 1)).ToArray();
+        bool distinct = rented.Distinct().Count() == 6 && rented.All(b => b.Length == 16 << 20);
+        Array.ForEach(rented, ScanBuffers.Return);
+        bool capped = ScanBuffers.Kept is > 0 and <= ScanBuffers.MaxKept;
+        bool reused = rented.Contains(ScanBuffers.Rent(16 << 20));
+        byte[] huge = ScanBuffers.Rent((40 << 20) + 5), small = ScanBuffers.Rent(1000);
+        ScanBuffers.Return(huge);
+        ScanBuffers.Return(small);
+        bool exact = huge.Length == (40 << 20) + 5 && small.Length >= 1000;
+        ScanBuffers.ReleaseIdle(TimeSpan.Zero);
+        truth("Mémoire : tampons d'analyse partagés, plafonnés, puis rendus", distinct && capped && reused && exact && ScanBuffers.Kept == 0, $"{ScanBuffers.MaxKept / mb} Mo au plus");
+
+        // Expression des règles oubliée puis préparée de nouveau : même réponse.
+        var pattern = new Rempart.Core.Engine.Yara.YaraPattern("essai[0-9]{2,4}-(ab|cd)+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        var firstUse = pattern.Get();
+        string answer = firstUse.Match("xx essai123-abcd yy").Value;
+        bool keptWhileUsed = Rempart.Core.Engine.Yara.YaraPattern.ReleaseIdle(TimeSpan.FromMinutes(5)) >= 0 && ReferenceEquals(pattern.Get(), firstUse);
+        Thread.Sleep(20);
+        bool forgotten = Rempart.Core.Engine.Yara.YaraPattern.ReleaseIdle(TimeSpan.Zero) > 0 && !pattern.Ready;
+        truth("Mémoire : expression inutilisée oubliée, même réponse ensuite", answer == "essai123-abcd" && keptWhileUsed && forgotten && pattern.Get().Match("xx essai123-abcd yy").Value == answer &&
+            firstUse.Match("xx essai123-abcd yy").Value == answer, answer);
+
         // Chemin vers un autre ordinateur (19/12) : jugé sur son adresse, jamais contacté. Demander si « \\serveur\x.exe » existe
         // suffit pour que Windows s'y connecte et lui présente l'identité de ce PC. (203.0.113.0/24 : adresses réservées aux essais.)
         truth("Autre ordinateur : adresses réseau reconnues", new[] { @"\\203.0.113.99\x\a.exe", "//serveur/x/a.exe", @"\\serveur@SSL\DavWWWRoot\a.exe", @"\\?\UNC\serveur\x\a.exe",

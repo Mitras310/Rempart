@@ -36,7 +36,7 @@ public static class CliTools
     /// <summary>--sensitivity standard|high|maximum : seuils utilisés par --scan.</summary>
     public static Sensitivity Sensitivity { get; set; } = Sensitivity.Standard;
 
-    private static List<string> SignatureDirectories()
+    internal static List<string> SignatureDirectories()
     {
         var dirs = new List<string>();
         if (!string.IsNullOrEmpty(ExtraSignatureDirectory))

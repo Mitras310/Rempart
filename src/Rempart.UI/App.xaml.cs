@@ -96,6 +96,7 @@ public partial class App : Application
         }
 
         _vm.Start();
+        Rempart.Core.Util.MemoryTrim.Watch();
     }
 
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

@@ -105,7 +105,7 @@ public sealed class ProgramBrain
     /// Avis sur un fichier complet. <c>null</c> : cerveau absent, fichier hors limites ou non reconnu comme programme
     /// Windows par l'extracteur (le modèle n'a appris que des programmes : il ne juge rien d'autre).
     /// </summary>
-    public BrainVerdict? Evaluate(byte[] data, bool explain = true)
+    public BrainVerdict? Evaluate(ReadOnlyMemory<byte> data, bool explain = true)
     {
         if (_model is null || data.Length < 97 || data.Length > _settings.MaxBytes)
         {

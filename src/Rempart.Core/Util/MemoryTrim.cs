@@ -33,7 +33,18 @@ public static class MemoryTrim
     private static int _busy;
 
     /// <summary>Après un gros chargement (bases de règles). Le programme s'arrête une fraction de seconde.</summary>
-    public static void AfterLoading() => Release();
+    public static void AfterLoading()
+    {
+        LetGo(TimeSpan.Zero, TimeSpan.Zero);
+        Release();
+    }
+
+    /// <summary>Ce qui ne sert plus est d'abord lâché, sinon le rangement le prendrait pour de la mémoire utile.</summary>
+    private static void LetGo(TimeSpan patterns, TimeSpan buffers)
+    {
+        Engine.Yara.YaraPattern.ReleaseIdle(patterns);
+        ScanBuffers.ReleaseIdle(buffers);
+    }
 
     /// <summary>
     /// Surveille la mémoire de ce programme pendant toute sa vie. <paramref name="log"/> : reçoit une phrase quand au moins 500 Mo
@@ -65,6 +76,12 @@ public static class MemoryTrim
     public static bool ShouldConfirm(long now, long lowest, TimeSpan sinceLast, bool confirmed) =>
         !confirmed && sinceLast >= TimeSpan.FromMinutes(3) && lowest != long.MaxValue && now > lowest + Math.Max(lowest / 4, 100 * Megabyte);
 
+    /// <summary>
+    /// Plus aucune analyse en cours : la pause d'un rangement ne retarde rien, donc 60 Mo de trop suffisent, une fois par minute au plus.
+    /// </summary>
+    public static bool ShouldTrimQuiet(long now, long useful, TimeSpan sinceLast, TimeSpan quiet) =>
+        quiet >= TimeSpan.FromSeconds(10) && sinceLast >= TimeSpan.FromMinutes(1) && now - useful > 60 * Megabyte;
+
     private static void Check(Action<string>? log)
     {
         if (Interlocked.Exchange(ref _busy, 1) != 0)
@@ -74,9 +91,11 @@ public static class MemoryTrim
 
         try
         {
+            LetGo(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(10));
             long before = Occupied();
             var sinceLast = TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastTick));
-            bool trim = ShouldTrim(before, Interlocked.Read(ref _useful), sinceLast, ReserveMB);
+            bool trim = ShouldTrim(before, Interlocked.Read(ref _useful), sinceLast, ReserveMB) ||
+                        ShouldTrimQuiet(before, Interlocked.Read(ref _useful), sinceLast, ScanBuffers.Quiet);
             if (!trim && !ShouldConfirm(before, _lowest, sinceLast, _confirmed))
             {
                 return;

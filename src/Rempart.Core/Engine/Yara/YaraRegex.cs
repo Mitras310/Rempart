@@ -5,13 +5,18 @@ namespace Rempart.Core.Engine.Yara;
 
 /// <summary>
 /// Expression préparée à sa première utilisation seulement. Une expression prête occupe beaucoup de mémoire, la base en compte
-/// des milliers, et la plupart ne servent jamais : leur atome n'apparaît dans aucun fichier du PC.
+/// des centaines, et la plupart ne servent jamais : leur atome n'apparaît dans aucun fichier du PC. Une fois prête, elle pèse en
+/// moyenne 1 Mo (mesuré le 23/12) : celles qui ne servent plus sont oubliées, puis préparées de nouveau au besoin (2 ms).
 /// </summary>
 public sealed class YaraPattern
 {
     private readonly string _pattern;
     private readonly RegexOptions _options;
     private Regex? _regex;
+    private long _lastUse;
+
+    // Expressions prêtes en ce moment, pour retrouver celles qui ne servent plus.
+    private static readonly HashSet<YaraPattern> InUse = new();
 
     public YaraPattern(string pattern, RegexOptions options)
     {
@@ -21,8 +26,61 @@ public sealed class YaraPattern
 
     public bool Ready => _regex is not null;
 
+    /// <summary>Écriture et options, pour les mesures.</summary>
+    public (string Pattern, RegexOptions Options) Source => (_pattern, _options);
+
+    /// <summary>Nombre d'expressions prêtes en ce moment.</summary>
+    public static int ReadyCount
+    {
+        get
+        {
+            lock (InUse)
+            {
+                return InUse.Count;
+            }
+        }
+    }
+
     // Deux analyses simultanées peuvent la préparer chacune : le résultat est le même, une seule est gardée.
-    public Regex Get() => _regex ??= Build();
+    public Regex Get()
+    {
+        Volatile.Write(ref _lastUse, Environment.TickCount64);
+        if (Volatile.Read(ref _regex) is { } ready)
+        {
+            return ready;
+        }
+
+        var built = Build();
+        lock (InUse)
+        {
+            _regex = built;
+            InUse.Add(this);
+        }
+
+        return built;
+    }
+
+    /// <summary>
+    /// Oublie les expressions qui n'ont pas servi depuis <paramref name="idle"/>. Sans effet sur les analyses en cours (elles tiennent la
+    /// leur) ni sur la détection : l'expression est préparée de nouveau la prochaine fois. Retourne le nombre d'expressions oubliées.
+    /// </summary>
+    public static int ReleaseIdle(TimeSpan idle)
+    {
+        long before = Environment.TickCount64 - (long)idle.TotalMilliseconds;
+        lock (InUse)
+        {
+            return InUse.RemoveWhere(p =>
+            {
+                if (Volatile.Read(ref p._lastUse) > before)
+                {
+                    return false;
+                }
+
+                Volatile.Write(ref p._regex, null);
+                return true;
+            });
+        }
+    }
 
     private Regex Build()
     {

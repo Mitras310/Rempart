@@ -178,6 +178,21 @@ if (ArgValue("--endurance") is { } enduranceFiles)
         int.TryParse(ArgValue("--only"), out int only) ? only : null);
 }
 
+if (ArgValue("--yara-digest") is { } digest)
+{
+    return YaraDigest.Run(digest);
+}
+
+if (args.Contains("--regex-weight"))
+{
+    return MemoryTools.RegexWeight(int.TryParse(ArgValue("--limit"), out int expressions) ? expressions : 300);
+}
+
+if (ArgValue("--memory-profile") is { } profiled)
+{
+    return MemoryTools.Profile(profiled, int.TryParse(ArgValue("--seconds"), out int profiling) ? profiling : 20, int.TryParse(ArgValue("--limit"), out int lanes) ? lanes : 10);
+}
+
 if (ArgValue("--endurance-memory") is { } weighed)
 {
     return EnduranceTools.Memory(weighed, int.TryParse(ArgValue("--seconds"), out int weighing) ? weighing : 40);
@@ -200,6 +215,15 @@ if (args.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)))
 }
 
 // ------------------------------------------------------------------ Service de protection
+// Option mal écrite ou absente de cette version : on s'arrête là. Démarrer une seconde protection à côté de celle du PC par erreur
+// lui ferait redéposer ses leurres et surveiller tout le PC (arrivé le 23/12).
+if (!Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService() &&
+    args.FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal) && !a.Equals("--safe-dev", StringComparison.OrdinalIgnoreCase)) is { } unknown)
+{
+    Console.Error.WriteLine($"Option inconnue ou incomplète : {unknown}. Rien n'a été lancé.");
+    return 2;
+}
+
 RempartPaths.EnsureCreated();
 ProtectionEngine.DisableCanaries = args.Any(a => a.Equals("--safe-dev", StringComparison.OrdinalIgnoreCase));
 

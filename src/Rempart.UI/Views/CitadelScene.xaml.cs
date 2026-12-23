@@ -256,6 +256,7 @@ public partial class CitadelScene : UserControl
         Back.Source = Front.Source;
         Front.Source = picture;
         Front.Opacity = 1;
+        WindowMemory.Settle();
         if (MainWindow.DisableAnimations || (sameScene && !first))
         {
             Back.Source = null;

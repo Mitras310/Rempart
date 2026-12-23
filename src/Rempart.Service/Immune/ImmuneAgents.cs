@@ -1,5 +1,4 @@
-﻿using System.Buffers;
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -250,7 +249,7 @@ internal static class ImmuneAgents
         ct.ThrowIfCancellationRequested();
         long expected = Math.Clamp(total / 64, 4_000_000, 96_000_000);
         var bloom = new BloomFilter(expected, 0.01);
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(1 << 20);
+        byte[] buffer = ScanBuffers.Rent(1 << 20);
         long done = 0;
         int count = 0;
         try
@@ -296,7 +295,7 @@ internal static class ImmuneAgents
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            ScanBuffers.Return(buffer);
         }
 
         report.Progress(0.96, "Vérification des signatures existantes");
@@ -448,7 +447,7 @@ internal static class ImmuneAgents
         IEnumerable<string> candidates = job.Paths is { Count: > 0 }
             ? job.Paths
             : Walk(HuntRoots(job.Scope), () => ct.IsCancellationRequested);
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(1 << 20);
+        byte[] buffer = ScanBuffers.Rent(1 << 20);
         byte[]? content = matcher.NeedsContent ? new byte[16 * 1024 * 1024] : null;
         try
         {
@@ -539,7 +538,7 @@ internal static class ImmuneAgents
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            ScanBuffers.Return(buffer);
         }
 
         result.Seconds = Math.Round(sw.Elapsed.TotalSeconds, 1);

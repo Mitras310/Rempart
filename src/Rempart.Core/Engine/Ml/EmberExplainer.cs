@@ -40,7 +40,7 @@ public static class EmberExplainer
     /// Raisons les plus lourdes du score, triées. <paramref name="towardMalicious"/> : raisons qui font monter le score
     /// (sinon celles qui le font baisser). Seules les notions pesant au moins <paramref name="minWeight"/> sont gardées.
     /// </summary>
-    public static List<BrainReason> Explain(byte[] data, float[] vector, ReadOnlySpan<double> contributions, int max = 4,
+    public static List<BrainReason> Explain(ReadOnlyMemory<byte> data, float[] vector, ReadOnlySpan<double> contributions, int max = 4,
         double minWeight = 0.1, bool towardMalicious = true)
     {
         var sums = new Dictionary<string, double>(StringComparer.Ordinal);

@@ -35,16 +35,16 @@ public static class EmberFeatures
     public static string? LastSignatureError => EmberAuthenticode.LastError;
 
     /// <summary>Calcule le vecteur d'un fichier (contenu complet en mémoire, au moins un octet).</summary>
-    public static float[] Extract(byte[] data)
+    public static float[] Extract(ReadOnlyMemory<byte> content)
     {
-        ArgumentNullException.ThrowIfNull(data);
+        ReadOnlySpan<byte> data = content.Span;
         if (data.Length == 0)
         {
-            throw new ArgumentException("Fichier vide.", nameof(data));
+            throw new ArgumentException("Fichier vide.", nameof(content));
         }
 
         var v = new float[Dim];
-        EmberPe? pe = EmberPe.TryParse(data);
+        EmberPe? pe = EmberPe.TryParse(content);
         General(data, pe is not null, v.AsSpan(0, 7));
         ByteHistogram(data, v.AsSpan(7, 256));
         ByteEntropyHistogram(data, v.AsSpan(263, 256));
@@ -57,7 +57,7 @@ public static class EmberFeatures
             Exports(pe, v.AsSpan(2276, 129));
             DataDirectories(pe, v.AsSpan(2405, 34));
             RichHeader(pe, v.AsSpan(2439, 33));
-            EmberAuthenticode.Compute(data, pe.TimeDateStamp, v.AsSpan(2472, 8));
+            EmberAuthenticode.Compute(content, pe.TimeDateStamp, v.AsSpan(2472, 8));
         }
 
         return v;
@@ -65,7 +65,7 @@ public static class EmberFeatures
 
     // ------------------------------------------------------------------ groupes sans en-tête PE
 
-    private static void General(byte[] data, bool isPe, Span<float> o)
+    private static void General(ReadOnlySpan<byte> data, bool isPe, Span<float> o)
     {
         o[0] = data.Length;
         o[1] = (float)PyEntropy(data);
@@ -76,7 +76,7 @@ public static class EmberFeatures
         }
     }
 
-    private static void ByteHistogram(byte[] data, Span<float> o)
+    private static void ByteHistogram(ReadOnlySpan<byte> data, Span<float> o)
     {
         Span<long> counts = stackalloc long[256];
         foreach (byte b in data)
@@ -87,7 +87,7 @@ public static class EmberFeatures
         NormalizeF32(counts, o);
     }
 
-    private static void ByteEntropyHistogram(byte[] data, Span<float> o)
+    private static void ByteEntropyHistogram(ReadOnlySpan<byte> data, Span<float> o)
     {
         const int window = 2048, step = 1024;
         Span<long> output = stackalloc long[256];
@@ -100,7 +100,7 @@ public static class EmberFeatures
         {
             for (int pos = 0; pos <= data.Length - window; pos += step)
             {
-                EntropyBin(data.AsSpan(pos, window), c, window, output);
+                EntropyBin(data.Slice(pos, window), c, window, output);
             }
         }
 
@@ -255,7 +255,7 @@ public static class EmberFeatures
         Ci("win{~}dow"),                                  // window
     ];
 
-    private static void Strings(byte[] data, Span<float> o)
+    private static void Strings(ReadOnlySpan<byte> data, Span<float> o)
     {
         Span<long> c = stackalloc long[96];
         Span<long> matches = stackalloc long[Tests.Length];
@@ -283,7 +283,7 @@ public static class EmberFeatures
 
             numStrings++;
             totalLength += length;
-            ReadOnlySpan<byte> run = data.AsSpan(start, length);
+            ReadOnlySpan<byte> run = data.Slice(start, length);
             foreach (byte b in run)
             {
                 c[b - 0x20]++;
@@ -441,7 +441,7 @@ public static class EmberFeatures
         return Utf8DropInvalid.GetString(raw, start, end - start).ToLowerInvariant();
     }
 
-    private static void Sections(EmberPe pe, byte[] data, Span<float> o)
+    private static void Sections(EmberPe pe, ReadOnlySpan<byte> data, Span<float> o)
     {
         List<EmberPe.Section> sections = pe.Sections;
         string entry = "";
@@ -466,7 +466,7 @@ public static class EmberFeatures
         long overlayStart = pe.OverlayStart();
         if (overlayStart >= 0)
         {
-            ReadOnlySpan<byte> overlay = data.AsSpan((int)overlayStart);
+            ReadOnlySpan<byte> overlay = data[(int)overlayStart..];
             overlaySize = overlay.Length;
             overlayRatio = (double)overlaySize / data.Length;
             overlayEntropy = PyEntropy(overlay);

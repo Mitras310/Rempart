@@ -40,14 +40,12 @@ public sealed class YaraEngine
     private readonly Dictionary<string, int> _ruleIndex;
     private readonly int[] _stringOwner;
     private readonly int _stringCount;
-    private readonly List<Atom> _exactAtoms = new();
-    private readonly List<Atom> _caseAtoms = new();
     private readonly AhoCorasick _automaton;
     private readonly Atom[] _atoms;
     private readonly int[] _ruleWithoutStrings;
     private readonly Dictionary<int, YaraString[]> _shortStrings = new();
 
-    public int RuleCount => _rules.Count(r => !r.IsPrivate);
+    public int RuleCount { get; }
     public int SkippedCount { get; }
     public IReadOnlyDictionary<string, int> SkipReasons { get; }
     public IReadOnlyList<YaraRule> Rules => _rules;
@@ -58,6 +56,8 @@ public sealed class YaraEngine
     {
         // Compilation des atomes ; une règle dont une chaîne n'a pas d'atome exploitable est écartée.
         var accepted = new List<YaraRule>();
+        var exactAtoms = new List<Atom>();
+        var caseAtoms = new List<Atom>();
         var exactPatterns = new List<byte[]>();
         var casePatterns = new List<byte[]>();
         foreach (var rule in candidates)
@@ -97,12 +97,12 @@ public sealed class YaraEngine
                     }
 
                     casePatterns.Add(atomBytes);
-                    _caseAtoms.Add(a);
+                    caseAtoms.Add(a);
                 }
                 else
                 {
                     exactPatterns.Add(atomBytes);
-                    _exactAtoms.Add(a);
+                    exactAtoms.Add(a);
                 }
             }
         }
@@ -130,24 +130,24 @@ public sealed class YaraEngine
             var keep = accepted.SelectMany(r => r.Strings).Select(s => s.GlobalIndex).ToHashSet();
             var exactKeep = new List<(byte[], Atom)>();
             var caseKeep = new List<(byte[], Atom)>();
-            for (int i = 0; i < _exactAtoms.Count; i++)
+            for (int i = 0; i < exactAtoms.Count; i++)
             {
-                if (keep.Contains(_exactAtoms[i].StringIndex))
+                if (keep.Contains(exactAtoms[i].StringIndex))
                 {
-                    exactKeep.Add((exactPatterns[i], _exactAtoms[i]));
+                    exactKeep.Add((exactPatterns[i], exactAtoms[i]));
                 }
             }
 
-            for (int i = 0; i < _caseAtoms.Count; i++)
+            for (int i = 0; i < caseAtoms.Count; i++)
             {
-                if (keep.Contains(_caseAtoms[i].StringIndex))
+                if (keep.Contains(caseAtoms[i].StringIndex))
                 {
-                    caseKeep.Add((casePatterns[i], _caseAtoms[i]));
+                    caseKeep.Add((casePatterns[i], caseAtoms[i]));
                 }
             }
 
-            _exactAtoms = exactKeep.Select(x => x.Item2).ToList();
-            _caseAtoms = caseKeep.Select(x => x.Item2).ToList();
+            exactAtoms = exactKeep.Select(x => x.Item2).ToList();
+            caseAtoms = caseKeep.Select(x => x.Item2).ToList();
             exactPatterns = exactKeep.Select(x => x.Item1).ToList();
             casePatterns = caseKeep.Select(x => x.Item1).ToList();
         }
@@ -183,10 +183,18 @@ public sealed class YaraEngine
         }
 
         combined.AddRange(casePatterns);
-        _atoms = _exactAtoms.Concat(_caseAtoms).ToArray();
+        _atoms = exactAtoms.Concat(caseAtoms).ToArray();
         _automaton = new AhoCorasick(combined);
         SkippedCount = skipped;
         SkipReasons = reasons;
+        RuleCount = _rules.Count(r => !r.IsPrivate);
+
+        var pool = new CompactPool();
+        _rules.TrimExcess();
+        foreach (var r in _rules)
+        {
+            r.Compact(pool);
+        }
     }
 
     private static bool BuildAtoms(YaraString s, List<Atom> atoms)

@@ -38,7 +38,7 @@ internal static class EmberAuthenticode
     [ThreadStatic]
     internal static string? LastError;
 
-    public static void Compute(byte[] data, uint peTimestamp, Span<float> o)
+    public static void Compute(ReadOnlyMemory<byte> data, uint peTimestamp, Span<float> o)
     {
         LastError = null;
         double numCerts = 0, selfSigned = 0, emptyProgramName = 0, noCountersigner = 0, parseError = 0;
@@ -121,16 +121,16 @@ internal static class EmberAuthenticode
 
     // ------------------------------------------------------------------ table des certificats (signify SignedPEFile)
 
-    private static IEnumerable<ReadOnlyMemory<byte>> CertificateEntries(byte[] d)
+    private static IEnumerable<ReadOnlyMemory<byte>> CertificateEntries(ReadOnlyMemory<byte> d)
     {
         long len = d.Length;
-        if (len < 2 || d[0] != (byte)'M' || d[1] != (byte)'Z' || len < 0x40)
+        if (len < 2 || d.Span[0] != (byte)'M' || d.Span[1] != (byte)'Z' || len < 0x40)
         {
             throw new StopReading();
         }
 
-        long pe = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(0x3C));
-        if (pe >= len || pe + 4 > len || BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan((int)pe)) != 0x00004550)
+        long pe = BinaryPrimitives.ReadUInt32LittleEndian(d.Span.Slice(0x3C));
+        if (pe >= len || pe + 4 > len || BinaryPrimitives.ReadUInt32LittleEndian(d.Span.Slice((int)pe)) != 0x00004550)
         {
             throw new StopReading();
         }
@@ -140,14 +140,14 @@ internal static class EmberAuthenticode
             throw new StopReading();
         }
 
-        long optionalSize = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan((int)pe + 20));
+        long optionalSize = BinaryPrimitives.ReadUInt16LittleEndian(d.Span.Slice((int)pe + 20));
         long optionalOffset = pe + 24;
         if (optionalSize + optionalOffset > len || optionalSize < 68)
         {
             throw new StopReading();
         }
 
-        ushort magic = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan((int)optionalOffset));
+        ushort magic = BinaryPrimitives.ReadUInt16LittleEndian(d.Span.Slice((int)optionalOffset));
         long rvaBase, certBase;
         if (magic == 0x10B)
         {
@@ -165,14 +165,14 @@ internal static class EmberAuthenticode
         }
 
         if (optionalOffset + optionalSize < rvaBase + 4
-            || BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan((int)rvaBase)) < 5
+            || BinaryPrimitives.ReadUInt32LittleEndian(d.Span.Slice((int)rvaBase)) < 5
             || optionalOffset + optionalSize < certBase + 8)
         {
             throw new StopReading();
         }
 
-        long address = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan((int)certBase));
-        long size = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan((int)certBase + 4));
+        long address = BinaryPrimitives.ReadUInt32LittleEndian(d.Span.Slice((int)certBase));
+        long size = BinaryPrimitives.ReadUInt32LittleEndian(d.Span.Slice((int)certBase + 4));
         if (size == 0 || address < optionalSize + optionalOffset || address + size > len)
         {
             throw new StopReading();
@@ -186,9 +186,9 @@ internal static class EmberAuthenticode
                 throw new StopReading();
             }
 
-            long length = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan((int)position));
-            ushort revision = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan((int)position + 4));
-            ushort type = BinaryPrimitives.ReadUInt16LittleEndian(d.AsSpan((int)position + 6));
+            long length = BinaryPrimitives.ReadUInt32LittleEndian(d.Span.Slice((int)position));
+            ushort revision = BinaryPrimitives.ReadUInt16LittleEndian(d.Span.Slice((int)position + 4));
+            ushort type = BinaryPrimitives.ReadUInt16LittleEndian(d.Span.Slice((int)position + 6));
             if (length <= 8 || position + length > end)
             {
                 throw new StopReading();
@@ -201,7 +201,7 @@ internal static class EmberAuthenticode
 
             if (type == 2)
             {
-                yield return d.AsMemory((int)position + 8, (int)length - 8);
+                yield return d.Slice((int)position + 8, (int)length - 8);
             }
 
             position += length + (8 - length % 8) % 8;

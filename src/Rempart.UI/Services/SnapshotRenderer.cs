@@ -699,12 +699,7 @@ public static class SnapshotRenderer
                 }
             }
 
-            void Change(Action<Rempart.Core.Models.StatusSnapshot> change)
-            {
-                var status = System.Text.Json.JsonSerializer.Deserialize<Rempart.Core.Models.StatusSnapshot>(System.Text.Json.JsonSerializer.Serialize(vm.Status))!;
-                change(status);
-                vm.ApplyStatus(status);
-            }
+            void Change(Action<Rempart.Core.Models.StatusSnapshot> change) => ChangeStatus(vm, change);
 
             // Jour et nuit, puis la langue, changés pendant une vue rapprochée : la page se reconstruit et y reste.
             var mode = ThemeManager.Mode;
@@ -764,6 +759,16 @@ public static class SnapshotRenderer
             MainWindow.DisableAnimations = false;
             Views.CitadelLife.AlwaysLive = true;
             MeasureFlights(window, directory);
+            Views.CitadelLife.AlwaysLive = false;
+            MainWindow.DisableAnimations = true;
+        }
+
+        // La mémoire de la fenêtre, comme elle vit chez l'utilisateur (REMPART_SNAPSHOT_ONLY=memoire, une quarantaine de secondes).
+        if (Environment.GetEnvironmentVariable("REMPART_SNAPSHOT_ONLY")?.Contains("memoire", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            MainWindow.DisableAnimations = false;
+            Views.CitadelLife.AlwaysLive = true;
+            MeasureMemory(window, vm, directory);
             Views.CitadelLife.AlwaysLive = false;
             MainWindow.DisableAnimations = true;
         }
@@ -848,6 +853,88 @@ public static class SnapshotRenderer
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     private static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+
+    private static void ChangeStatus(MainViewModel vm, Action<Rempart.Core.Models.StatusSnapshot> change)
+    {
+        var status = System.Text.Json.JsonSerializer.Deserialize<Rempart.Core.Models.StatusSnapshot>(System.Text.Json.JsonSerializer.Serialize(vm.Status))!;
+        change(status);
+        vm.ApplyStatus(status);
+    }
+
+    /// <summary>Mémoire à chaque moment : accueil, survol, bastion, pages, fenêtre rangée puis rouverte. « utile » : après un ménage forcé.</summary>
+    private static void MeasureMemory(MainWindow window, MainViewModel vm, string directory)
+    {
+        var report = new List<string>();
+        var me = System.Diagnostics.Process.GetCurrentProcess();
+        void Note(string moment)
+        {
+            me.Refresh();
+            var info = GC.GetGCMemoryInfo(GCKind.Any);
+            report.Add($"{moment,-34} : {me.PrivateMemorySize64 >> 20,4} Mo (affichés dans Windows : {me.WorkingSet64 >> 20} Mo) ; .NET {GC.GetTotalMemory(false) >> 20} Mo d'objets, {info.TotalCommittedBytes >> 20} Mo réservés");
+        }
+
+        Note("au lancement");
+        (window.Width, window.Height) = (1920, 1040); // plein écran courant
+        vm.CurrentPageKey = "dashboard";
+        Live(4000);
+        Note("accueil, 4 s");
+        Live(3000);
+        Note("accueil, 7 s");
+        // Des boucliers changent d'état : la citadelle est recomposée à chaque fois.
+        foreach (string shield in new[] { Rempart.Core.Models.ShieldIds.Ransomware, Rempart.Core.Models.ShieldIds.Script, Rempart.Core.Models.ShieldIds.Ransomware, Rempart.Core.Models.ShieldIds.Script })
+        {
+            ChangeStatus(vm, s =>
+            {
+                var one = s.Shields.First(x => x.Id == shield);
+                one.Enabled = !one.Enabled;
+                one.Status = one.Enabled ? Rempart.Core.Models.ShieldStatus.Active : Rempart.Core.Models.ShieldStatus.Disabled;
+            });
+            Live(1200);
+        }
+
+        Live(4000);
+        Note("après 4 changements, 4 s");
+        var closeUp = Descendants(window).OfType<Views.CitadelCloseUp>().First();
+        closeUp.Open(3);
+        Live(2500);
+        Note("devant la forge");
+        closeUp.Back(all: true);
+        Live(6000);
+        Note("de retour, 6 s");
+        foreach (string page in new[] { "scan", "protection", "activity", "firewall", "threats", "settings", "dashboard" })
+        {
+            vm.CurrentPageKey = page;
+            Live(500);
+        }
+
+        Live(5000);
+        Note("après sept pages, 5 s");
+        window.ReallyClose = false;
+        window.SleepAfter = TimeSpan.FromMilliseconds(500);
+        window.Close();
+        Live(5000);
+        Note("fenêtre rangée, 5 s");
+        window.ShowForMeasure();
+        Live(4000);
+        Note("rouverte, 4 s");
+        Render(window, Path.Combine(directory, "rouverte-accueil.png"));
+        // Rangée devant un bastion : elle doit se rouvrir au même endroit.
+        Descendants(window).OfType<Views.CitadelCloseUp>().First().Open(3);
+        Live(2500);
+        Render(window, Path.Combine(directory, "bastion-avant.png"));
+        window.Close();
+        Live(1500);
+        window.ShowForMeasure();
+        Live(2500);
+        Render(window, Path.Combine(directory, "bastion-rouvert.png"));
+        window.ReallyClose = true;
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Note("après un ménage forcé");
+        report.Add($"Dernier ménage : affichage arrêté {WindowMemory.LastPause.TotalMilliseconds:0.0} ms ; réglage économe : {GC.GetConfigurationVariables().GetValueOrDefault("GCConserveMem")}");
+        File.WriteAllLines(Path.Combine(directory, "memoire.txt"), report);
+    }
 
     private static void MeasureFlights(Window window, string directory)
     {

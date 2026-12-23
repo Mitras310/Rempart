@@ -8,20 +8,60 @@ public sealed class YaraRule
     public string Name { get; init; } = "";
     public string SourceFile { get; init; } = "";
     public bool IsPrivate { get; init; }
-    public Dictionary<string, string> Meta { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Auteur, date, liens, note, description… : lu au chargement seulement, puis oublié (<see cref="Compact"/>).</summary>
+    public Dictionary<string, string> Meta { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<YaraString> Strings { get; } = new();
     public YaraExpr Condition { get; set; } = new ConstExpr(0);
     public int Score { get; set; }
     public string Description { get; set; } = "";
     public ThreatCategory Category { get; set; } = ThreatCategory.Trojan;
     public int Index { get; set; }
-    public HashSet<string> RuleRefs { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> RuleRefs { get; private set; } = new(StringComparer.Ordinal);
+
+    private static readonly Dictionary<string, string> NoMeta = new();
+    private static readonly HashSet<string> NoRefs = new();
+
+    /// <summary>
+    /// Règle prête : oublie ce qui n'a servi qu'à la préparer. Le service et les Sentinelles gardent chacun des milliers de règles :
+    /// ces textes pesaient autant que tout le reste (mesuré le 23/12). Rien de ce qui sert à reconnaître un fichier n'est touché.
+    /// </summary>
+    internal void Compact(CompactPool pool)
+    {
+        Meta = NoMeta;
+        RuleRefs = NoRefs;
+        Strings.TrimExcess();
+        foreach (var s in Strings)
+        {
+            s.Compact(pool);
+        }
+    }
+}
+
+/// <summary>Petits contenus identiques (« $s1 », masques entièrement définis) : gardés en un seul exemplaire.</summary>
+internal sealed class CompactPool
+{
+    private readonly Dictionary<string, string> _ids = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, byte[]> _full = new();
+
+    public string Id(string id) => _ids.TryGetValue(id, out var known) ? known : _ids[id] = id;
+
+    /// <summary>Masque sans joker : le même pour toutes les suites de cette longueur.</summary>
+    public byte[] Mask(byte[] mask)
+    {
+        if (mask.AsSpan().ContainsAnyExcept((byte)0xFF))
+        {
+            return mask;
+        }
+
+        return _full.TryGetValue(mask.Length, out var known) ? known : _full[mask.Length] = mask;
+    }
 }
 
 /// <summary>Chaîne d'une règle : texte (ascii/wide/nocase/fullword) ou hexadécimale (masques, sauts, alternatives).</summary>
 public sealed class YaraString
 {
-    public string Id { get; init; } = "";
+    public string Id { get; private set; } = "";
     public int GlobalIndex { get; set; }
     public bool IsHex { get; init; }
     public byte[] Text { get; init; } = Array.Empty<byte>();
@@ -29,15 +69,41 @@ public sealed class YaraString
     public bool Wide { get; init; }
     public bool NoCase { get; init; }
     public bool Fullword { get; init; }
-    public List<HexVariant> HexVariants { get; } = new();
+    public List<HexVariant> HexVariants { get; private set; } = new();
 
     /// <summary>Chaîne écrite en expression régulière : l'expression compilée et ses atomes (textes fixes obligatoires).</summary>
     public YaraPattern? Regex { get; init; }
-    public List<byte[]> RegexAtoms { get; init; } = new();
+    public List<byte[]> RegexAtoms { get; private set; } = new();
     public int RegexMaxLength { get; init; } = YaraRegex.Span;
 
     /// <summary>Texte de 1 ou 2 octets (« MZ ») : trop court pour l'automate, cherché directement quand sa règle est examinée.</summary>
     public bool Short => !IsHex && Regex is null && Text.Length is > 0 and < 3;
+
+    private static readonly List<HexVariant> NoVariants = new();
+    private static readonly List<byte[]> NoAtoms = new();
+
+    public YaraString()
+    {
+    }
+
+    public YaraString(string id, List<byte[]>? regexAtoms = null)
+    {
+        Id = id;
+        RegexAtoms = regexAtoms ?? RegexAtoms;
+    }
+
+    /// <summary>Les atomes sont prêts : ils portent les suites hexadécimales et les textes dont la recherche a besoin.</summary>
+    internal void Compact(CompactPool pool)
+    {
+        Id = pool.Id(Id);
+        foreach (var variant in HexVariants)
+        {
+            variant.Compact(pool);
+        }
+
+        HexVariants = NoVariants;
+        RegexAtoms = NoAtoms;
+    }
 }
 
 public sealed class HexSegment
@@ -51,7 +117,27 @@ public sealed class HexSegment
 public sealed class HexVariant
 {
     public List<HexSegment> Segments { get; } = new();
-    public List<(int Min, int Max)> Jumps { get; } = new();
+    public List<(int Min, int Max)> Jumps { get; private set; } = new();
+
+    private static readonly List<(int Min, int Max)> NoJumps = new();
+
+    internal void Compact(CompactPool pool)
+    {
+        Segments.TrimExcess();
+        if (Jumps.Count == 0)
+        {
+            Jumps = NoJumps;
+        }
+        else
+        {
+            Jumps.TrimExcess();
+        }
+
+        foreach (var segment in Segments)
+        {
+            segment.Masks = pool.Mask(segment.Masks);
+        }
+    }
 }
 
 /// <summary>Résultats de la recherche des chaînes pour un contenu analysé.</summary>
