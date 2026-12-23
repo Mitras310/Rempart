@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Rempart.NetSim : programme INOFFENSIF qui imite des habitudes réseau (rappel régulier, envoi, balayage, mise à jour…), pour
+    le test du gardien du réseau. Uniquement dans la VM, débranchée, face au faux Internet de Rempart.LabSim.
+    .NET Framework 4.8 : livré avec Windows, le programme ne pèse que quelques Ko.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Rempart.NetSim</RootNamespace>
+    <AssemblyName>Rempart.NetSim</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <AssemblyTitle>Imitation d'habitudes réseau (banc d'essai)</AssemblyTitle>
+    <Description>Programme inoffensif du banc d'essai de Rempart</Description>
+    <DebugType>none</DebugType>
+    <!-- Allure d'un logiciel ordinaire (icône, manifeste) : le test porte sur le réseau, pas sur le contenu du programme. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>$(RempartIcon)</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+  <Target Name="RempartGenerateIcon" BeforeTargets="PrepareForBuild" Condition="!Exists('$(RempartIcon)')">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\make-icon.ps1&quot; -OutFile &quot;$(RempartIcon)&quot;" />
+  </Target>
+
+</Project>

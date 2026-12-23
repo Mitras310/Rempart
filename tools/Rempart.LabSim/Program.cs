@@ -49,7 +49,7 @@ internal static class Program
     }
 
     /// <summary>Assemble une chaîne à l'exécution (ce binaire ne contient aucun motif sensible d'un seul tenant).</summary>
-    private static string S(params string[] parts) => string.Concat(parts);
+    internal static string S(params string[] parts) => string.Concat(parts);
 
     private static int Main(string[] args)
     {
@@ -72,6 +72,12 @@ internal static class Program
             if (args.Length >= 2 && args[0] == "bench")
             {
                 return Bench(args[1]);
+            }
+
+            // Faux Internet et gardien du réseau (VM débranchée) : voir FakeInternet.cs et GuardianLab.cs.
+            if (args.Length >= 1 && GuardianLab.Command(args) is { } done)
+            {
+                return done;
             }
 
             // Labo « vrais virus » (VM isolée) : voir RealSamples.cs et vrais-virus.ps1.
@@ -815,7 +821,7 @@ internal static class Program
 
     // ================================================================== Rapport
 
-    private static string ResultsDirectory()
+    internal static string ResultsDirectory()
     {
         // Série complète (tout-tester.ps1) : le rapport rejoint le dossier commun de la série.
         if (Environment.GetEnvironmentVariable("REMPART_LAB_OUT") is { Length: > 0 } forced)
@@ -964,7 +970,7 @@ internal static class Program
         return string.IsNullOrEmpty(threat) ? last.GetProperty("title").GetString() ?? "" : threat;
     }
 
-    private static List<JsonElement> ActivitySince(DateTime sinceUtc)
+    internal static List<JsonElement> ActivitySince(DateTime sinceUtc)
     {
         var list = new List<JsonElement>();
         try
@@ -1080,7 +1086,7 @@ internal static class Program
         }
     }
 
-    private static bool IsSuspended(Process p)
+    internal static bool IsSuspended(Process p)
     {
         try
         {
@@ -1106,7 +1112,7 @@ internal static class Program
         }
     }
 
-    private static void Kill(Process p)
+    internal static void Kill(Process p)
     {
         try
         {
@@ -1121,7 +1127,7 @@ internal static class Program
         }
     }
 
-    private static string Downloads()
+    internal static string Downloads()
     {
         if (SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, IntPtr.Zero, out string path) == 0)
         {
@@ -1133,13 +1139,13 @@ internal static class Program
 
     private static string Stamp() => DateTime.Now.ToString("HHmmssfff");
 
-    private static bool IsAdmin()
+    internal static bool IsAdmin()
     {
         using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
         return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
     }
 
-    private static string? Option(string[] args, string name)
+    internal static string? Option(string[] args, string name)
     {
         int i = Array.IndexOf(args, name);
         return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
@@ -1160,7 +1166,7 @@ internal static class Program
         }
     }
 
-    private static void Title(string text)
+    internal static void Title(string text)
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
         Console.WriteLine(text);

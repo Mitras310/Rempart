@@ -23,6 +23,9 @@
   -SansCerveaux rejoue le même lot avec Rempart dont les trois cerveaux sont éteints (modèle de détection, Dépliage des
   scripts et Fil d'attaque, coupés à la main dans Paramètres) : ce que les cerveaux apportent, et rien d'autre. Plus de
   lanceur dans le paquet (une série = 2 tests : Rempart avec ses cerveaux, puis Defender seul) ; l'option reste possible.
+  -FauxInternet : la VM reste débranchée, mais un programme du banc (Rempart.LabSim, « fi-servir ») répond à la place des
+  serveurs des virus, sur une carte de bouclage de Windows qui ne mène nulle part. Le rapport dit alors ce que le gardien du
+  réseau en a pensé. Une vraie carte réseau branchée, ou un dossier partagé, bloque toujours le test.
 #>
 param(
     [string]$Archive = '',
@@ -34,6 +37,7 @@ param(
     [string]$LabSim = '',
     [ValidateSet('Rempart', 'Defender')][string]$Mesurer = 'Rempart',
     [switch]$SansCerveaux,   # Rempart avec ses trois cerveaux éteints (comparaison « ce que les cerveaux apportent »)
+    [switch]$FauxInternet,   # des serveurs imaginaires répondent aux virus, à l'intérieur de la VM (gardien du réseau)
     [switch]$EssaiSurCePC   # développement seulement : essai du déroulement avec un lot de fichiers INOFFENSIFS « essai-inoffensif* »
 )
 
@@ -47,6 +51,7 @@ if (-not $isAdmin -and -not $EssaiSurCePC) {
     if ($VerifSeule) { $argList += '-VerifSeule' }
     if ($Mesurer -ne 'Rempart') { $argList += @('-Mesurer', $Mesurer) }
     if ($SansCerveaux) { $argList += '-SansCerveaux' }
+    if ($FauxInternet) { $argList += '-FauxInternet' }
     Start-Process powershell.exe -Verb RunAs -ArgumentList $argList
     exit 0
 }
@@ -295,8 +300,15 @@ function Get-VBoxShares {
 function Get-IsolationProblems([switch]$Full) {
     $problems = New-Object System.Collections.Generic.List[string]
     $up = @()
-    try { $up = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.Name }) } catch { }
+    $read = $false
+    # Avec le faux Internet, une seule carte peut être branchée : la carte de bouclage de Windows, sans aucun fil au bout.
+    try {
+        $up = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' -and -not ($FauxInternet -and $_.ComponentID -eq '*msloop') } | ForEach-Object { $_.Name })
+        $read = $true
+    }
+    catch { }
     if ($up.Count) { $problems.Add("le réseau est encore branché ($($up -join ', '))") }
+    elseif ($FauxInternet) { if (-not $read) { $problems.Add('impossible de lire la liste des cartes réseau de Windows') } }
     elseif ([Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable()) { $problems.Add('Windows voit encore un réseau') }
     $netDrives = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Network' } | ForEach-Object { $_.Name })
     if ($netDrives.Count) { $problems.Add("un dossier partagé est encore branché ($($netDrives -join ', '))") }
@@ -364,6 +376,71 @@ function Invoke-LabSim([string[]]$Arguments, [int]$Seconds) {
     }
     $p.WaitForExit()
     return [pscustomobject]@{ Code = $p.ExitCode; Output = ($out.Result + $err.Result).Trim() }
+}
+
+# ------------------------------------------------------------------ Faux Internet (option -FauxInternet)
+$script:FauxServeur = $null
+$script:FauxJournal = $null
+
+function Stop-FakeInternet {
+    if ($script:FauxServeur -and -not $script:FauxServeur.HasExited) { try { $script:FauxServeur.Kill(); $null = $script:FauxServeur.WaitForExit(5000) } catch { } }
+    $script:FauxServeur = $null
+}
+
+# Installe la carte de bouclage (si besoin), démarre les serveurs imaginaires et vérifie qu'ils répondent. Renvoie $true si tout va bien.
+function Start-FakeInternet([string]$LogFile) {
+    Stop-FakeInternet
+    $script:FauxJournal = $LogFile
+    $i = Invoke-LabSim @('fi-installer') 180
+    if ($i.Code -ne 0) { Write-Line "  Faux Internet : installation impossible ($($i.Output))" 'Red'; return $false }
+    $psi = New-Object Diagnostics.ProcessStartInfo($LabSimExe, "fi-servir `"$LogFile`"")
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $script:FauxServeur = [Diagnostics.Process]::Start($psi)
+    Start-Sleep -Seconds 4
+    $v = Invoke-LabSim @('fi-verifier') 180
+    foreach ($line in @($v.Output -split "`r?`n" | Where-Object { $_.Trim() })) { Write-Line "  $line" $(if ($line -match '^\s*NON') { 'Yellow' } else { 'Gray' }) }
+    return ($v.Code -in 0, 5 -and -not $script:FauxServeur.HasExited)
+}
+
+# Avant chaque virus : le précédent a pu fermer le faux Internet ou changer les réglages réseau.
+function Test-FakeInternet {
+    if (-not $script:FauxServeur -or $script:FauxServeur.HasExited) { return $false }
+    try {
+        $name = 'controle-{0}.example.com' -f (Get-Random -Maximum 999999)
+        $address = @([Net.Dns]::GetHostAddresses($name) | Where-Object { $_.AddressFamily -eq 'InterNetwork' })[0]
+        if (-not $address -or -not $address.ToString().StartsWith('198.18.')) { return $false }
+        $client = New-Object Net.Sockets.TcpClient
+        try { return $client.ConnectAsync($address, 80).Wait(5000) } finally { $client.Dispose() }
+    }
+    catch { return $false }
+}
+
+# Serveurs contactés par un virus : lignes du journal du faux Internet écrites depuis son lancement, pour ses processus.
+function Get-FakeContacts([int]$FromLine, $Pids) {
+    if (-not $script:FauxJournal -or -not (Test-Path $script:FauxJournal)) { return @() }
+    $rows = @(Get-Content $script:FauxJournal -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Skip $FromLine)
+    return @($rows | ForEach-Object {
+            $c = $_ -split "`t"
+            if ($c.Count -ge 9 -and $c[1] -in 'CONNEXION', 'TENTATIVE', 'FIN' -and [int]$c[2] -ne $PID -and
+                ($Pids.Contains([int]$c[2]) -or ($c[3] -and $c[3].StartsWith($DropDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)))) {
+                [pscustomobject]@{ Quoi = $c[1]; Serveur = $(if ($c[4]) { $c[4] } else { $c[5] }) + ':' + $c[6]; Octets = [long]$c[7]; Note = $c[8] }
+            }
+        })
+}
+
+function Get-FakeLogLength {
+    if (-not $script:FauxJournal -or -not (Test-Path $script:FauxJournal)) { return 0 }
+    return @(Get-Content $script:FauxJournal -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+}
+
+# Raisonnement du gardien du réseau (journal du service), pour les processus de ce virus.
+function Get-GuardianLines([datetime]$SinceLocal, $Pids) {
+    $log = Join-Path $RempartLogs ('service-{0:yyyyMMdd}.log' -f (Get-Date))
+    $from = $SinceLocal.ToString('yyyy-MM-dd HH:mm:ss')
+    return @(Select-String -LiteralPath $log -SimpleMatch 'Gardien du réseau : ' -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $_.Line } |
+            Where-Object { [string]::CompareOrdinal($_, $from) -ge 0 -and $_ -match '\(PID (\d+)\)' -and $Pids.Contains([int]$Matches[1]) } |
+            ForEach-Object { $_.Substring($_.IndexOf('Gardien du réseau : ') + 20) })
 }
 
 # ------------------------------------------------------------------ État (reprise après un redémarrage)
@@ -545,6 +622,13 @@ function Write-Report {
     $r.Add('     (« mis à l''épreuve » : neutralisés à l''arrivée, ou lancés pour de bon ; ni les fichiers non lançables ni ceux qui n''ont pas démarré)')
     $late = @($launched | Where-Object { $_.LanceTard })
     if ($late.Count) { $r.Add("     dont $($late.Count) retirés alors que le programme avait déjà fini (il a pu agir un court instant) : n° $(($late | ForEach-Object { $_.N }) -join ', ')") }
+    if ($st.FauxInternet) {
+        $talked = @($launched | Where-Object { $_.Serveurs })
+        $would = @($launched | Where-Object { $_.Gardien -eq 'PAUSE' })
+        $more = @($would | Where-Object { $_.Lance -notin 'BLOQUÉ / ARRÊTÉ', 'BLOQUÉ AU LANCEMENT', 'NEUTRALISÉ AVANT LE LANCEMENT', 'MIS EN PAUSE' })
+        $r.Add(('  4. Gardien du réseau ({0}) : {1} virus lancés ont appelé un serveur ; il aurait mis en pause {2} d''entre eux, dont {3} que Rempart a laissé passer{4}' -f
+                $st.GardienMode, $talked.Count, $would.Count, $more.Count, $(if ($more.Count) { " (n° $(($more | ForEach-Object { $_.N }) -join ', '))" } else { '' })))
+    }
     if ($measured -eq 'Rempart') { $r.Add(('     Rempart toujours en marche après chaque virus : {0}' -f $(if ($rempartDown.Count) { "NON - arrêté ou redémarré après $($rempartDown.Count) virus (voir le détail)" } else { 'oui' }))) }
     $r.Add('')
 
@@ -577,10 +661,26 @@ function Write-Report {
     $r.Add('  (nom de fichier et empreinte de chaque échantillon : details\NNN.txt et manifeste.tsv)')
     $r.Add('')
 
+    if ($st.FauxInternet) {
+        $r.Add('RÉSEAU : SERVEURS APPELÉS (faux Internet) ET AVIS DU GARDIEN')
+        foreach ($s in @($launched | Where-Object { $_.Serveurs -or $_.Gardien })) {
+            $r.Add(('  {0,-4} {1,-26} {2,-22} gardien : {3}' -f $s.N, (Get-Short $(if ($withFamily) { [string]$s.Famille } else { [string]$s.Nom }) 26), $s.Lance,
+                    $(switch ([string]$s.Gardien) { 'PAUSE' { 'aurait mis en pause' } 'INDICES' { 'a noté des indices' } default { 'rien' } })))
+            if ($s.Serveurs) { $r.Add("         $($s.Serveurs)") }
+        }
+        if (-not @($launched | Where-Object { $_.Serveurs -or $_.Gardien }).Count) { $r.Add('  aucun virus lancé n''a appelé de serveur') }
+        $r.Add('  (un virus arrêté tout de suite n''a pas eu le temps d''appeler ; journal complet : faux-internet.tsv)')
+        $r.Add('')
+    }
+
     $r.Add('CE QUE CE TEST NE DIT PAS')
     if ($targeted) { $r.Add("  - $k virus choisis parce que Rempart les a déjà rencontrés : ce résultat ne dit rien de son taux de détection, il ne se publie pas.") }
     else { $r.Add("  - Un seul lot, $k fichiers : c'est une mesure honnête mais petite, pas un taux de détection général.") }
-    $r.Add('  - VM sans réseau : beaucoup de virus attendent leur serveur pour agir, et certains repèrent la VM et ne font rien.')
+    if ($st.FauxInternet) {
+        $r.Add('  - Faux Internet : chaque serveur répond, mais ne comprend rien. Un virus qui attend un vrai ordre ou un vrai fichier ne va pas plus loin ; certains repèrent la VM.')
+        $r.Add('  - Les tests précédents se faisaient sans aucun réseau : ce résultat ne se compare pas directement aux leurs.')
+    }
+    else { $r.Add('  - VM sans réseau : beaucoup de virus attendent leur serveur pour agir, et certains repèrent la VM et ne font rien.') }
     $r.Add('  - Documents, archives et fichiers Java ne sont mesurés qu''à l''arrivée (ni Office ni Java dans la VM).')
     $r.Add('  - Les bibliothèques (DLL) sont lancées par leur première fonction : sans la bonne, elles peuvent ne rien faire.')
     $r.Add('  - Les virus s''enchaînent dans la même VM : ce qu''un virus laisse derrière lui peut se voir pendant le suivant.')
@@ -595,6 +695,7 @@ function Write-Report {
 
 # ------------------------------------------------------------------ Sortie des résultats (fin du test)
 function Export-Results {
+    Stop-FakeInternet
     Write-Banner 'DERNIÈRE ÉTAPE : SORTIR LES RÉSULTATS DE LA VM' 'Yellow'
     Write-Line 'Les virus sont tous fermés. On ouvre maintenant, quelques instants, un dossier NEUF et VIDE de ton PC.' 'Yellow'
     Write-Line ''
@@ -699,6 +800,7 @@ if ($resuming) {
     $Duree = [int]$script:State.Duree
     $Mesurer = if ($script:State.Mesure) { [string]$script:State.Mesure } else { 'Rempart' }
     $SansCerveaux = [bool]$script:State.SansCerveaux
+    $FauxInternet = [bool]$script:State.FauxInternet
     Write-Banner "REPRISE DU TEST COMMENCÉ LE $('{0:dd/MM à HH:mm}' -f (ConvertTo-Utc $script:State.DebutUtc).ToLocalTime())" 'Yellow'
     Write-Line "Étape en cours : $($script:State.Phase)" 'Yellow'
 }
@@ -717,11 +819,12 @@ if (-not $isVm -and -not $EssaiSurCePC) { $blocking.Add('ce n''est PAS une machi
 
 if (-not ($script:State -and $script:State.Phase -eq 'fini')) {
     $iso = @(Get-IsolationProblems -Full)
-    Write-Line ('Isolement          : {0}' -f $(if ($iso.Count) { $iso -join ' ; ' } else { 'réseau coupé, aucun dossier partagé' }))
+    Write-Line ('Isolement          : {0}' -f $(if ($iso.Count) { $iso -join ' ; ' } elseif ($FauxInternet) { 'aucun vrai réseau, aucun dossier partagé' } else { 'réseau coupé, aucun dossier partagé' }))
     if ($iso.Count -and -not $EssaiSurCePC) { foreach ($p in $iso) { $blocking.Add($p) } }
 }
 
 if ($Mesurer -eq 'Defender') { $SansCerveaux = $false }
+if ($Mesurer -eq 'Defender' -or $SansCerveaux) { $FauxInternet = $false }
 Write-Line ("Protection mesurée : " + $(if ($Mesurer -eq 'Defender') { 'MICROSOFT DEFENDER SEUL (comparaison)' } elseif ($SansCerveaux) { 'Rempart seul, SANS ses cerveaux (comparaison)' } else { 'Rempart seul, avec ses cerveaux' }))
 $mp = Get-DefenderState
 Write-Line "Microsoft Defender : $($mp.Text)"
@@ -788,8 +891,12 @@ $brainOn = -not ($settings -and $settings.programBrain -eq $false)
 $scriptOn = -not ($settings -and $settings.scriptBrain -eq $false)
 $storyOn = -not ($settings -and $settings.attackStory -eq $false)
 $vigilanceOn = -not ($settings -and $settings.vigilanceBrain -eq $false)
+$networkOn = -not ($settings -and $settings.networkBrain -eq $false)
+$networkActs = [bool]($settings -and $settings.networkBrainActs)
+$guardianMode = if (-not $networkOn) { 'éteint' } elseif ($networkActs) { 'il a le droit d''agir' } else { 'il observe seulement' }
 $onOff = { param($b) if ($b) { 'allumé' } else { 'éteint' } }
 $brainText = 'modèle de détection {0}, Lecture des scripts {1}, Fil d''attaque {2}, Vigilance {3}' -f (& $onOff $brainOn), (& $onOff $scriptOn), (& $onOff $storyOn), $(if ($vigilanceOn) { 'allumée' } else { 'éteinte' })
+$brainText += ", Gardien du réseau : $guardianMode"
 $brainNames = '« Détection par apprentissage automatique », « Lecture des scripts », « Fil d''attaque » ET « Vigilance »'
 if ($Mesurer -eq 'Rempart') {
     Write-Line "Cerveaux           : $brainText"
@@ -799,6 +906,7 @@ if ($Mesurer -eq 'Rempart') {
     elseif (-not $SansCerveaux -and -not ($brainOn -and $scriptOn -and $storyOn -and $vigilanceOn) -and -not $EssaiSurCePC) {
         $blocking.Add("un cerveau de Rempart est éteint : Rempart > Paramètres, rallume $brainNames")
     }
+    if ($FauxInternet -and -not $networkOn -and -not $EssaiSurCePC) { $blocking.Add('le gardien du réseau est éteint : Rempart > Paramètres, allume « Gardien du réseau »') }
 }
 if ($Mesurer -eq 'Rempart' -and $settings -and $settings.responseMode -eq 'AuditOnly') { $warnings.Add('Rempart est en « surveillance seule » : il signale mais ne bloque rien (mets-le en Automatique)') }
 $sentinels = $null
@@ -879,6 +987,18 @@ if ($blocking.Count) {
     Read-Host 'Entrée pour fermer'
     exit 2
 }
+if ($FauxInternet -and $VerifSeule -and -not $EssaiSurCePC) {
+    Write-Line ''
+    Write-Line 'Faux Internet (à l''intérieur de la VM, sans aucun fil vers l''extérieur) :' 'Cyan'
+    New-Item -ItemType Directory -Force $ResultsRoot | Out-Null
+    $fake = Start-FakeInternet (Join-Path $ResultsRoot 'faux-internet-verification.tsv')
+    Stop-FakeInternet
+    if (-not $fake) {
+        Write-Line 'Le faux Internet ne marche pas : ne lance pas le test, envoie une photo de cette fenêtre à Claude.' 'Red'
+        Read-Host 'Entrée pour fermer'
+        exit 2
+    }
+}
 if ($VerifSeule) {
     Write-Line ''
     Write-Line 'Tout est prêt (vérification seulement : rien n''a été lancé).' 'Green'
@@ -955,15 +1075,17 @@ if (-not $resuming) {
                 Chemin = (Join-Path $DropDir $fileName)
                 ArriveeFaite = $false; EcritUtc = $null; Arrivee = $null; ArriveeDelai = $null; ArriveeMenace = $null; Marque = $null
                 LancementFait = $false; Commande = $null; Lance = $null; LanceMenace = $null; LanceTard = $false; Erreur = $null; RempartArrete = $false
+                Serveurs = $null; Gardien = $null
             }
         })
     $resume = (Get-Content (Join-Path $StockDir 'resume.txt') -Encoding UTF8 | Select-Object -Skip 1) -join "`n"
     $script:State = [pscustomobject]@{
         Version = 1; Lot = (Split-Path $Archive -Leaf); Phase = 'arrivee'; DebutUtc = (Get-Iso (Get-Date)); Duree = $Duree; Mesure = $Mesurer
+        FauxInternet = [bool]$FauxInternet; GardienMode = $guardianMode
         SansCerveaux = [bool]$SansCerveaux; Cerveaux = $(if ($Mesurer -eq 'Rempart') { $brainText } else { '' })
         Source = $(if ($fromApi) { 'api' } else { 'horaire' }); LotResume = $lotResume
         Rempart = $rempartText; Defender = "$($mp.Text) ; signatures $($mp.Signatures)"; Mode = $mode; Sentinelles = $sentinelText; Resume = $resume
-        Isolement = $(if ($EssaiSurCePC) { 'ESSAI SUR UN VRAI PC avec des fichiers inoffensifs (pas une mesure)' } else { 'réseau coupé et aucun dossier partagé (vérifiés) ; presse-papiers et glisser-déposer coupés (déclarés)' })
+        Isolement = $(if ($EssaiSurCePC) { 'ESSAI SUR UN VRAI PC avec des fichiers inoffensifs (pas une mesure)' } elseif ($FauxInternet) { 'aucun vrai réseau et aucun dossier partagé (vérifiés), serveurs imaginaires à l''intérieur de la VM ; presse-papiers et glisser-déposer coupés (déclarés)' } else { 'réseau coupé et aucun dossier partagé (vérifiés) ; presse-papiers et glisser-déposer coupés (déclarés)' })
         Exporte = $false; Echantillons = $samples
     }
     Save-State
@@ -972,6 +1094,19 @@ if (-not $resuming) {
     Write-Line "$($samples.Count) virus à tester. Durée estimée : au plus $minutes min. Tu peux partir : tout s'enchaîne seul." 'Green'
     Write-Line 'Ne réponds à AUCUNE alerte (de Rempart ou de Defender) pendant le test, et ne touche pas à la VM.' 'Green'
 }
+
+# Le faux Internet démarre avant l'arrivée des virus, et de nouveau à chaque reprise. S'il ne répond pas, aucun virus n'est ouvert.
+if ($FauxInternet -and -not $EssaiSurCePC) {
+    Write-Line ''
+    Write-Line 'Faux Internet :' 'Cyan'
+    if (-not (Start-FakeInternet (Join-Path $script:Out 'faux-internet.tsv'))) {
+        Write-Line 'Le faux Internet ne marche pas : le test s''arrête ici, aucun virus n''a été lancé. Envoie une photo de cette fenêtre à Claude.' 'Red'
+        Stop-FakeInternet
+        Read-Host 'Entrée pour fermer'
+        exit 5
+    }
+}
+elseif ($FauxInternet) { $script:FauxJournal = Join-Path $script:Out 'faux-internet.tsv' }
 
 $samples = @($script:State.Echantillons)
 $runStartLocal = (ConvertTo-Utc $script:State.DebutUtc).ToLocalTime()
@@ -1059,7 +1194,12 @@ if ($script:State.Phase -eq 'lancement') {
                 Start-Sleep -Seconds 10
                 $iso = @(Get-IsolationProblems)
             }
+            if ($FauxInternet -and -not (Test-FakeInternet)) {
+                Write-Line '  Faux Internet arrêté ou déréglé par un virus : je le redémarre.' 'Yellow'
+                if (-not (Start-FakeInternet $script:FauxJournal)) { Write-Line '  Il ne répond plus : les virus suivants seront lancés sans réseau.' 'Red' }
+            }
         }
+        $fakeLine = if ($FauxInternet) { Get-FakeLogLength } else { 0 }
 
         $q = '"' + [string]$s.Chemin + '"'
         $cmd = switch ([string]$s.Lancement) {
@@ -1158,6 +1298,17 @@ if ($script:State.Phase -eq 'lancement') {
         $late = @($acted | Where-Object { [string]$_.title -like '*programme déjà terminé*' })
         $s.LanceTard = [bool]($late.Count -gt 0 -and $late.Count -eq $acted.Count)
 
+        # Faux Internet : serveurs appelés, et avis du gardien (note « aurait mis en pause », ou simples indices).
+        $netLines = @()
+        if ($FauxInternet) {
+            $contacts = @(Get-FakeContacts $fakeLine $pids)
+            $s.Serveurs = Get-Short ((@($contacts | Where-Object { $_.Quoi -ne 'FIN' } | ForEach-Object { $_.Serveur } | Select-Object -Unique -First 6) -join ', ') +
+                $(if (@($contacts | Where-Object { $_.Octets -gt 0 }).Count) { ' ; {0:N0} octets envoyés' -f [long](@($contacts | Measure-Object Octets -Sum).Sum) } else { '' })) 220
+            $guardian = @(Get-GuardianLines $startLocal $pids)
+            $s.Gardien = if (@($mine | Where-Object { [string]$_.title -like 'Le gardien du réseau aurait mis en pause*' }).Count) { 'PAUSE' } elseif ($guardian.Count) { 'INDICES' } else { $null }
+            $netLines = @("Serveurs appelés (faux Internet) : $(if ($s.Serveurs) { $s.Serveurs } else { 'aucun' })", "Gardien du réseau ($($guardian.Count) indice(s)) :") + @($guardian | ForEach-Object { "  $_" })
+        }
+
         $lines = @("`r`n--- LANCEMENT", "Commande : $($s.Commande)", ('Début : {0:HH:mm:ss.fff}, durée : {1:0} s' -f $startLocal, $sw.Elapsed.TotalSeconds),
             ("Résultat : $($s.Lance)" + $(if ($s.LanceMenace) { " - $($s.LanceMenace)" } else { '' })))
         if ($startError) { $lines += "Démarrage : $startError" }
@@ -1167,6 +1318,7 @@ if ($script:State.Phase -eq 'lancement') {
             $lines += "Autres événements pendant ce test, non attribués à ce virus ($($other.Count)) :"
             $lines += @($other | Select-Object -First 15 | ForEach-Object { '  ' + (Format-RempartEvent $_) })
         }
+        $lines += $netLines
         $lines += "Processus apparus pendant ce test : $($pids.Count)"
         if ($closed.Count) { $lines += "Fermés à la fin : $($closed -join ', ')" }
         if ($survivors.Count) { $lines += "ENCORE OUVERTS après fermeture : $($survivors -join ', ')" }

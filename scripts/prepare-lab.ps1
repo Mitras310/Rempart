@@ -7,6 +7,7 @@
     setup-lab.ps1    a lancer dans la VM : copie locale + installation de Rempart
     lancer-tests.cmd a lancer dans la VM : execute tous les scenarios (en administrateur)
     SANS-PILOTE\     labo independant SANS pilote noyau (comme chez les utilisateurs) : setup + serie + rejeu
+    GARDIEN\         test du gardien du reseau, SANS virus : programmes inoffensifs face a un faux Internet (VM debranchee)
     VRAIS-VIRUS\     test sur de VRAIS virus (lot MalwareBazaar), dans la VM ISOLEE uniquement : verification + test
     LISEZMOI.txt
 
@@ -41,9 +42,13 @@ New-Item -ItemType Directory -Force $mirror | Out-Null
 robocopy $root $mirror /MIR /XD .git .vs bin obj artifacts /XF *.user *.suo /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Echec de la copie des sources" }
 
-# Le dossier peut etre partage avec la VM (lecteur R:) : on vide son contenu sans supprimer le dossier lui-meme.
-New-Item -ItemType Directory -Force $Out | Out-Null
-Get-ChildItem $Out -Force | Remove-Item -Recurse -Force
+# L'ancien paquet est mis de cote, jamais efface : des centaines de fichiers supprimes d'un coup ressemblent a un
+# rancongiciel, et le Rempart installe sur ce PC met alors PowerShell en pause (vu le 23/12). A supprimer a la main.
+if ((Test-Path $Out) -and @(Get-ChildItem $Out -Force).Count) {
+    $aside = '{0}-ancien-{1:yyyyMMdd-HHmmss}' -f $Out.TrimEnd('\'), (Get-Date)
+    Rename-Item $Out (Split-Path $aside -Leaf)
+    Write-Host "==> Ancien paquet mis de cote : $aside" -ForegroundColor Cyan
+}
 New-Item -ItemType Directory -Force "$Out\Rempart", "$Out\LabSim" | Out-Null
 
 Push-Location $mirror
@@ -58,6 +63,8 @@ try {
     dotnet publish 'tools\Rempart.LabSim\Rempart.LabSim.csproj' -c Release -r win-x64 --self-contained true `
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$Out\LabSim" -nologo -v minimal
     if ($LASTEXITCODE -ne 0) { throw "Echec de publication du banc d'essai" }
+    dotnet publish 'tools\Rempart.NetSim\Rempart.NetSim.csproj' -c Release -o "$Out\LabSim" -nologo -v minimal
+    if ($LASTEXITCODE -ne 0) { throw "Echec de publication du programme d'imitation" }
 }
 finally { Pop-Location }
 
@@ -572,11 +579,47 @@ REVENIR AUX TESTS AVEC PILOTE : C:\RempartLab\Pilote\install-driver.ps1 (clic dr
 puis tout-tester.cmd a la racine du paquet. Ou restaurez un instantane d'avant ce labo.
 '@ | Set-Content -Path "$Out\SANS-PILOTE\LISEZMOI.txt" -Encoding ASCII
 
+# ------------------------------------------------------------------ GARDIEN : gardien du reseau, sans aucun virus
+New-Item -ItemType Directory -Force "$Out\GARDIEN" | Out-Null
+@(
+    '@echo off'
+    'rem Rempart - test du gardien du reseau (programmes inoffensifs, faux Internet), en administrateur.'
+    'if not exist "C:\RempartLab\LabSim\Rempart.NetSim.exe" ('
+    '  echo Lancez d''abord SANS-PILOTE\1-installer-labo-sans-pilote.cmd.'
+    '  pause'
+    '  exit /b 1'
+    ')'
+    'powershell -NoProfile -Command "Start-Process C:\RempartLab\LabSim\Rempart.LabSim.exe -Verb RunAs -ArgumentList gardien"'
+) | Set-Content -Path "$Out\GARDIEN\1-tester-gardien.cmd" -Encoding ASCII
+@'
+REMPART - TEST DU GARDIEN DU RESEAU (dans la machine virtuelle, SANS AUCUN VIRUS, environ 5 minutes)
+
+LE PRINCIPE : la VM est debranchee d'Internet. A l'interieur, un "faux Internet" repond a la place des vrais sites : rien ne
+peut sortir. Douze petits programmes INOFFENSIFS tournent alors ensemble. Sept imitent les habitudes d'un virus (rappeler son
+serveur, envoyer des donnees, miner...), cinq celles d'un logiciel honnete (jeu, mise a jour, sauvegarde...). Le gardien doit
+reperer les sept premiers et laisser les autres tranquilles.
+
+ 1. VirtualBox : Instantanes > ton instantane habituel > Restaurer (decoche "Creer un instantane de l'etat actuel"), puis
+    demarre la VM. Rien a changer dans la configuration.
+ 2. Double-clic sur R:\SANS-PILOTE\1-installer-labo-sans-pilote.cmd. Il doit afficher "RESULTAT : OK" et, en jaune, la date
+    du paquet donnee par Claude.
+ 3. Debranche Internet : dans la fenetre de la VM, menu Peripheriques > Reseau > clique sur "Connecter la carte reseau" pour
+    enlever la coche. Les dossiers partages R: et S: restent (il n'y a aucun virus).
+ 4. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Desactive.
+ 5. Double-clic sur C:\RempartLab\GARDIEN\1-tester-gardien.cmd, accepte la demande de Windows. Ne reponds a aucune alerte.
+    Si Windows demande d'autoriser Rempart.LabSim sur le reseau : Annuler (cela ne change rien au test).
+ 6. A la fin, la fenetre affiche le resultat sur 12. Le rapport arrive tout seul sur ton PC, dans E:\RempartLab\results.
+ 7. Eteins la VM, restaure ton instantane habituel, et dis a Claude que c'est fini.
+
+FACULTATIF, avant l'etape 7 : Rempart > Parametres > allume "Laisser le gardien agir", puis relance le meme test. Les sept
+attaques doivent alors etre VRAIMENT mises en pause.
+'@ | Set-Content -Path "$Out\GARDIEN\LISEZMOI.txt" -Encoding ASCII
+
 # ------------------------------------------------------------------ VRAIS-VIRUS : test sur de vrais virus (VM ISOLEE uniquement)
 New-Item -ItemType Directory -Force "$Out\VRAIS-VIRUS" | Out-Null
 foreach ($entry in @(
-        @{ Name = '1-verifier-isolement.cmd'; Note = 'verifie que la VM est isolee et prete (ne lance rien)'; Args = ",'-VerifSeule'" },
-        @{ Name = '2-tester-vrais-virus.cmd'; Note = 'test sur de VRAIS virus (VM isolee uniquement)'; Args = '' })) {
+        @{ Name = '1-verifier-isolement.cmd'; Note = 'verifie que la VM est isolee et prete (ne lance rien)'; Args = ",'-FauxInternet','-VerifSeule'" },
+        @{ Name = '2-tester-vrais-virus.cmd'; Note = 'test sur de VRAIS virus (VM isolee uniquement)'; Args = ",'-FauxInternet'" })) {
     @(
         '@echo off'
         "rem Rempart - $($entry.Note), en administrateur."
@@ -656,7 +699,11 @@ DANGER : un vrai virus peut sortir de la VM par le reseau, par un dossier partag
 presse-papiers ou par le glisser-deposer. Ces portes sont fermees AVANT d'ouvrir le lot, et le test refuse de demarrer si
 le reseau ou un dossier partage est encore la. A la fin, la VM est restauree a l'instantane : elle redevient propre.
 
-A. PREPARER (en partant de ton instantane habituel, propre : reseau encore branche, dossiers partages encore la)
+FAUX INTERNET : la VM reste debranchee, mais un programme du labo repond a la place des serveurs des virus, a l'interieur de la
+VM. Les virus se devoilent mieux, et le rapport dit ce que le gardien du reseau en a pense. A faire APRES le test du dossier
+GARDIEN (sans virus), et seulement si celui-ci est bon.
+
+A. PREPARER (RESTAURE d'abord ton instantane habituel, propre, meme juste apres le test du gardien : reseau encore branche, dossiers partages encore la)
  1. Double-clic sur R:\SANS-PILOTE\1-installer-labo-sans-pilote.cmd (le dossier PARTAGE R:, pas C:\RempartLab). Il installe
     le dernier Rempart et copie ce dossier dans C:\RempartLab\VRAIS-VIRUS. Il doit afficher "RESULTAT : OK" et, en jaune,
     la date du paquet : ce doit etre celle donnee par Claude (sinon R: pointe vers un ancien paquet).
@@ -689,9 +736,10 @@ C. LANCER LE TEST
 12. Rempart : mode Automatique, page Sentinelles : en patrouille. Double-clic sur
     C:\RempartLab\VRAIS-VIRUS\1b-mesurer-ressources.cmd et attends 4 minutes sans toucher a rien (ce que Rempart consomme).
     Ensuite, page Sentinelles : au repos (interrupteur en haut a droite).
-    Page Parametres : "Detection par apprentissage automatique", "Lecture des scripts", "Fil d'attaque" et "Vigilance"
-    ALLUMES (reglage normal).
-13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il doit dire "Tout est pret".
+    Page Parametres : "Detection par apprentissage automatique", "Lecture des scripts", "Fil d'attaque", "Vigilance" et
+    "Gardien du reseau" ALLUMES (reglage normal). "Laisser le gardien agir" reste ETEINT.
+13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il installe le faux Internet, l'essaie, et doit dire
+    "Tout est pret". Si Windows demande d'autoriser Rempart.LabSim sur le reseau : Annuler.
 14. Double-clic sur C:\RempartLab\VRAIS-VIRUS\2-tester-vrais-virus.cmd, puis tape OUI.
     Duree : environ 45 minutes pour 60 virus. Ne reponds a AUCUNE alerte de Rempart et ne touche a rien.
     Si la VM redemarre toute seule (un virus peut le faire) : relance 2-tester-vrais-virus.cmd, il reprend ou il en etait.
@@ -750,6 +798,8 @@ REJOUER SEULEMENT LES TESTS RATES (quelques minutes au lieu de 3 h) :
    - Restez devant l'ecran si T1003.001-5 est dans la liste : c'est une etape guidee, c'est vous qui cliquez.
    - Resultat : S:\rejeu-<date>\RAPPORT-GLOBAL.txt avec AVANT -> APRES pour chaque test et le score total mis a jour.
    - Relance apres un rejeu : il ne refait que ce qui reste a refaire.
+
+TEST DU GARDIEN DU RESEAU (sans virus, VM debranchee, 5 minutes) : dossier GARDIEN, mode d'emploi dans GARDIEN\LISEZMOI.txt.
 
 TEST SUR DE VRAIS VIRUS (VM ISOLEE uniquement) : dossier VRAIS-VIRUS, mode d'emploi pas a pas dans VRAIS-VIRUS\LISEZMOI.txt.
 
