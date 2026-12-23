@@ -468,7 +468,12 @@ function Write-Report {
     $k = $samples.Count
     $r = New-Object System.Collections.Generic.List[string]
     $measured = if ($st.Mesure -eq 'Defender') { 'Defender' } else { 'Rempart' }
-    if ($measured -eq 'Defender') {
+    $targeted = ([string]$st.LotResume) -match '^LOT CIBL'
+    if ($targeted) {
+        $r.Add('REMPART - VÉRIFICATION DE CORRECTIONS SUR DE VRAIS VIRUS DÉJÀ CONNUS (VM isolée)')
+        $r.Add('================================================================================')
+    }
+    elseif ($measured -eq 'Defender') {
         $r.Add('COMPARAISON : MICROSOFT DEFENDER SEUL FACE AU MÊME LOT DE VRAIS VIRUS (VM isolée, Rempart désinstallé)')
         $r.Add('===================================================================================================')
     }
@@ -482,7 +487,12 @@ function Write-Report {
     }
     $r.Add(('Date        : {0:dd/MM/yyyy HH:mm} -> {1:dd/MM HH:mm}' -f (ConvertTo-Utc $st.DebutUtc).ToLocalTime(), (Get-Date)))
     $r.Add("Rempart     : $($st.Rempart)")
-    if ($st.Source -eq 'api') {
+    if ($targeted) {
+        $r.Add('Lot testé   : LOT CIBLÉ, des virus DÉJÀ connus de Rempart, choisis pour vérifier des corrections. Ce n''est PAS une mesure.')
+        foreach ($line in @(([string]$st.LotResume) -split "`r?`n" | Where-Object { $_ })) { $r.Add("              $line") }
+        $r.Add('              Ouverture du lot :')
+    }
+    elseif ($st.Source -eq 'api') {
         $r.Add('Lot testé   : échantillons Windows RÉCENTS de MalwareBazaar, choisis par une règle fixée AVANT le test (aucun tri selon le résultat)')
         foreach ($line in @(([string]$st.LotResume) -split "`r?`n" | Where-Object { $_ })) { $r.Add("              $line") }
         $r.Add('              Ouverture du lot :')
@@ -568,7 +578,8 @@ function Write-Report {
     $r.Add('')
 
     $r.Add('CE QUE CE TEST NE DIT PAS')
-    $r.Add("  - Un seul lot, $k fichiers : c'est une mesure honnête mais petite, pas un taux de détection général.")
+    if ($targeted) { $r.Add("  - $k virus choisis parce que Rempart les a déjà rencontrés : ce résultat ne dit rien de son taux de détection, il ne se publie pas.") }
+    else { $r.Add("  - Un seul lot, $k fichiers : c'est une mesure honnête mais petite, pas un taux de détection général.") }
     $r.Add('  - VM sans réseau : beaucoup de virus attendent leur serveur pour agir, et certains repèrent la VM et ne font rien.')
     $r.Add('  - Documents, archives et fichiers Java ne sont mesurés qu''à l''arrivée (ni Office ni Java dans la VM).')
     $r.Add('  - Les bibliothèques (DLL) sont lancées par leur première fonction : sans la bonne, elles peuvent ne rien faire.')
@@ -812,7 +823,8 @@ if (-not $resuming) {
         $blocking.Add("le lot téléchargé ($LotDir) est absent de cette VM : une comparaison doit utiliser le MÊME lot que le test avec Rempart. Repars de ton instantané habituel et lance C:\RempartLab\VRAIS-VIRUS\0b-retelecharger-meme-lot.cmd, réseau branché, avant d'isoler la VM (le ZIP trouvé, $(Split-Path $Archive -Leaf), est un ancien lot)")
     }
     if (-not $Archive -or -not (Test-Path $Archive)) {
-        $blocking.Add("aucun lot de virus : lance d'abord C:\RempartLab\VRAIS-VIRUS\0-telecharger-echantillons.cmd, réseau branché")
+        $first = if (Test-Path (Join-Path $PSScriptRoot 'VRAIS-VIRUS\0-telecharger-lot-cible.cmd')) { '0-telecharger-lot-cible.cmd' } else { '0-telecharger-echantillons.cmd' }
+        $blocking.Add("aucun lot de virus : lance d'abord C:\RempartLab\VRAIS-VIRUS\$first, réseau branché")
     }
     else {
         $isFolder = Test-Path $Archive -PathType Container
@@ -843,7 +855,8 @@ if (-not $resuming) {
                 -not ((Test-Path $resumeLot) -and ((Get-Content $resumeLot -Raw -Encoding UTF8) -match 'MÊME LOT'))) {
                 $warnings.Add("ce lot n'a pas été retéléchargé par 0b-retelecharger-meme-lot.cmd : la comparaison n'est juste que s'il s'agit du MÊME lot que le test avec Rempart")
             }
-            if ($count -lt 10 -and -not $EssaiSurCePC) { $warnings.Add("seulement $count échantillons dans le lot : relance 0-telecharger-echantillons.cmd (réseau branché)") }
+            $chosen = (Test-Path $resumeLot) -and ((Get-Content $resumeLot -Raw -Encoding UTF8) -match '^\s*LOT CIBL')
+            if ($count -lt 10 -and -not $chosen -and -not $EssaiSurCePC) { $warnings.Add("seulement $count échantillons dans le lot : relance 0-telecharger-echantillons.cmd (réseau branché)") }
         }
         else {
             $size = (Get-Item $Archive).Length

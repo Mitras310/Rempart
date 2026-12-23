@@ -21,6 +21,8 @@ namespace Rempart.LabSim;
 ///       Retélécharge EXACTEMENT le lot d'un test précédent (son lot.tsv : mêmes empreintes, mêmes numéros), pour les
 ///       comparaisons (Defender seul, Rempart sans cerveaux) en repartant du même instantané propre que le test avec Rempart,
 ///       sans garder un instantané par lot. Le résumé du lot commence par « MÊME LOT ».
+///       Avec une liste nommée lot-cible.tsv (prepare-lab.ps1 -Cible) : quelques virus DÉJÀ connus, choisis pour vérifier des
+///       corrections ; le résumé commence par « LOT CIBLÉ » et le rapport dit que ce n'est pas une mesure.
 /// </summary>
 internal static partial class RealSamples
 {
@@ -239,7 +241,8 @@ internal static partial class RealSamples
     public static int DownloadSameLot(string folder, string lotFile, string? api)
     {
         api ??= DefaultApi;
-        Console.WriteLine("REMPART - RETÉLÉCHARGEMENT DU MÊME LOT (MalwareBazaar)");
+        bool targeted = Path.GetFileNameWithoutExtension(lotFile).Equals("lot-cible", StringComparison.OrdinalIgnoreCase);
+        Console.WriteLine(targeted ? "REMPART - TÉLÉCHARGEMENT D'UN LOT CIBLÉ (MalwareBazaar)" : "REMPART - RETÉLÉCHARGEMENT DU MÊME LOT (MalwareBazaar)");
         Console.WriteLine();
         if (!File.Exists(lotFile))
         {
@@ -270,8 +273,16 @@ internal static partial class RealSamples
             return 2;
         }
 
-        Console.WriteLine($"Les {rows.Count} échantillons du test précédent, à l'identique (mêmes empreintes, mêmes numéros) :");
-        Console.WriteLine("la comparaison (Defender seul, Rempart sans cerveaux) portera exactement sur les mêmes virus.");
+        if (targeted)
+        {
+            Console.WriteLine($"{rows.Count} virus déjà rencontrés, choisis pour vérifier les dernières corrections de Rempart.");
+        }
+        else
+        {
+            Console.WriteLine($"Les {rows.Count} échantillons du test précédent, à l'identique (mêmes empreintes, mêmes numéros) :");
+            Console.WriteLine("la comparaison (Defender seul, Rempart sans cerveaux) portera exactement sur les mêmes virus.");
+        }
+
         Console.WriteLine("Chaque fichier est rangé MASQUÉ : rien n'est ouvert ni lancé ici.");
         Console.WriteLine();
         string? key = ObtainKey(out bool fromSaved);
@@ -342,8 +353,10 @@ internal static partial class RealSamples
         Console.WriteLine();
         File.WriteAllText(Path.Combine(folder, "lot.tsv"), lot.ToString(), new UTF8Encoding(false));
         var summary = new StringBuilder();
-        summary.AppendLine($"MÊME LOT que le test précédent, retéléchargé le {DateTime.UtcNow:dd/MM/yyyy à HH:mm} UTC : {picked}/{rows.Count} échantillons " +
-                           "(mêmes empreintes, mêmes numéros)");
+        summary.AppendLine(targeted
+            ? $"LOT CIBLÉ, téléchargé le {DateTime.UtcNow:dd/MM/yyyy à HH:mm} UTC : {picked}/{rows.Count} virus déjà connus de Rempart"
+            : $"MÊME LOT que le test précédent, retéléchargé le {DateTime.UtcNow:dd/MM/yyyy à HH:mm} UTC : {picked}/{rows.Count} échantillons " +
+              "(mêmes empreintes, mêmes numéros)");
         string origin = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(lotFile))!, Path.GetFileNameWithoutExtension(lotFile) + "-resume.txt");
         if (File.Exists(origin))
         {
@@ -364,7 +377,7 @@ internal static partial class RealSamples
         if (picked < rows.Count)
         {
             Console.WriteLine();
-            Console.WriteLine($"ATTENTION : {rows.Count - picked} échantillon(s) n'ont pas pu être retéléchargés : la comparaison portera sur les {picked} autres.");
+            Console.WriteLine($"ATTENTION : {rows.Count - picked} échantillon(s) n'ont pas pu être retéléchargés : le test portera sur les {picked} autres.");
         }
 
         return picked > 0 ? 0 : 5;

@@ -12,11 +12,28 @@
 
   Usage (sur le PC hote) :
     powershell -ExecutionPolicy Bypass -File scripts\prepare-lab.ps1
+    ... -Cible '20261222-205739:21,20261219-131311:51'   lot CIBLE : ces virus-la (test:numero) au lieu d'un lot neuf, pour
+                                                          verifier des corrections en quelques minutes. Ce n'est pas une mesure.
 #>
-param([string]$Out = 'E:\RempartLab\to-vm')
+param([string]$Out = 'E:\RempartLab\to-vm', [string]$Cible = '')
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+
+# Lot cible : lu dans les resultats des tests precedents, avant tout le reste (une erreur ici n'efface pas le paquet).
+$targets = @()
+if ($Cible) {
+    foreach ($item in $Cible.Split(',')) {
+        $test, $number = $item.Trim().Split(':')
+        $list = Join-Path (Split-Path $Out -Parent) "sortie-vrais-virus\vrais-virus-$test\lot.tsv"
+        if (-not (Test-Path $list)) { throw "Lot cible : $list introuvable" }
+        $lines = @(Get-Content $list -Encoding UTF8)
+        $header = $lines[0]
+        $row = @($lines | Where-Object { $_ -match "^$number\t[0-9a-f]{64}\t" })
+        if ($row.Count -ne 1) { throw "Lot cible : numero $number introuvable dans $list" }
+        $targets += ($row[0] -replace '^\d+', "$($targets.Count + 1)")
+    }
+}
 $mirror = Join-Path $env:LOCALAPPDATA 'Rempart\build-src'
 
 Write-Host "==> Copie des sources vers $mirror" -ForegroundColor Cyan
@@ -599,6 +616,19 @@ foreach ($old in @('4-tester-sans-cerveaux.cmd', '3-mesurer-defender-seul.cmd', 
     'pause'
 ) | Set-Content -Path "$Out\VRAIS-VIRUS\0-telecharger-echantillons.cmd" -Encoding ASCII
 
+# Lot cible : il remplace le lot neuf (un seul lanceur de telechargement dans le paquet, pour ne pas se tromper).
+foreach ($old in @('0-telecharger-lot-cible.cmd', 'lot-cible.tsv', 'lot-cible-resume.txt')) { Remove-Item (Join-Path "$Out\VRAIS-VIRUS" $old) -Force -ErrorAction SilentlyContinue }
+if ($targets.Count) {
+    [IO.File]::WriteAllLines("$Out\VRAIS-VIRUS\lot-cible.tsv", [string[]](@($header) + $targets), (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllLines("$Out\VRAIS-VIRUS\lot-cible-resume.txt", [string[]]@("Choisis dans les tests precedents (test:numero) : $Cible"), (New-Object Text.UTF8Encoding($false)))
+    (Get-Content "$Out\VRAIS-VIRUS\0-telecharger-echantillons.cmd") `
+        -replace 'telecharge des echantillons Windows recents de MalwareBazaar', 'telecharge un lot CIBLE, des virus deja connus, depuis MalwareBazaar' `
+        -replace '--exclure C:\\RempartLab\\VRAIS-VIRUS\\deja-testes\.txt', '--meme-lot C:\RempartLab\VRAIS-VIRUS\lot-cible.tsv' |
+        Set-Content -Path "$Out\VRAIS-VIRUS\0-telecharger-lot-cible.cmd" -Encoding ASCII
+    Remove-Item "$Out\VRAIS-VIRUS\0-telecharger-echantillons.cmd" -Force
+    Write-Host "==> Lot CIBLE : $($targets.Count) virus deja connus (verification de corrections, pas une mesure)" -ForegroundColor Yellow
+}
+
 # Empreintes des echantillons DEJA testes (lots precedents, sur lesquels Rempart a ete corrige) : le prochain telechargement
 # les ecarte, pour que chaque nouveau lot mesure Rempart sur des virus qu'il n'a jamais vus. (Des empreintes, pas des virus.)
 $labRoot = Split-Path $Out -Parent
@@ -678,6 +708,11 @@ UNE SERIE = 1 TEST (Rempart avec ses cerveaux, etapes 1 a 18). Le lot suivant se
 JAMAIS : lancer ce test sur ton vrai PC (il refuse) ; rebrancher le reseau ou un dossier partage pendant le test (il se met
 en pause) ; demarrer la VM infectee sans restaurer l'instantane.
 '@ | Set-Content -Path "$Out\VRAIS-VIRUS\LISEZMOI.txt" -Encoding ASCII
+if ($targets.Count) {
+    @('CE PAQUET EST UN LOT CIBLE : il verifie des corrections sur ' + $targets.Count + ' virus deja connus, en une dizaine de minutes.'
+      'A l''etape 3, le fichier a lancer s''appelle 0-telecharger-lot-cible.cmd. Tout le reste est identique.'
+      '') + @(Get-Content "$Out\VRAIS-VIRUS\LISEZMOI.txt") | Set-Content -Path "$Out\VRAIS-VIRUS\LISEZMOI.txt" -Encoding ASCII
+}
 
 @'
 REMPART - LABO DE TEST (a utiliser UNIQUEMENT dans la machine virtuelle)
