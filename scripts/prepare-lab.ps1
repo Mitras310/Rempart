@@ -724,6 +724,7 @@ A. PREPARER (RESTAURE d'abord ton instantane habituel, propre, meme juste apres 
     Il telecharge les 60 echantillons Windows les plus recents (au plus 3 par famille), JAMAIS ceux des lots deja testes
     (liste deja-testes.txt), et les range MASQUES dans
     C:\RempartLab\vv-lot : rien n'est ouvert ni lance. A la fin, il affiche les types et les familles obtenus.
+    Si MalwareBazaar repond "error", laisse faire : il insiste quelques minutes, puis essaie une autre adresse d'abuse.ch.
     (Sans compte, autre methode : un lot horaire .zip de https://datalake.abuse.ch/malware-bazaar/hourly/ dans
     Telechargements ; le test prend le dossier vv-lot en priorite s'il existe.)
  4. Eteins la VM : menu Demarrer > Marche/Arret > Arreter.
@@ -745,7 +746,9 @@ C. LANCER LE TEST
 11. Securite Windows > Protection contre les virus et menaces > Gerer les parametres > Protection en temps reel : Desactive.
 12. Rempart : mode Automatique, page Sentinelles : en patrouille. Double-clic sur
     C:\RempartLab\VRAIS-VIRUS\1b-mesurer-ressources.cmd et attends 4 minutes sans toucher a rien (ce que Rempart consomme).
-    Ensuite, page Sentinelles : au repos (interrupteur en haut a droite).
+    Ensuite, page Sentinelles : au repos (interrupteur en haut a droite). NOUVEAU : Windows demande alors ton accord
+    (fenetre "Voulez-vous autoriser cette application...") : reponds Oui. C'est voulu : un virus ne peut plus baisser les
+    protections de Rempart en silence.
     Page Parametres : "Detection par apprentissage automatique", "Lecture des scripts", "Fil d'attaque", "Vigilance" et
     "Gardien du reseau" ALLUMES (reglage normal). "Laisser le gardien agir" reste ETEINT.
 13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il installe le faux Internet, l'essaie, et doit dire
