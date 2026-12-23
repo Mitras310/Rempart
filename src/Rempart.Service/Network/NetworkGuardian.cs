@@ -166,7 +166,7 @@ internal sealed class NetworkGuardian : IDisposable
     internal List<IPAddress> Answered(string? name, List<IPAddress> addresses)
     {
         _namesSeen = true;
-        if (name is not null && name.Trim().TrimEnd('.').Split('.')[0].Equals(OwnName, StringComparison.OrdinalIgnoreCase) || IsOwnList(addresses))
+        if (IsOwnQuestion(name) || IsOwnList(addresses))
         {
             return new List<IPAddress>();
         }
@@ -179,6 +179,14 @@ internal sealed class NetworkGuardian : IDisposable
 
         return addresses;
     }
+
+    /// <summary>
+    /// Windows demande ses propres adresses sous le nom de ce PC, ou sous « ..localmachine » (aucun vrai site ne commence par un point).
+    /// Reconnu au nom : la réponse arrive quelques millisecondes après l'arrivée d'une adresse, avant que Rempart ait relu les siennes
+    /// (vu en VM le 23/12, journal des noms de Windows).
+    /// </summary>
+    private static bool IsOwnQuestion(string? name) =>
+        name?.Trim() is { Length: > 0 } asked && (asked[0] == '.' || asked.TrimEnd('.').Split('.')[0].Equals(OwnName, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Deux adresses de ce PC ou plus dans une même réponse : c'est la liste de ses adresses, quel que soit le nom demandé (Windows en

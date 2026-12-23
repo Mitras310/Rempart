@@ -537,10 +537,15 @@ internal static class GuardianTests
             IPAddress bare = IPAddress.Parse("203.0.113.50"), known = IPAddress.Parse("203.0.113.51");
             guardian.Answered(Dns.GetHostName().ToLowerInvariant() + ".maison.", new() { bare });
             guardian.Answered(Dns.GetHostName(), new() { bare });
-            // Windows se nomme aussi autrement (nom vide…) : reconnu à ce que la réponse contient plusieurs adresses de ce PC.
+            // « ..localmachine », tel que Windows l'a demandé en VM : l'adresse vient d'arriver, Rempart ne la connaît pas encore comme sienne.
             var mine = guardian.IsMine;
-            guardian.IsMine = ip => ip.Equals(bare) || ip.Equals(Server);
+            guardian.IsMine = _ => false;
+            guardian.Answered("..localmachine", new() { bare });
             guardian.Answered("..localmachine", new() { Server, bare });
+
+            // Autre nom inconnu, ou vide : reconnu à ce que la réponse contient plusieurs adresses de ce PC.
+            guardian.IsMine = ip => ip.Equals(bare) || ip.Equals(Server);
+            guardian.Answered("ce-pc", new() { Server, bare });
             guardian.Answered(null, new() { bare, Server });
             guardian.IsMine = mine;
             guardian.Answered("www.exemple.fr", new() { known });

@@ -13,6 +13,8 @@ namespace Rempart.LabSim;
 ///   fi-installer   carte de bouclage seulement (test des vrais virus)
 ///   fi-servir      faux Internet, jusqu'à la fermeture du programme
 ///   fi-verifier    le faux Internet répond-il, et est-il le seul réseau ?
+///   gardien-temoin un seul programme inoffensif, qui appelle un serveur par son numéro, juste avant les vrais virus : le gardien
+///                  le voit-il ? (le faux Internet tourne déjà, dans un autre processus)
 ///   fi-noms        noms demandés à Windows pendant le test, recopiés dans un fichier texte
 ///   fi-essai       essais de développement, sur 127.0.0.1
 ///   gardien-essai  répétition à blanc sur le PC de développement : aucune carte, rien dans Téléchargements, les programmes
@@ -39,7 +41,7 @@ internal static class GuardianLab
         public List<string> Clues { get; } = new();
     }
 
-    private static readonly Case[] Cases =
+    private static Case[] Cases =
     {
         new() { Mode = "rappel", File = "facture-1187.exe", Title = "Prise de contrôle : rappelle son serveur toutes les 8 s", Attack = true },
         new() { Mode = "voleur", File = "lecteur-video.exe", Title = "Voleur : demande l'adresse publique, envoie 5 Mo à une messagerie", Attack = true },
@@ -89,6 +91,9 @@ internal static class GuardianLab
                 });
             case "fi-verifier":
                 return FakeInternet.Verify((name, ok, detail) => Console.WriteLine($"  {(ok ? "OK   " : "NON  ")} {name} : {detail}"));
+            case "gardien-temoin" when args.Length >= 2:
+                _rehearsal = args.Contains("--force-host");
+                return Try(() => Witness(args[1]));
             case "gardien":
                 int code = Run();
                 Console.WriteLine();
@@ -244,6 +249,48 @@ internal static class GuardianLab
         return Finish(results, report, good == Cases.Length ? 0 : 1);
     }
 
+    /// <summary>
+    /// Témoin : le programme « serveur appelé par son numéro » seul, environ une minute et demie. Une ligne de résultat, le détail dans
+    /// <paramref name="file"/>. N'empêche jamais le test des virus.
+    /// </summary>
+    private static void Witness(string file)
+    {
+        Cases = Cases.Where(c => c.Mode == "numero").ToArray();
+        string folder = Path.GetDirectoryName(Path.GetFullPath(file))!;
+        try
+        {
+            Prepare(Path.Combine(AppContext.BaseDirectory, "Rempart.NetSim.exe"));
+            Launch(folder);
+            Read(Settings().Acts);
+        }
+        finally
+        {
+            foreach (var c in Cases)
+            {
+                if (c.Process is not null)
+                {
+                    Program.Kill(c.Process);
+                }
+
+                try
+                {
+                    File.Delete(c.Path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    // gardé par Rempart, ou jamais écrit
+                }
+            }
+        }
+
+        var witness = Cases[0];
+        bool direct = witness.Clues.Any(l => l.Contains("par son numéro", StringComparison.Ordinal));
+        string line = $"{(direct ? "VU" : "PAS VU")} : serveur appelé par son numéro ({witness.Status}, {witness.Detail})";
+        File.WriteAllLines(file, new[] { line }.Concat(witness.Clues.Select(l => "  . " + l)), new UTF8Encoding(true));
+        Console.WriteLine();
+        Console.WriteLine("TEMOIN " + line);
+    }
+
     private static void Prepare(string simulator)
     {
         Say($"2/4  Préparation des {Cases.Length} programmes inoffensifs…", ConsoleColor.Cyan);
@@ -315,10 +362,11 @@ internal static class GuardianLab
             Thread.Sleep(1500);
         }
 
-        // Un logiciel de Windows, signé, vers le même nom douteux : le gardien ne doit pas le suivre.
+        // Un logiciel de Windows, signé, vers le même nom douteux : le gardien ne doit pas le suivre. Jamais sur le PC de développement
+        // (le nom y mènerait à un vrai serveur), ni pour le témoin.
         try
         {
-            using var signed = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "curl.exe"), "-s -m 8 -o NUL http://" + Program.S("maison-lab.duck", "dns.org") + "/")
+            using var signed = _rehearsal || Cases.Length == 1 ? null : Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "curl.exe"), "-s -m 8 -o NUL http://" + Program.S("maison-lab.duck", "dns.org") + "/")
             {
                 UseShellExecute = false, CreateNoWindow = true
             });

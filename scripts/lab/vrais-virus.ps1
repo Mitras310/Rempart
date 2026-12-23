@@ -668,6 +668,8 @@ function Write-Report {
                     $(switch ([string]$s.Gardien) { 'PAUSE' { 'aurait mis en pause' } 'INDICES' { 'a noté des indices' } default { 'rien' } })))
             if ($s.Serveurs) { $r.Add("         $($s.Serveurs)") }
         }
+        $temoin = Join-Path $script:Out 'temoin-gardien.txt'
+        if (Test-Path $temoin) { $r.Add("  Témoin inoffensif, avant les virus : $(@(Get-Content $temoin -Encoding UTF8)[0])") }
         if (-not @($launched | Where-Object { $_.Serveurs -or $_.Gardien }).Count) { $r.Add('  aucun virus lancé n''a appelé de serveur') }
         $r.Add('  (un virus arrêté tout de suite n''a pas eu le temps d''appeler ; journal complet : faux-internet.tsv)')
         $r.Add('')
@@ -1109,6 +1111,16 @@ if ($FauxInternet -and -not $EssaiSurCePC) {
     }
 }
 elseif ($FauxInternet) { $script:FauxJournal = Join-Path $script:Out 'faux-internet.tsv' }
+
+# Témoin, avant les virus : un programme inoffensif appelle un serveur par son numéro. Dit si le gardien voit bien ce geste dans
+# cette VM ; sans lui, « gardien : rien » ne se comprend pas. Quel que soit son résultat, le test continue.
+$temoin = Join-Path $script:Out 'temoin-gardien.txt'
+if ($FauxInternet -and -not $EssaiSurCePC -and $script:State.Phase -eq 'arrivee' -and -not (Test-Path $temoin)) {
+    Write-Line 'Témoin du gardien du réseau (programme inoffensif, environ 2 minutes)…' 'Cyan'
+    $w = Invoke-LabSim @('gardien-temoin', $temoin) 400
+    if (-not (Test-Path $temoin)) { [IO.File]::WriteAllText($temoin, "PAS FAIT : code $($w.Code) $($w.Output)", (New-Object Text.UTF8Encoding($true))) }
+    Write-Line "  $(@(Get-Content $temoin -Encoding UTF8)[0])" 'Gray'
+}
 
 $samples = @($script:State.Echantillons)
 $runStartLocal = (ConvertTo-Utc $script:State.DebutUtc).ToLocalTime()

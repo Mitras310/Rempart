@@ -382,7 +382,9 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   ses demandes de noms (DNS chiffré) paraît appeler ses serveurs par leur numéro ; un virus peut imiter un partage de fichiers
   entre particuliers pour cacher ses envois. Des rappels cachés dans une seule connexion restée ouverte, ou en HTTP/3 (UDP),
   n'ont pas de rythme visible. Au premier essai face à de vrais virus (VM du 23/12, faux Internet), neuf ont appelé un serveur
-  et il n'en a noté aucun : une cause est corrigée (serveur appelé par son numéro), pas encore revérifiée en VM.
+  et il n'en a noté aucun. Une cause est prouvée (journal des noms de Windows) et corrigée : le faux Internet prête l'adresse du
+  serveur à la VM, et Windows la donnait aussitôt en réponse à « ..localmachine », ce qui passait pour un nom de site. Propre à ce
+  banc : sur un vrai réseau, l'adresse d'un serveur n'est jamais celle du PC. Pas encore revérifiée en VM.
 * **Adaptation** : sur un petit PC ou pendant un long jeu, la patrouille avance moins vite : un fichier malveillant endormi
   depuis longtemps est trouvé plus tard (il est toujours analysé s'il se lance). Le plein écran n'est connu que si l'interface
   de Rempart tourne.

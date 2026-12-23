@@ -292,66 +292,99 @@ internal static partial class RealSamples
         }
 
         using var http = NewClient(key);
-        Directory.CreateDirectory(folder);
-        foreach (string old in Directory.GetFiles(folder, "*" + MaskedZipExtension).Concat(new[] { "lot.tsv", "resume-lot.txt" }.Select(f => Path.Combine(folder, f))))
-        {
-            File.Delete(old);
-        }
-
-        var lot = new StringBuilder(lines[0] + "\r\n");
-        var failures = new List<string>();
-        int picked = 0;
+        var done = new SortedDictionary<int, string>();
+        var failures = new SortedDictionary<int, string>();
         Console.WriteLine("Téléchargement…");
-        foreach (var (n, sha, line) in rows.OrderBy(r => r.N))
+        for (int pass = 0; pass <= RetryWaits.Length; pass++)
         {
-            byte[] zip;
-            int status;
-            try
+            // Le site répond parfois « error » pendant un moment, à tout : on insiste avant de renoncer.
+            bool retry = false;
+            foreach (var (n, sha, line) in rows.Where(r => !done.ContainsKey(r.N)).OrderBy(r => r.N))
             {
-                (status, zip) = Post(http, api, ("query", "get_file"), ("sha256_hash", sha));
-            }
-            catch (Exception ex)
-            {
-                failures.Add($"n° {n} ({sha[..16]}…) : {ex.Message}");
-                if (picked == 0 && failures.Count >= 3)
+                byte[] zip;
+                int status;
+                try
                 {
-                    Console.WriteLine();
-                    Console.WriteLine($"MalwareBazaar ne répond pas ({ex.Message}). Le réseau est-il branché ?");
-                    return 7;
+                    (status, zip) = Post(http, api, ("query", "get_file"), ("sha256_hash", sha));
+                }
+                catch (Exception ex)
+                {
+                    failures[n] = $"n° {n} ({sha[..16]}…) : {ex.Message}";
+                    retry = true;
+                    if (done.Count == 0 && failures.Count >= 3)
+                    {
+                        break; // réseau coupé : inutile d'essayer les autres maintenant
+                    }
+
+                    continue;
                 }
 
-                continue;
-            }
-
-            if (zip.Length < 4 || zip[0] != (byte)'P' || zip[1] != (byte)'K')
-            {
-                string why = JsonStatus(zip);
-                if (IsKeyRefused(status, why))
+                if (zip.Length < 4 || zip[0] != (byte)'P' || zip[1] != (byte)'K')
                 {
-                    Console.WriteLine();
-                    ReportRefusedKey(fromSaved, status, why);
-                    return 6;
+                    string why = JsonStatus(zip);
+                    if (IsKeyRefused(status, why))
+                    {
+                        Console.WriteLine();
+                        ReportRefusedKey(fromSaved, status, why);
+                        return 6;
+                    }
+
+                    failures[n] = $"n° {n} ({sha[..16]}…) : réponse {status} {Excerpt(zip, key)}";
+                    retry |= why is not ("file_not_found" or "illegal_sha256_hash" or "no_sha256_hash");
+                    Thread.Sleep(300);
+                    continue;
                 }
 
-                failures.Add($"n° {n} ({sha[..16]}…) : {(why.Length > 0 ? why : "réponse " + status)}");
-                continue;
+                if (done.Count == 0)
+                {
+                    // Le lot précédent n'est effacé qu'ici : une panne du site ne fait rien perdre.
+                    Directory.CreateDirectory(folder);
+                    foreach (string old in Directory.GetFiles(folder, "*" + MaskedZipExtension).Concat(new[] { "lot.tsv", "resume-lot.txt" }.Select(f => Path.Combine(folder, f))))
+                    {
+                        File.Delete(old);
+                    }
+
+                    if (!fromSaved)
+                    {
+                        SaveKey(key); // acceptée par MalwareBazaar : gardée pour les prochaines fois
+                    }
+                }
+
+                failures.Remove(n);
+                done[n] = line;
+                Unmask(zip);
+                File.WriteAllBytes(Path.Combine(folder, $"{n:000}{MaskedZipExtension}"), zip);
+                Console.Write($"\r  {done.Count}/{rows.Count} téléchargés…");
+                Thread.Sleep(300);
             }
 
-            if (picked == 0 && !fromSaved)
+            if (!retry || pass == RetryWaits.Length)
             {
-                SaveKey(key); // acceptée par MalwareBazaar : gardée pour les prochaines fois
+                break;
             }
 
-            picked++;
-            Unmask(zip);
-            File.WriteAllBytes(Path.Combine(folder, $"{n:000}{MaskedZipExtension}"), zip);
-            lot.Append(line).Append("\r\n");
-            Console.Write($"\r  {picked}/{rows.Count} téléchargés…");
-            Thread.Sleep(300);
+            Console.WriteLine();
+            Console.WriteLine($"  {rows.Count - done.Count} fichier(s) refusé(s) par le site ({failures.First().Value}).");
+            Console.WriteLine($"  Nouvel essai dans {RetryWaits[pass]} secondes, ne ferme pas cette fenêtre…");
+            Thread.Sleep(RetryWaits[pass] * 1000);
         }
 
         Console.WriteLine();
-        File.WriteAllText(Path.Combine(folder, "lot.tsv"), lot.ToString(), new UTF8Encoding(false));
+        int picked = done.Count;
+        if (picked == 0)
+        {
+            Console.WriteLine("RIEN n'a été téléchargé, même en insistant :");
+            foreach (string failure in failures.Values.Take(10))
+            {
+                Console.WriteLine("  " + failure);
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("Ne lance pas le test. Attends une demi-heure et relance ce fichier. Si ça recommence, envoie une photo à Claude.");
+            return 7;
+        }
+
+        File.WriteAllText(Path.Combine(folder, "lot.tsv"), lines[0] + "\r\n" + string.Concat(done.Values.Select(l => l + "\r\n")), new UTF8Encoding(false));
         var summary = new StringBuilder();
         summary.AppendLine(targeted
             ? $"LOT CIBLÉ, téléchargé le {DateTime.UtcNow:dd/MM/yyyy à HH:mm} UTC : {picked}/{rows.Count} virus déjà connus de Rempart"
@@ -366,7 +399,7 @@ internal static partial class RealSamples
             }
         }
 
-        foreach (string failure in failures.Take(10))
+        foreach (string failure in failures.Values.Take(10))
         {
             summary.AppendLine("  échec : " + failure);
         }
@@ -380,7 +413,19 @@ internal static partial class RealSamples
             Console.WriteLine($"ATTENTION : {rows.Count - picked} échantillon(s) n'ont pas pu être retéléchargés : le test portera sur les {picked} autres.");
         }
 
-        return picked > 0 ? 0 : 5;
+        return 0;
+    }
+
+    /// <summary>Attentes entre deux essais, en secondes.</summary>
+    private static readonly int[] RetryWaits = { 15, 45, 90, 150 };
+
+    /// <summary>Début de la réponse du site, sur une ligne, sans la clé.</summary>
+    private static string Excerpt(byte[] body, string key)
+    {
+        string text = new(Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 400)).Replace(key, "(clé)", StringComparison.OrdinalIgnoreCase)
+            .Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+        text = System.Text.RegularExpressions.Regex.Replace(text, "\\s+", " ").Trim();
+        return text.Length > 140 ? text[..140] + "…" : text;
     }
 
     /// <summary>Clé Auth-Key : celle gardée dans cette VM, sinon demandée (null si trop courte).</summary>
