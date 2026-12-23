@@ -144,12 +144,28 @@ public static partial class LureFile
         }
     }
 
+    /// <summary>Réseau d'entreprise auquel ce PC appartient (« » : aucun) : ses serveurs portent son nom.</summary>
+    private static readonly string Company = CompanyName();
+
+    private static string CompanyName()
+    {
+        try
+        {
+            string name = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().DomainName;
+            return name.Contains('.') ? name : "";
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException)
+        {
+            return "";
+        }
+    }
+
     /// <summary>Près : ce PC, un ordinateur du réseau. Loin : un nom de site. Étrange : une adresse sans nom, ou un site déguisé en partage.</summary>
     private enum Far { Near, Named, Strange }
 
     private static Far Distance(string path, string host) =>
         CommandLineAnalyzer.IsPublicAddress(host) || path.Contains("@ssl", StringComparison.OrdinalIgnoreCase) || PortMark().IsMatch(path) || path.Contains("davwwwroot", StringComparison.OrdinalIgnoreCase) ? Far.Strange
-        : IPAddress.TryParse(host, out _) || !host.Contains('.') || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".lan", StringComparison.OrdinalIgnoreCase) ? Far.Near
+        : IPAddress.TryParse(host, out _) || !host.Contains('.') || Company.Length > 0 && host.EndsWith("." + Company, StringComparison.OrdinalIgnoreCase) || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".lan", StringComparison.OrdinalIgnoreCase) ? Far.Near
         : Far.Named;
 
     /// <summary>« file://serveur/partage/x » et « file:\\serveur\partage\x » deviennent « \\serveur\partage\x » ; un fichier de ce PC reste tel quel.</summary>

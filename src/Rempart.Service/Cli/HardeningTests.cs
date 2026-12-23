@@ -402,6 +402,12 @@ internal static class HardeningTests
             .Select(n => Path.Combine(systemDir, n)).Where(File.Exists).All(p => PersistenceShield.LoginDoor(PersistenceShield.TrueName(p), checker.Verify(p).Level) is null), "");
         truth("Outil de l'écran de connexion remplacé par une invite de commandes", PersistenceShield.LoginDoor(PersistenceShield.TrueName(Path.Combine(systemDir, S("cm", "d.exe"))), TrustLevel.Microsoft) is not null &&
             PersistenceShield.LoginDoor(null, TrustLevel.Unsigned) is not null && PersistenceShield.LoginDoor("sr", TrustLevel.Unknown) is null, "vrai nom écrit dans le fichier, pas celui du fichier");
+        var forced = PersistenceShield.ForcedSettings("{ \"*\": { \"installation_mode\": \"allowed\" }, \"abc\": { \"installation_mode\": \"force_installed\", \"update_url\": \"https://exemple.invalid/u.xml\" }, \"def\": 3 }");
+        truth("Extensions imposées au navigateur : règle écrite en JSON", forced.Count == 1 && forced[0] == ("abc", "https://exemple.invalid/u.xml") && PersistenceShield.ForcedSettings("{ abîmé").Count == 0 &&
+            PersistenceShield.ForcedSettings(null).Count == 0, "");
+        truth("Extensions imposées au navigateur : magasin officiel ou inconnu", PersistenceShield.FromStore("") && PersistenceShield.FromStore("https://clients2.google.com/service/update2/crx") &&
+            PersistenceShield.FromStore("https://edge.microsoft.com/extensionwebstorebase/v1/crx") && !PersistenceShield.FromStore("https://notgoogle.com/a") && !PersistenceShield.FromStore("file:///C:/a.crx") &&
+            !PersistenceShield.FromStore("http://clients2.google.com/a"), "");
         truth("Accès à Internet détourné", PersistenceShield.Proxy("1", "192.0.2.7:8080", null) == "192.0.2.7:8080" && PersistenceShield.Proxy("0", "192.0.2.7:8080", null) == "" &&
             PersistenceShield.Proxy(null, null, "http://192.0.2.7/a.pac") == "http://192.0.2.7/a.pac" && PersistenceShield.Proxy(null, null, null) == "", "réglage éteint : rien");
         truth("Autorité lue dans la liste de Windows", PersistenceShield.Certificate([3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 9, 9, 32, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 7, 8, 9]) is [7, 8, 9] &&

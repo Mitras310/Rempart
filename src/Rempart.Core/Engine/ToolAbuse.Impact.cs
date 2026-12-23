@@ -87,7 +87,8 @@ public static partial class ToolAbuse
     {
         try
         {
-            var file = Util.LocalFile.IsRemote(path) ? null : new FileInfo(Environment.ExpandEnvironmentVariables(path));
+            path = Environment.ExpandEnvironmentVariables(path);
+            var file = Util.LocalFile.IsRemote(path) ? null : new FileInfo(path);
             return file is { Exists: true, Length: < 65536 } ? File.ReadAllText(file.FullName) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)

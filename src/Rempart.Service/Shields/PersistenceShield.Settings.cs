@@ -34,6 +34,7 @@ public sealed partial class PersistenceShield
     {
         @"SOFTWARE\Policies\Google\Chrome\ExtensionInstall{~}Forcelist", @"SOFTWARE\Policies\Microsoft\Edge\ExtensionInstall{~}Forcelist",
         @"SOFTWARE\Policies\BraveSoftware\Brave\ExtensionInstall{~}Forcelist", @"SOFTWARE\Policies\Chromium\ExtensionInstall{~}Forcelist",
+        @"SOFTWARE\Policies\Vivaldi\ExtensionInstall{~}Forcelist", @"SOFTWARE\Policies\Opera Software\Opera\ExtensionInstall{~}Forcelist",
         @"SOFTWARE\Policies\Mozilla\Firefox\Extensions\Install"
     };
 

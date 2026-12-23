@@ -46,7 +46,7 @@
 | Pare-feu | Windows Filtering Platform (mode utilisateur, session dynamique) | Filtrage au niveau noyau, filtres retirés automatiquement si le service s'arrête. |
 | Moteur de motifs | Aho-Corasick maison (octets, flux, tableaux compacts) | Des dizaines de milliers de motifs ASCII + UTF-16 en un seul passage, sans dépendance. |
 | Règles YARA | Interpréteur maison (≈ 98 % des règles publiques : expressions régulières, xor/base64, boucles, modules `pe` et `hash`) | ~10 800 règles (signature-base + YARA Forge core) : atomes ≤ 12 octets dans un seul automate (données mises en minuscules, casse vérifiée ensuite), atome pris n'importe où dans un motif hexadécimal (vérification à rebours), expressions régulières évaluées seulement autour de leur texte fixe, dans une fenêtre bornée par leur longueur maximale ; module `pe` lu une seule fois par fichier, à la demande ; chaque expression régulière n'est préparée qu'à sa première utilisation (la plupart ne servent jamais : ~480 Mo de mémoire en moins par programme). Les blocs de travail des gros fichiers sont rendus à Windows par un gardien (`Util/MemoryTrim.cs`), dans le service et dans chaque agent. |
-| Modèle de détection | Arbres de décision LightGBM (500 arbres) entraînés sur EMBER2024, lus par un évaluateur C# maison ; extraction des 2 480 caractéristiques PE de `thrember` réécrite en C# (identique à la bibliothèque Python sur 6 100 fichiers sains et abîmés) | Juge un programme jamais vu d'après sa structure, sur le processeur (~20 ms), sans Internet ni carte graphique ; chaque avis est expliqué (contributions de chaque caractéristique regroupées en raisons en clair). Modèle compressé (~1 Mo) intégré à `Rempart.Core.dll`. |
+| Modèle de détection | Arbres de décision LightGBM (1 200 arbres) entraînés sur EMBER2024, lus par un évaluateur C# maison ; extraction des 2 480 caractéristiques PE de `thrember` réécrite en C# (identique à la bibliothèque Python sur 6 100 fichiers sains et abîmés) | Juge un programme jamais vu d'après sa structure, sur le processeur (~20 ms), sans Internet ni carte graphique ; chaque avis est expliqué (contributions de chaque caractéristique regroupées en raisons en clair). Modèle compressé (~1 Mo) intégré à `Rempart.Core.dll`. |
 | Dépliage des scripts | Analyseurs lexicaux maison (JScript, VBScript, PowerShell, Batch) : chaînes remplacées par des repères, puis réécriture jusqu'à stabilité (concaténations, codes de caractères, `split/reverse/join`, `replace`, `-f`, `StrReverse`, propagation des constantes entre variables, `%var:~d,l%`…), décodage Base64 / hexadécimal / gzip, jusqu'à 3 couches imbriquées | Un script camouflé est jugé à son arrivée sur ce qu'il ferait (lancer, télécharger, écrire, exécuter du code fabriqué, se cacher, s'inscrire au démarrage), comme Windows le déplierait au lancement : une capacité **cachée** (absente du texte, présente une fois déplié) pèse lourd, un programme encodé à l'intérieur est analysé comme un fichier. Règles, YARA et analyse des lignes de commande relisent ce qui était caché. Budget de 4 s par script, scripts web (bundles) laissés de côté. |
 | Bac à sable des scripts | Interpréteur JavaScript Jint (BSD-2-Clause, écrit en C#, analyseur Acornima BSD-3-Clause) exécuté dans un programme à part (`Rempart.Service.exe --script-emulate`), enfermé dans un job Windows (un seul processus, 768 Mo, tué à la fermeture), sans aucun objet .NET exposé ; faux Windows Script Host (WScript.Shell, FileSystemObject, XMLHTTP, ADODB.Stream, XMLDOM, WMI, Planificateur…) qui note chaque geste sans le faire ; compilation conditionnelle `@cc_on` lue comme JScript ; limites de temps (3 s), d'instructions, de mémoire et de récursion | Un camouflage, aussi épais soit-il, finit par appeler les objets de Windows : le bac à sable voit l'adresse téléchargée, le fichier écrit (un programme déposé est analysé comme un fichier), la commande lancée (jugée comme au lancement), la recopie au démarrage, la description du PC envoyée. Exécuté pour les JScript reconnus et pour tout `.js` arrivé d'Internet ou rangé là où arrivent les fichiers reçus (hors dossiers de développement), une seule fois par contenu. |
 | Raccourcis | Lecteur MS-SHLLINK maison (cible locale, bloc de variables, liste d'éléments du Shell, arguments, icône) | La commande d'un raccourci est jugée comme au lancement ; les arguments repoussés derrière des espaces (invisibles dans les propriétés) et l'icône d'emprunt sont relevés. Un chemin lu dans un fichier ou au démarrage de Windows et qui mène à un autre ordinateur (`\\serveur\…`) est jugé sur son adresse, jamais ouvert (`Util/LocalFile.cs`) : le simple fait de demander s'il existe s'y connecte. |
@@ -71,21 +71,24 @@ détection n'en dépend jamais.
 * **Modèle de détection** (programmes PE seulement, désactivable) : trois paliers réglés sur des programmes sains jamais vus
   pendant l'entraînement (« inhabituel » +15, « suspect » +50, « malveillant » +80). Traité comme une heuristique, donc soumis
   aux mêmes réductions de confiance ; n'est même pas consulté là où une heuristique ne peut pas changer le verdict. Pas
-  appliqué aux contenus exécutés en mémoire vus par AMSI (non réglé pour eux). Mesure de la version 2026.12.14-v1 sur les
-  540 000 programmes de test d'EMBER2024 (jamais vus à l'entraînement, données de 2023-2024) : 88,5 % des malveillants
-  au-dessus du palier « suspect » pour 0,1 % de fausses alertes, 77,1 % au-dessus du palier « malveillant » pour 0,01 % ;
-  sur les 6 315 malveillants « difficiles » du jeu challenge : 29,0 % et 23,8 %. Sur 45 842 programmes sains d'un PC de
-  développement, le modèle n'ajoute aucune alerte en sensibilité standard (une en sensibilité élevée). Ces chiffres valent pour ces données ; des
+  appliqué aux contenus exécutés en mémoire vus par AMSI (non réglé pour eux). Version 2026.12.23-v2 : 2,6 millions
+  de programmes d'EMBER2024 (2023-2024), mesurée sur les six dernières semaines du jeu de test, jamais vues : 270 000 programmes,
+  dont 135 033 malveillants. Au palier « suspect », 91,3 % reconnus pour 0,1 % de fausses alertes (version précédente, mêmes
+  programmes : 87,7 %) ; au palier « malveillant », 78,0 % pour 0,0044 % (75,9 % pour 0,010 %). Malveillants signés, à 0,1 % de
+  fausses alertes : 69,5 % (51,6 %), avant l'avis du modèle réservé aux programmes signés. Sur 3 157 malveillants « difficiles »
+  du jeu challenge : 47,6 % et 32,6 % (10,3 % et 5,2 %) ; l'autre moitié de ce jeu a servi à l'entraînement, le progrès est donc
+  sans doute plus petit sur des ruses d'une autre sorte. Sur 45 843 programmes sains du PC de réglage, 3 passent le palier
+  « suspect » avant les réductions de confiance, aucun le palier « malveillant ». Ces chiffres valent pour ces données ; des
   programmes plus récents seront moins bien reconnus.
 * **Centre de décision — règle du témoin unique** (`DecisionCenter`) : sous son palier « quasi certain », l'avis du modèle
   ne suffit pas à mettre un fichier en quarantaine. Il peut donner l'alerte (lancement mis en pause, décision demandée),
   et son avis « malveillant » compte comme « suspect » (+50) tant qu'aucun second indice indépendant d'au moins 25 points
   ne le confirme (règle, YARA, empreinte, signature invalide, nom trompeur… ; le contexte — emplacement à risque, marque du
   Web — ne compte pas : un logiciel honnête téléchargé l'a aussi). Le total reste alors sous le seuil de quarantaine et la
-  retenue est expliquée. Une boîte dont le contenu est jugé ainsi en hérite. Raison : au palier « malveillant » (0,9922),
-  le programme sain le mieux noté du PC de réglage est à 0,9919 — zéro fausse alerte, mais presque aucune marge. Le palier
-  « quasi certain » (0,9992) est réglé avec une marge : au plus 0,001 % de fausses alertes sur EMBER2024 (1 sur 270 000)
-  et 2 points de score brut au-dessus de ce programme ; il reconnaît encore 54,6 % des malveillants du lot test.
+  retenue est expliquée. Une boîte dont le contenu est jugé ainsi en hérite. Raison : au palier « malveillant » (0,9975),
+  le programme sain le mieux noté du PC de réglage est à 0,9960 — zéro fausse alerte, mais peu de marge. Le palier
+  « quasi certain » (0,9998) est réglé avec une marge : aucune fausse alerte sur les 134 967 programmes sains du test
+  et 2,8 points de score brut au-dessus de ce programme ; il reconnaît encore 58,6 % des malveillants du lot test.
 * **Fil d'attaque** (cerveau « comportement », `Engine/Story/AttackStory.cs` + `Behavior/StoryKeeper.cs`) : chaque indice
   de comportement — de tous les boucliers, même sous le seuil, et de l'analyse de chaque lancement (règles de la ligne de
   commande, commande de reconnaissance, programme inconnu jugé suspect) — est rattaché à la **famille** du processus qui l'a
@@ -373,6 +376,9 @@ détection n'en dépend jamais.
     Excel, Bureau à distance, Windows Sandbox, faux réglage de Windows. Lus sans être ouverts, sans contacter de serveur ; un
     ordinateur du réseau local ne donne aucune remarque, et la commande qu'ils cachent est jugée comme les autres.
   * *Annuaire de Windows* (`HostsGuard`) : site de sécurité coupé, ou site connu envoyé à une adresse d'Internet. Alerte seulement.
+  * *Extensions imposées au navigateur* (`PersistenceShield.Browsers.cs`) : la règle « ExtensionSettings », seconde façon d'écrire
+    ce qui était déjà surveillé (« ExtensionInstallForcelist »), est lue aussi ; Vivaldi et Opera ajoutés. Alerte seulement.
+    Une extension choisie par l'utilisateur dans le magasin, puis devenue malveillante, n'est pas vue.
   * *Assistants de programmation* (`PersistenceShield.Assistants.cs`) : commandes ajoutées aux réglages de Claude, Codex, Cursor, Gemini,
     Copilot, Windsurf ou VS Code (vers des paquets de 2025-2026), jugées comme un démarrage automatique. Alerte seulement ; les
     réglages rangés dans un projet ne sont pas lus, leur commande est jugée quand elle se lance.

@@ -40,7 +40,8 @@ public sealed partial class PersistenceShield
 
     private readonly Dictionary<string, FileStamp> _doors = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _authorities = new(StringComparer.OrdinalIgnoreCase);
-    private bool _authoritiesReady;
+    private readonly HashSet<string> _proxyHives = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _authorityHives = new(StringComparer.OrdinalIgnoreCase); // celle d'un compte n'apparaît qu'à l'ouverture de sa session
     private FileStamp _hosts;
     private HashSet<string> _hijacks = new(StringComparer.OrdinalIgnoreCase);
 
@@ -51,10 +52,11 @@ public sealed partial class PersistenceShield
             PollLoginTools();
             PollAuthorities();
             PollHosts();
+            PollExtensions();
         }
         catch (Exception ex)
         {
-            Log.LogDebug(ex, "Surveillance de l'écran de connexion et des autorités interrompue");
+            Log.LogDebug(ex, "Surveillance de l'écran de connexion, des autorités et des navigateurs interrompue");
         }
     }
 
@@ -159,18 +161,17 @@ public sealed partial class PersistenceShield
                 PollAuthorities(hive, $@"HKU\{sid}");
             }
         }
-
-        _authoritiesReady = true;
     }
 
     private void PollAuthorities(RegistryKey hive, string root)
     {
+        bool first = _authorityHives.Add(root);
         using var list = hive.OpenSubKey(RootAuthorities);
         foreach (string thumbprint in list?.GetSubKeyNames() ?? Array.Empty<string>())
         {
-            if (!_authorities.Add($@"{root}\{thumbprint}") || !_authoritiesReady)
+            if (!_authorities.Add($@"{root}\{thumbprint}") || first)
             {
-                continue; // déjà là au démarrage de Rempart : elle ne rassure de toute façon personne (autorité ajoutée sur ce PC)
+                continue; // déjà là avant Rempart : elle ne rassure de toute façon personne (autorité ajoutée sur ce PC)
             }
 
             using var key = list!.OpenSubKey(thumbprint);
@@ -236,7 +237,7 @@ public sealed partial class PersistenceShield
         seen.Add(id);
         string before = _settings.TryGetValue(id, out var state) ? state.Norm : "";
         _settings[id] = new SettingState(now, null, RegistryValueKind.None);
-        if (baseline || now.Length == 0 || now.Equals(before, StringComparison.OrdinalIgnoreCase))
+        if (_proxyHives.Add(root) || baseline || now.Length == 0 || now.Equals(before, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }

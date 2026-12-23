@@ -1,26 +1,26 @@
 {
-  "version": "2026.12.14-v1",
+  "version": "2026.12.23-v2",
   "maxBytes": 104857600,
   "measures": {
-    "notice": "seuil 0.62303 ; fausses alertes EMBER2024 1 % ; détectés 96.7 % ; challenge 53.3 % ; programmes sains du PC de réglage au-dessus 56/45842",
-    "suspicious": "seuil 0.95278 ; fausses alertes EMBER2024 0.1 % ; détectés 88.5 % ; challenge 29.0 % ; programmes sains du PC de réglage au-dessus 4/45842",
-    "malicious": "seuil 0.99220 ; fausses alertes EMBER2024 0.01 % ; détectés 77.1 % ; challenge 23.8 % ; programmes sains du PC de réglage au-dessus 0/45842",
-    "certain": "seuil 0.99920 ; sains EMBER2024 au-dessus 1/270000 ; détectés 54.6 % ; challenge 0.2 % ; marge sur le programme sain du PC de réglage le mieux noté 2.33 (score brut)"
+    "notice": "seuil 0.49638 ; fausses alertes EMBER2024 1 % ; détectés 98.2 % ; difficiles 72.1 % ; programmes sains du PC de réglage au-dessus 51/45843",
+    "suspicious": "seuil 0.96553 ; fausses alertes EMBER2024 0.1 % ; détectés 91.3 % ; difficiles 47.6 % ; programmes sains du PC de réglage au-dessus 3/45843",
+    "malicious": "seuil 0.99753 (relevé au-dessus du programme sain du PC de réglage le mieux noté, marge 0.47 en score brut) ; fausses alertes EMBER2024 0.0044 % ; détectés 78.0 % ; difficiles 32.6 % ; programmes sains du PC de réglage au-dessus 0/45843",
+    "certain": "seuil 0.99977 ; sains EMBER2024 au-dessus 0/134967 ; détectés 58.6 % ; difficiles 17.4 % ; marge sur le programme sain du PC de réglage le mieux noté 2.84 (score brut)"
   },
   "notice": {
-    "probability": 0.623030437472111,
+    "probability": 0.49637876150745275,
     "score": 15
   },
   "suspicious": {
-    "probability": 0.9527826692516863,
+    "probability": 0.9655290540005247,
     "score": 50
   },
   "malicious": {
-    "probability": 0.9922049153615303,
+    "probability": 0.9975273768433653,
     "score": 80
   },
   "certain": {
-    "probability": 0.9992028374653178,
+    "probability": 0.9997672817074217,
     "score": 80
   }
 }
