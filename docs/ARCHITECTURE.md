@@ -155,6 +155,20 @@ détection n'en dépend jamais.
   écran, économiseur, PC au calme. Le rythme ne tombe jamais à zéro de son fait. Les boucliers en temps réel, les règles et les
   seuils n'en dépendent pas (vérifié par l'auto-test : réglages de détection identiques, cerveau allumé ou éteint). Seul un
   oui/non « plein écran » vient de l'interface, jamais le nom de l'application ; aucune frappe, aucun délai d'inactivité.
+* **Gardien du réseau** (cerveau 9, `Engine/Investigation/NetworkReasoning.cs`, `NetworkMemory.cs` et
+  `Service/Network/NetworkGuardian.cs`, désactivable) : ce que les programmes INCONNUS font d'Internet et du réseau local. Ni les
+  logiciels signés, ni les navigateurs, ni les dossiers protégés, ni les programmes approuvés ne sont suivis ; le contenu des
+  échanges n'est jamais lu.
+  * Ses yeux : connexions et volumes du pare-feu, et noms de sites demandés à Windows (événement 3008 du client DNS).
+  * Ses indices : serveur rappelé à intervalle régulier, site de rendez-vous (tunnel, nom à adresse changeante, texte ou fichier
+    anonyme, messagerie pour robots, minage, passerelle Tor), noms tirés au hasard, serveur appelé par son numéro, envoi massif,
+    e-mails ou FTP, balayage des appareils voisins, serveur d'un programme déjà arrêté.
+  * Son avis : il ne juge jamais seul. Ses indices sont l'angle « Réseau » du détective, à côté du contenu, de la provenance et
+    des gestes. Avec une provenance Internet, il peut conduire à une pause ; à un arrêt, seulement aux côtés d'une autre piste
+    solide (au moins 40 points, ou deux autres pistes).
+  * Sa mémoire (`network-memory.json`) : des empreintes seulement, jamais un nom de site ; une destination contactée trois jours
+    différents par un programme sans indice devient habituelle. Les serveurs des programmes arrêtés sont retenus 30 jours.
+  * Deux modes : observer (départ : il note « aurait mis en pause » et ne change rien) ou agir (`NetworkBrainActs`).
 * **Fausses alertes corrigées à la source** (`Rules/DetectionRule.cs`, `Ml/KnownPrograms.cs`) : une règle peut nommer les mots
   ordinaires qui contiennent par hasard un de ses motifs (« NoLevelsAssociated », présent dans tous les jeux Unreal, contient le
   nom du programme qui garde les mots de passe) ; ces apparitions sont retranchées, une seule autre suffit à la déclencher. Un
@@ -336,6 +350,10 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   déjà ouverte ne peut pas être coupée (elle ne peut plus se rouvrir) ; la colonne « Disque » compte toutes les lectures et
   écritures d'un programme, pas seulement celles du disque.
 
+* **Gardien du réseau** : il ne suit ni un logiciel signé, ni un programme installé dans un dossier protégé, même détourné. Un
+  virus qui parle rarement, à un site ordinaire, sans rythme et sans gros envoi lui échappe. Un programme qui fait lui-même
+  ses demandes de noms (DNS chiffré) paraît appeler ses serveurs par leur numéro ; un virus peut imiter un partage de fichiers
+  entre particuliers pour cacher ses envois. Il n'a encore été essayé que sur des attaques imitées, sans vrai trafic.
 * **Adaptation** : sur un petit PC ou pendant un long jeu, la patrouille avance moins vite : un fichier malveillant endormi
   depuis longtemps est trouvé plus tard (il est toujours analysé s'il se lance). Le plein écran n'est connu que si l'interface
   de Rempart tourne.

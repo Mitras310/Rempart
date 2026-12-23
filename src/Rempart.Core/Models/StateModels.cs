@@ -218,6 +218,9 @@ public sealed class StatusSnapshot
     /// <summary>Fichiers dont Vigilance retient la provenance (null : cerveau éteint).</summary>
     public int? VigilanceFileCount { get; set; }
 
+    /// <summary>Cerveau « Gardien du réseau » (null : éteint).</summary>
+    public GuardianInfo? Guardian { get; set; }
+
     /// <summary>Cerveau « Adaptation » : puissance du PC et rythme du moment (null : éteint).</summary>
     public Rempart.Core.Engine.Adapting.AdaptationInfo? Adaptation { get; set; }
     public bool DriverConnected { get; set; }
@@ -246,4 +249,17 @@ public sealed class RuleHoldInfo
 
     /// <summary>Les dernières confiances accordées (fichier + règle), pour pouvoir revenir sur une réponse.</summary>
     public List<Engine.TrustedRuleFile> Trusted { get; set; } = new();
+}
+
+/// <summary>État du gardien du réseau, pour l'interface.</summary>
+public sealed class GuardianInfo
+{
+    /// <summary>Faux : il observe seulement.</summary>
+    public bool Acts { get; set; }
+
+    /// <summary>Programmes inconnus suivis en ce moment.</summary>
+    public int Watched { get; set; }
+    public DateTime StartedUtc { get; set; }
+    public int WouldHaveActed { get; set; }
+    public int Acted { get; set; }
 }

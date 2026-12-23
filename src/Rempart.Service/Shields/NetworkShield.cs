@@ -32,7 +32,11 @@ public sealed class NetworkShield : ShieldBase
     {
         Firewall = new FirewallEngine(engine, Log);
         Firewall.NewFlow += OnFlow;
+        Guardian = new NetworkGuardian(engine, Log);
     }
+
+    /// <summary>Cerveau 9 : ce que les programmes inconnus font du réseau.</summary>
+    internal NetworkGuardian Guardian { get; }
 
     /// <summary>Pare-feu configurable (page « Pare-feu ») et compteur réseau.</summary>
     public FirewallEngine Firewall { get; }
@@ -62,6 +66,7 @@ public sealed class NetworkShield : ShieldBase
         }
 
         Firewall.Start();
+        Guardian.Start(Firewall);
 
         _poll = new Timer(_ => Poll(), null, 500, 2000);
         if (fw)
@@ -77,6 +82,7 @@ public sealed class NetworkShield : ShieldBase
     protected override void OnStop()
     {
         _poll?.Dispose();
+        Guardian.Stop(Firewall);
         Firewall.Stop();
         _firewall.Dispose();
         _connections.Clear();

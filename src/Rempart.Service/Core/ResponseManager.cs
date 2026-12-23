@@ -293,15 +293,26 @@ public sealed class ResponseManager
     /// score ≥ seuil suspect → suspension et demande de décision (ou simple alerte).
     /// </summary>
     /// <param name="storyFact">Faux quand l'indice a déjà été décomposé pour le fil d'attaque (analyse d'un lancement).</param>
+    /// <param name="lens">Angle de l'enquête auquel appartient l'indice : comportement, ou réseau (gardien du réseau).</param>
     /// <param name="subjectPath">Fichier en cause désigné par l'enquête quand ce n'est pas l'image (bibliothèque lancée par
     /// rundll32, script lu par un interpréteur) : mis en quarantaine avec l'arrêt.</param>
     public ActionTaken HandleProcessThreat(ProcessRecord proc, int score, string threatName, ThreatCategory category, string reason,
         ShieldBase shield, bool quarantineImage, bool suspendOnSuspicious, bool blockNetwork = false, bool storyFact = true,
-        string? subjectPath = null)
+        string? subjectPath = null, Lens lens = Lens.Behaviour)
     {
         if (storyFact)
         {
             _engine.Stories.OnThreat(proc, score, threatName, category, reason);
+            if (lens == Lens.Behaviour && score > 0)
+            {
+                lock (proc.Sync)
+                {
+                    if (proc.Gestures.Count < 8 && !proc.Gestures.Contains((score, reason)))
+                    {
+                        proc.Gestures.Add((score, reason));
+                    }
+                }
+            }
         }
 
         if (proc.Handled)
@@ -328,7 +339,8 @@ public sealed class ResponseManager
         if (storyFact && !allowedBefore && proc.Case is { } opened && score >= Detective.LineMinimum && score < malicious)
         {
             // Les faits s'accumulent dans le dossier (deux comportements différents se renforcent un peu), dans une limite.
-            var augmented = opened.With(Lens.Behaviour, score, reason);
+            // Le gardien du réseau, lui, a déjà rangé ses indices dans le dossier qu'il partage.
+            var augmented = lens == Lens.Network ? opened : opened.With(lens, score, reason);
             if (augmented.Clues.Count <= 40)
             {
                 proc.Case = augmented;
@@ -377,6 +389,8 @@ public sealed class ResponseManager
         {
             // Mémoire immunitaire : la ligne de commande de l'attaque est retenue (relancée, elle sera reconnue d'emblée).
             _engine.Immune?.OnProcessThreat(proc, score, threatName, category);
+            // Gardien du réseau : le serveur de ce programme est retenu, un complice qui le contacte sera reconnu.
+            _engine.Network.Guardian.OnStopped(proc);
         }
 
         if (AuditOnly)
@@ -681,6 +695,7 @@ public sealed class ResponseManager
                     ProcessNative.Resume(proc.Pid);
                     proc.Suspended = false;
                     _engine.Network.UnblockTemporary(proc.ImagePath);
+                    _engine.Network.Guardian.OnAllowed(proc);
                 }
 
                 // Un outil de Windows (cmd, PowerShell, msiexec…) n'est jamais exclu pour toujours depuis une alerte : l'exclure

@@ -742,6 +742,8 @@ public static class StoryStages
         ("ProcessCreate", AttackStage.Execution), ("WriteAndRun", AttackStage.Execution), ("Wmic.Xsl", AttackStage.Execution),
         ("Cmstp.", AttackStage.Execution), ("Certoc.", AttackStage.Execution),
         (".Download", AttackStage.Delivery), ("Bitsadmin", AttackStage.Delivery),
+        // Gardien du réseau : propagation, envoi (« Upload » plus haut), sinon conversation avec un serveur.
+        ("Network/Sweep", AttackStage.Lateral), ("Network/", AttackStage.Control),
         ("RemoteControlPort", AttackStage.Control), ("Netcat", AttackStage.Control), ("Beacon", AttackStage.Control),
         (U("Command{~}Stager"), AttackStage.Control), ("Finger.", AttackStage.Control),
         ("Security.", AttackStage.Evasion), ("Boot.", AttackStage.Evasion), ("Evasion", AttackStage.Evasion), ("Masquerade", AttackStage.Evasion),

@@ -106,6 +106,49 @@ public sealed partial class ProcessShield
         return file;
     }
 
+    /// <summary>
+    /// Dossier d'un programme qui se fait remarquer sur le réseau : celui ouvert au lancement, sinon un dossier neuf avec ses
+    /// alibis, sa provenance et les gestes déjà signalés par les autres boucliers. Null s'il n'y a rien à instruire : alibi absolu,
+    /// ou interpréteur (Python, PowerShell…) qui ne lit aucun script venu d'Internet.
+    /// </summary>
+    internal CaseFile? NetworkCase(ProcessRecord rec)
+    {
+        if (rec.Case is { } opened)
+        {
+            return opened;
+        }
+
+        bool interpreter = ProcessTracker.IsAbusable(rec.ImagePath);
+        string? subject = interpreter ? InternetScript(rec) : rec.ImagePath;
+        if (string.IsNullOrEmpty(subject))
+        {
+            return null;
+        }
+
+        var file = new CaseFile(Path.GetFileName(subject), subject, running: true);
+        if (!Excuse(file, subject, null, null))
+        {
+            return null;
+        }
+
+        if (!interpreter && Engine.Settings.MemoryBrain && Engine.Memory.Recall(rec.ImageSha256) is { IsHabitual: true } habit)
+        {
+            file.Excuse(AlibiStrength.Weak, $"habituel sur ce PC : lancé {habit.Launches} fois sur {habit.Days} jours");
+        }
+
+        Provenance(file, subject, null, script: interpreter, Engine.Settings.VigilanceBrain ? Engine.Vigilance : null);
+        Lineage(file, rec);
+        lock (rec.Sync)
+        {
+            foreach (var (weight, text) in rec.Gestures)
+            {
+                file.Add(Lens.Behaviour, weight, text);
+            }
+        }
+
+        return file;
+    }
+
     /// <summary>Alibis du fichier en cause ; faux si l'un d'eux est absolu (signé Microsoft, approuvé par l'utilisateur).</summary>
     private bool Excuse(CaseFile file, string path, ScanResult? subject, ScanResult? image)
     {

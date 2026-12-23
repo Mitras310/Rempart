@@ -20,6 +20,7 @@ public sealed class EtwHub : IDisposable
     public static readonly Guid Amsi = new("2A576B87-09A7-520E-C21A-4942F0271D67");
     public static readonly Guid PowerShell = new("A0C1853B-5C40-4B15-8766-3CF1C58F985A");
     public static readonly Guid KernelRegistry = new("70EB4F03-C1DE-4F73-A051-33D13D5413BD");
+    public static readonly Guid DnsClient = new("1C95126E-7EEA-49A9-A3FE-A378B03DDB4D");
 
     private static readonly Dictionary<Guid, string> ProviderNames = new()
     {
@@ -28,7 +29,8 @@ public sealed class EtwHub : IDisposable
         [KernelAudit] = "API sensibles",
         [Amsi] = "AMSI",
         [PowerShell] = "PowerShell",
-        [KernelRegistry] = "Registre"
+        [KernelRegistry] = "Registre",
+        [DnsClient] = "Noms de sites"
     };
 
     private sealed class ProviderConfig

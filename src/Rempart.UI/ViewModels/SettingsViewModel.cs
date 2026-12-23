@@ -37,6 +37,8 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _scriptBrain = true;
     private bool _memoryBrain = true;
     private bool _vigilanceBrain = true;
+    private bool _networkBrain = true;
+    private bool _networkBrainActs;
     private bool _adaptationBrain = true;
     private bool _scanRemovable;
     private bool _autoBlockNetwork;
@@ -79,6 +81,7 @@ public sealed class SettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(HasTrustedFiles));
                 OnPropertyChanged(nameof(MemoryText));
                 OnPropertyChanged(nameof(VigilanceText));
+                OnPropertyChanged(nameof(GuardianText));
                 OnPropertyChanged(nameof(AdaptationText));
                 CommandManager.InvalidateRequerySuggested();
             }
@@ -424,6 +427,48 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    public bool NetworkBrain
+    {
+        get => _networkBrain;
+        set
+        {
+            if (Set(ref _networkBrain, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    public bool NetworkBrainActs
+    {
+        get => _networkBrainActs;
+        set
+        {
+            if (Set(ref _networkBrainActs, value))
+            {
+                MarkDirty();
+            }
+        }
+    }
+
+    /// <summary>Ce que le gardien du réseau suit en ce moment et ce qu'il a fait (ou aurait fait).</summary>
+    public string GuardianText
+    {
+        get
+        {
+            if (!_shell.IsOnline || _shell.Status.Guardian is not { } g)
+            {
+                return "";
+            }
+
+            string date = g.StartedUtc.ToLocalTime().ToString(Loc.IsEnglish ? "MM/dd/yyyy" : "dd/MM/yyyy", Loc.Culture);
+            return (g.Acts
+                       ? Loc.F("Il agit · programmes mis en pause ou arrêtés : {0:N0}", g.Acted)
+                       : Loc.F("Il observe depuis le {0} · programmes qu'il aurait mis en pause : {1:N0}", date, g.WouldHaveActed)) +
+                   "\n" + Loc.F("Programmes inconnus suivis en ce moment : {0:N0}", g.Watched);
+        }
+    }
+
     public bool AdaptationBrain
     {
         get => _adaptationBrain;
@@ -664,6 +709,8 @@ public sealed class SettingsViewModel : ObservableObject
             ScriptBrain = settings.ScriptBrain;
             MemoryBrain = settings.MemoryBrain;
             VigilanceBrain = settings.VigilanceBrain;
+            NetworkBrain = settings.NetworkBrain;
+            NetworkBrainActs = settings.NetworkBrainActs;
             AdaptationBrain = settings.AdaptationBrain;
             ScanRemovableDrives = settings.ScanRemovableDrives;
             AutoBlockNetworkOnThreat = settings.AutoBlockNetworkOnThreat;
@@ -693,6 +740,8 @@ public sealed class SettingsViewModel : ObservableObject
         settings.ScriptBrain = ScriptBrain;
         settings.MemoryBrain = MemoryBrain;
         settings.VigilanceBrain = VigilanceBrain;
+        settings.NetworkBrain = NetworkBrain;
+        settings.NetworkBrainActs = NetworkBrainActs;
         settings.AdaptationBrain = AdaptationBrain;
         settings.ScanRemovableDrives = ScanRemovableDrives;
         settings.AutoBlockNetworkOnThreat = AutoBlockNetworkOnThreat;

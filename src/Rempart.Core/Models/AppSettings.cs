@@ -67,6 +67,18 @@ public sealed class AppSettings
     /// </summary>
     public bool AdaptationBrain { get; set; } = true;
 
+    /// <summary>
+    /// Cerveau « Gardien du réseau » : observe ce que les programmes inconnus font d'Internet et du réseau local (rythme des
+    /// contacts, sites de rendez-vous, volumes envoyés). Ni les navigateurs, ni les logiciels signés, ni le contenu des échanges.
+    /// </summary>
+    public bool NetworkBrain { get; set; } = true;
+
+    /// <summary>
+    /// Le gardien du réseau a le droit d'agir : ses indices comptent dans l'enquête (pause, réseau coupé). Faux : il observe et
+    /// note ce qu'il aurait fait, sans rien changer à la protection.
+    /// </summary>
+    public bool NetworkBrainActs { get; set; }
+
     public int MaxFileSizeMB { get; set; } = 200;
 
     public bool Notifications { get; set; } = true;

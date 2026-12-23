@@ -43,6 +43,12 @@ public sealed class ProcessRecord
 
     /// <summary>Dossier d'enquête ouvert au lancement : rouvert si un comportement vient confirmer (ou non) les soupçons.</summary>
     public Rempart.Core.Engine.Investigation.CaseFile? Case { get; set; }
+
+    /// <summary>Gestes déjà signalés par les boucliers (les plus récents d'abord, huit au plus), pour le gardien du réseau.</summary>
+    public List<(int Weight, string Text)> Gestures { get; } = new();
+
+    /// <summary>Fiche du gardien du réseau (null : ce processus n'a encore rien fait sur le réseau).</summary>
+    internal Rempart.Service.Network.NetworkWatch? Network { get; set; }
 }
 
 /// <summary>Table des processus vivants (ETW en temps réel, ou sondage en mode dégradé) enrichie de la confiance Authenticode.</summary>

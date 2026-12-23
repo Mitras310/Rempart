@@ -1699,6 +1699,7 @@ public static class CliTools
         PcMemoryTests.Run(Truth);
         VigilanceTests.Run(engine, options, Truth);
         DeliveryTests.Run(engine, options, Truth);
+        GuardianTests.Run(Truth);
         AdaptationTests.Run(engine, Truth);
         FalseAlertTests.Run(engine, Truth);
         FirewallTests.Run(Truth);

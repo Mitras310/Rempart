@@ -125,6 +125,11 @@ if (args.Any(a => a.Equals("--launch-check", StringComparison.OrdinalIgnoreCase)
     return LaunchTests.Check();
 }
 
+if (args.Any(a => a.Equals("--guardian-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return GuardianTests.Check();
+}
+
 if (args.Any(a => a.Equals("--firewall-check", StringComparison.OrdinalIgnoreCase)))
 {
     return FirewallTests.Check();

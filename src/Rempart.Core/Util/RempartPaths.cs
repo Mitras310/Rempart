@@ -27,6 +27,9 @@ public static class RempartPaths
     public static string PcMemoryFile => Path.Combine(DataRoot, "pc-memory.json");
     public static string VigilanceFile => Path.Combine(DataRoot, "vigilance.json");
 
+    /// <summary>Gardien du réseau : habitudes (empreintes seulement) et serveurs des programmes arrêtés.</summary>
+    public static string NetworkMemoryFile => Path.Combine(DataRoot, "network-memory.json");
+
     /// <summary>Programmes trouvés dans des archives officielles (empreintes seulement).</summary>
     public static string OfficialsFile => Path.Combine(DataRoot, "programmes-officiels.bin");
 

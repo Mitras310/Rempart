@@ -56,6 +56,7 @@ public static class DemoData
             MemoryProgramCount = 214,
             MemoryStartedUtc = now.AddDays(-23),
             VigilanceFileCount = 37,
+            Guardian = new GuardianInfo { Watched = 2, StartedUtc = now.AddDays(-4) },
             Adaptation = new Rempart.Core.Engine.Adapting.AdaptationInfo
             {
                 Power = Rempart.Core.Engine.Adapting.PcPower.Puissant, Threads = 16, MemoryMB = 16 * 1024, Disk = Rempart.Core.Engine.Adapting.DiskKind.Ssd,

@@ -562,6 +562,30 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Margin="0,0,20,0">
+                                <TextBlock Text="Gardien du réseau" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}" Text="Observe ce que les programmes inconnus font d'Internet et du réseau de la maison : serveur rappelé à intervalle régulier, site de rendez-vous des pirates, envoi de données inhabituel, essais sur les autres appareils. Il partage ses indices avec les autres détecteurs. Vos navigateurs, les logiciels signés et le contenu des échanges ne sont jamais regardés." />
+                                <TextBlock Text="{Binding GuardianText}" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left" />
+                            </StackPanel>
+                            <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NetworkBrain, Mode=TwoWay}" />
+                        </Grid>
+                        <Grid Margin="20,12,0,0" IsEnabled="{Binding NetworkBrain}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,20,0">
+                                <TextBlock Text="Laisser le gardien agir" Style="{StaticResource SettingTitle}" />
+                                <TextBlock Style="{StaticResource Body}" Text="Allumé, il peut mettre un programme en pause, couper son réseau et vous poser la question. Éteint, il observe seulement et note ce qu'il aurait fait : laissez-le observer une semaine avant de l'allumer." />
+                            </StackPanel>
+                            <ToggleButton Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NetworkBrainActs, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Style="{StaticResource Separator}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,20,0">
                                 <TextBlock Text="Adaptation" Style="{StaticResource SettingTitle}" />
                                 <TextBlock Style="{StaticResource Body}" Text="Règle l'effort de Rempart sur la puissance de votre PC et sur ce qui s'y passe : les sentinelles et les analyses complètes se font discrètes pendant un jeu ou un film en plein écran, sur batterie ou quand la mémoire manque, prennent de l'avance quand le PC est au calme, et se mobilisent aux moments à risque repérés par Vigilance. La protection en temps réel ne ralentit jamais : ce que Rempart sait détecter ne change pas." />
                                 <TextBlock Text="{Binding AdaptationText}" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left" />

@@ -526,6 +526,40 @@ public static class SnapshotRenderer
             Pump();
         }
 
+        if (Wanted("gardien"))
+        {
+            string start = Loc.Language, other = Loc.IsEnglish ? "fr" : "en";
+            vm.CurrentPageKey = "settings";
+            foreach (string language in new[] { start, other })
+            {
+                Loc.SetLanguage(language, save: false);
+                Pump();
+                ScrollTo(window, fe => fe is System.Windows.Controls.Primitives.ToggleButton tb &&
+                                       System.Windows.Data.BindingOperations.GetBinding(tb, System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.Path?.Path == "NetworkBrain");
+                Pump();
+                Render(window, Path.Combine(directory, $"gardien-{language}.png"));
+                // Un rapport complet du gardien, tel que l'activité et les alertes l'affichent.
+                var dossier = new Rempart.Core.Engine.Investigation.NetworkDossier();
+                var server = System.Net.IPAddress.Parse("203.0.113.7");
+                Rempart.Core.Engine.Investigation.NetworkReasoning.OnContact(dossier, server, 445, false, false, DateTime.UtcNow, knownServer: true);
+                for (int i = 0; i < 7; i++)
+                {
+                    Rempart.Core.Engine.Investigation.NetworkReasoning.OnContact(dossier, server, 6000, false, false, DateTime.UtcNow.AddSeconds(i * 10));
+                }
+
+                var file = new Rempart.Core.Engine.Investigation.CaseFile("facture.exe", null, running: true)
+                    .Add(Rempart.Core.Engine.Investigation.Lens.Origin, 15, "venu d'Internet (marque du Web)");
+                string report = Rempart.Core.Engine.Investigation.Detective.Judge(Rempart.Core.Engine.Investigation.NetworkReasoning.Join(file, dossier), 80, 50).Report;
+                File.WriteAllLines(Path.Combine(directory, $"gardien-{language}.txt"), new[]
+                {
+                    "Le gardien du réseau aurait mis en pause : facture.exe", report, "facture.exe rappelle le même serveur à intervalle régulier (toutes les 10 s)."
+                }.Select(Loc.T));
+            }
+
+            Loc.SetLanguage(start, save: false);
+            Pump();
+        }
+
         if (Wanted("langswitch"))
         {
             string start = Loc.Language, other = Loc.IsEnglish ? "fr" : "en";

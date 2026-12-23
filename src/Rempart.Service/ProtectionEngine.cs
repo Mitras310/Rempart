@@ -962,7 +962,7 @@ public sealed class ProtectionEngine : IDisposable
     /// </summary>
     private void SaveMemory(bool force = true)
     {
-        if (!Memory.IsDirty && !Vigilance.IsDirty && !Rempart.Core.Engine.Ml.KnownPrograms.IsDirty || !force && DateTime.UtcNow - _memorySavedUtc < TimeSpan.FromMinutes(10))
+        if (!Memory.IsDirty && !Vigilance.IsDirty && !Network.Guardian.Memory.IsDirty && !Rempart.Core.Engine.Ml.KnownPrograms.IsDirty || !force && DateTime.UtcNow - _memorySavedUtc < TimeSpan.FromMinutes(10))
         {
             return;
         }
@@ -977,6 +977,11 @@ public sealed class ProtectionEngine : IDisposable
             if (Vigilance.IsDirty)
             {
                 Vigilance.Save(RempartPaths.VigilanceFile, DateTime.UtcNow);
+            }
+
+            if (Network.Guardian.Memory.IsDirty)
+            {
+                Network.Guardian.Memory.Save(RempartPaths.NetworkMemoryFile);
             }
 
             if (Rempart.Core.Engine.Ml.KnownPrograms.IsDirty)
@@ -1113,6 +1118,7 @@ public sealed class ProtectionEngine : IDisposable
             MemoryProgramCount = Memory.ProgramCount,
             MemoryStartedUtc = Settings.MemoryBrain ? Memory.StartedUtc : null,
             VigilanceFileCount = Settings.VigilanceBrain ? Vigilance.FileCount : null,
+            Guardian = Network.Guardian.Info,
             Adaptation = Adaptation.Info,
             DriverConnected = Driver?.Connected == true,
             DriverStatus = Driver?.StatusText ?? "Pilote noyau non utilisé (mode non élevé)",
@@ -1621,6 +1627,7 @@ public sealed class ProtectionEngine : IDisposable
 
             case IpcCommands.MemoryClear:
                 Memory.Clear(DateTime.UtcNow);
+                Network.Guardian.Memory.Forget(DateTime.UtcNow);
                 SaveMemory();
                 Activity.Publish(new ActivityEvent
                 {

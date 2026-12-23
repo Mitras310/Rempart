@@ -19,6 +19,9 @@ public enum Lens
 
     /// <summary>Ce qu'il fait une fois lancé : injection, persistance, frappe au clavier, accès aux identifiants.</summary>
     Behaviour,
+
+    /// <summary>Ce qu'il fait d'Internet et du réseau local : voir <see cref="NetworkReasoning"/>.</summary>
+    Network,
 }
 
 /// <summary>Un indice : son angle, son poids (points) et une phrase en clair.</summary>
@@ -123,11 +126,13 @@ public sealed record Conclusion(Ruling Ruling, int Weight, int Lines, string Rep
 /// <list type="number">
 /// <item>Les indices sont rangés par angle (<see cref="Lens"/>) ; seul le plus fort de chaque angle compte, car deux indices
 /// du même angle se recoupent. Contenu, lancement et comportement sont des pistes « dures » à partir de
-/// <see cref="LineMinimum"/> points ; la provenance n'est qu'un contexte (un logiciel honnête téléchargé l'a aussi) :
+/// <see cref="LineMinimum"/> points, comme le réseau ; la provenance n'est qu'un contexte (un logiciel honnête téléchargé l'a aussi) :
 /// elle aggrave, elle ne condamne jamais seule.</item>
 /// <item>Les alibis sont vérifiés avant de conclure : éditeur reconnu ou dossier d'installation (fort : la décision s'arrête à
 /// l'alerte), signature Microsoft ou accord de l'utilisateur (absolu), fichier présent depuis longtemps (faible : la
 /// provenance ne compte plus).</item>
+/// <item>Le réseau est un témoin prudent : un logiciel honnête peut avoir les mêmes habitudes. Il ne conduit à un arrêt qu'avec
+/// une autre piste solide (<see cref="NetworkPartner"/> points) ; sinon, au plus une pause.</item>
 /// <item>La réponse est proportionnée : deux pistes dures indépendantes assez lourdes → arrêt et quarantaine ; une piste dure
 /// confirmée par une provenance Internet pendant que le fichier s'exécute → pause et question (réversible) ; sinon, rien de
 /// plus que ce que les boucliers décident déjà.</item>
@@ -155,10 +160,13 @@ public static class Detective
     public const int ReinforcementMinimum = 15;
     public const int ReinforcementCap = 20;
 
+    /// <summary>Force d'une piste autre que le réseau pour que les deux ensemble conduisent à un arrêt.</summary>
+    public const int NetworkPartner = 40;
+
     /// <summary>Âge à partir duquel un fichier n'est plus une « livraison du jour » (alibi faible).</summary>
     public static readonly TimeSpan SettledAge = TimeSpan.FromDays(30);
 
-    private static readonly Lens[] HardLenses = { Lens.Content, Lens.Execution, Lens.Behaviour };
+    private static readonly Lens[] HardLenses = { Lens.Content, Lens.Execution, Lens.Behaviour, Lens.Network };
 
     public static Conclusion Judge(CaseFile file, int maliciousThreshold, int suspiciousThreshold)
     {
@@ -200,12 +208,15 @@ public static class Detective
         int weight = hard.Sum(Strength) + (hasOrigin ? origin : 0);
         int lines = hard.Count + (hasOrigin ? 1 : 0);
 
+        // Réseau : il ne fait arrêter qu'aux côtés d'une piste solide (deux autres pistes, ou une d'au moins NetworkPartner points).
+        bool solid = !hard.Contains(Lens.Network) || hard.Count >= 3 || hard.Any(l => l != Lens.Network && Strength(l) >= NetworkPartner);
+
         Ruling ruling;
         if (alibi == AlibiStrength.Strong)
         {
             ruling = weight >= suspiciousThreshold ? Ruling.Alert : hard.Count > 0 ? Ruling.Watch : Ruling.None;
         }
-        else if (hard.Count >= 2 && weight >= maliciousThreshold)
+        else if (hard.Count >= 2 && weight >= maliciousThreshold && solid)
         {
             ruling = Ruling.Stop;
         }
@@ -234,7 +245,7 @@ public static class Detective
         AlibiStrength? alibi, Ruling ruling, int lines)
     {
         var parts = new List<string> { $"Enquête sur « {file.Subject} »" };
-        foreach (Lens lens in new[] { Lens.Content, Lens.Execution, Lens.Behaviour })
+        foreach (Lens lens in HardLenses)
         {
             if (hard.Contains(lens))
             {
@@ -270,6 +281,7 @@ public static class Detective
         Lens.Content => "Contenu",
         Lens.Origin => "Provenance",
         Lens.Execution => "Lancement",
+        Lens.Network => "Réseau",
         _ => "Comportement",
     };
 

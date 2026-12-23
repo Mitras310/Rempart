@@ -1,0 +1,357 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Threading.Channels;
+using Microsoft.Diagnostics.Tracing;
+using Microsoft.Extensions.Logging;
+using Rempart.Core.Engine;
+using Rempart.Core.Engine.Investigation;
+using Rempart.Core.Models;
+using Rempart.Core.Util;
+using Rempart.Service.Core;
+using Rempart.Service.Etw;
+
+namespace Rempart.Service.Network;
+
+/// <summary>Ce que le gardien retient d'un processus : ignoré (logiciel de confiance), ou suivi avec son dossier réseau.</summary>
+internal sealed class NetworkWatch
+{
+    public volatile bool Ignored;
+
+    /// <summary>Interpréteur sans script suspect pour l'instant : à revoir après cette date (il a pu en ouvrir un).</summary>
+    public DateTime RetryUtc = DateTime.MaxValue;
+
+    public string Program = "";
+    public readonly NetworkDossier Dossier = new();
+
+    /// <summary>Destinations du processus, pour ses habitudes ; oubliées avec lui.</summary>
+    public readonly HashSet<string> Places = new(StringComparer.Ordinal);
+    public DateTime LearnedUtc = DateTime.UtcNow;
+    public Ruling Highest = Ruling.None;
+}
+
+/// <summary>
+/// Cerveau 9, « Gardien du réseau » : reçoit de Windows les connexions et les demandes de noms de sites des programmes inconnus,
+/// laisse <see cref="NetworkReasoning"/> en tirer des indices, puis rouvre avec eux le dossier d'enquête du programme.
+/// <para>
+/// Deux modes : OBSERVER (par défaut), il note ce qu'il aurait fait et ne change rien au reste de la protection ; AGIR, ses indices
+/// comptent dans l'enquête et dans le fil d'attaque, et le programme peut être mis en pause, réseau coupé.
+/// </para>
+/// Tout passe par une file unique et bornée : jamais de travail sur le fil des événements de Windows.
+/// </summary>
+internal sealed class NetworkGuardian : IDisposable
+{
+    private const string Owner = "guardian";
+    private const int QueryCompleted = 3008;
+    private const int NameNotFound = 9003;
+
+    internal readonly record struct Signal(ProcessRecord? Process, string? Name, bool NotFound, List<IPAddress>? Addresses,
+        IPAddress? Remote, int Port, bool Udp, bool Incoming, DateTime Utc);
+
+    private readonly ProtectionEngine _engine;
+    private readonly ILogger _log;
+    private readonly Channel<Signal> _queue = Channel.CreateBounded<Signal>(
+        new BoundedChannelOptions(4096) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
+    private readonly ConcurrentDictionary<IPAddress, DateTime> _named = new();
+    private readonly List<(ProcessRecord Process, NetworkWatch Watch)> _watched = new();
+    private Timer? _timer;
+    private volatile bool _namesSeen;
+    private int _watchedCount;
+    private DateTime _prunedUtc = DateTime.UtcNow;
+
+    public NetworkGuardian(ProtectionEngine engine, ILogger log)
+    {
+        _engine = engine;
+        _log = log;
+        Memory = NetworkMemory.Load(RempartPaths.NetworkMemoryFile, DateTime.UtcNow);
+        Task.Run(ConsumeAsync);
+    }
+
+    public NetworkMemory Memory { get; }
+
+    private bool Enabled => _engine.Settings.NetworkBrain;
+
+    private bool Acts => _engine.Settings.NetworkBrainActs;
+
+    public GuardianInfo? Info => Enabled
+        ? new GuardianInfo
+        {
+            Acts = Acts, Watched = Volatile.Read(ref _watchedCount), StartedUtc = Memory.StartedUtc, WouldHaveActed = Memory.WouldHaveActed, Acted = Memory.Acted
+        }
+        : null;
+
+    public void Start(FirewallEngine firewall)
+    {
+        firewall.NewFlow -= OnFlow;
+        firewall.NewFlow += OnFlow;
+        _engine.Etw.Subscribe(Owner, EtwHub.DnsClient, ulong.MaxValue, new[] { QueryCompleted }, OnQuery, TraceEventLevel.Informational);
+        _timer ??= new Timer(_ => _queue.Writer.TryWrite(default), null, 5000, 5000);
+    }
+
+    public void Stop(FirewallEngine firewall)
+    {
+        firewall.NewFlow -= OnFlow;
+        _engine.Etw.Unsubscribe(Owner);
+        _timer?.Dispose();
+        _timer = null;
+        _namesSeen = false;
+    }
+
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        _queue.Writer.TryComplete();
+    }
+
+    // ------------------------------------------------------------------ Événements de Windows (fils à ne pas retenir)
+
+    private static bool Skip(ProcessRecord process, DateTime utc) => process.Network is { Ignored: true } w && utc < w.RetryUtc;
+
+    private void OnFlow(NetFlow flow)
+    {
+        if (!Enabled || flow.Pid <= 4 || _engine.Processes.GetRecent(flow.Pid) is not { } process)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (!Skip(process, now))
+        {
+            _queue.Writer.TryWrite(new Signal(process, null, false, null, NetworkReasoning.Plain(flow.Remote), flow.RemotePort, flow.Udp, flow.Incoming, now));
+        }
+    }
+
+    private void OnQuery(TraceEvent e)
+    {
+        if (!Enabled || (int)e.ID != QueryCompleted)
+        {
+            return;
+        }
+
+        _namesSeen = true;
+        var now = DateTime.UtcNow;
+        var addresses = NetworkReasoning.ParseAnswer(EtwHub.GetString(e, "QueryResults"));
+        foreach (var address in addresses)
+        {
+            _named[address] = now; // l'adresse seule : le nom du site demandé par un logiciel de confiance n'est ni jugé ni gardé
+        }
+
+        if (e.ProcessID <= 4 || _engine.Processes.GetRecent(e.ProcessID) is not { } process || Skip(process, now))
+        {
+            return;
+        }
+
+        if (EtwHub.GetString(e, "QueryName") is { Length: > 0 } name)
+        {
+            _queue.Writer.TryWrite(new Signal(process, name, EtwHub.GetInt(e, "QueryStatus") == NameNotFound, addresses, null, 0, false, false, now));
+        }
+    }
+
+    // ------------------------------------------------------------------ Travail (un seul fil)
+
+    private async Task ConsumeAsync()
+    {
+        await foreach (var signal in _queue.Reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            try
+            {
+                Handle(signal);
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug(ex, "Gardien du réseau : événement non jugé");
+            }
+        }
+    }
+
+    /// <summary>Un événement, ou le point régulier (sans processus). Un seul fil à la fois.</summary>
+    internal void Handle(in Signal signal)
+    {
+        if (signal.Process is null)
+        {
+            Tick();
+        }
+        else if (Watch(signal.Process, signal.Utc) is { } watch)
+        {
+            Read(signal.Process, watch, signal);
+        }
+    }
+
+    /// <summary>Fiche réseau d'un processus, ou null s'il n'a pas à être suivi.</summary>
+    private NetworkWatch? Watch(ProcessRecord process, DateTime utc)
+    {
+        if (process.Network is { } known)
+        {
+            if (!known.Ignored)
+            {
+                return known;
+            }
+
+            if (utc < known.RetryUtc)
+            {
+                return null;
+            }
+        }
+
+        var watch = new NetworkWatch();
+        var processes = _engine.Processes;
+        bool interpreter = ProcessTracker.IsAbusable(process.ImagePath);
+        if (processes.IsCritical(process) || !interpreter && ScanEngine.GetLocationTrust(process.ImagePath) != ScanEngine.LocationTrust.None ||
+            processes.IsTrustedForBehavior(process) || processes.IsUserTrusted(process, _engine.Exclusions))
+        {
+            watch.Ignored = true;
+        }
+        else if (interpreter && _engine.ProcessShield.NetworkCase(process) is null)
+        {
+            watch.Ignored = true; // Python, PowerShell… sans script venu d'Internet ni commande suspecte : l'outil de l'utilisateur
+            watch.RetryUtc = utc.AddSeconds(20);
+        }
+
+        process.Network = watch;
+        if (watch.Ignored)
+        {
+            return null;
+        }
+
+        watch.Program = interpreter ? process.CommandLine ?? process.ImagePath : process.ImageSha256 ?? process.ImagePath;
+        _watched.Add((process, watch));
+        Volatile.Write(ref _watchedCount, _watched.Count);
+        return watch;
+    }
+
+    private void Read(ProcessRecord process, NetworkWatch watch, Signal signal)
+    {
+        string place = signal.Name?.Trim().TrimEnd('.').ToLowerInvariant() ?? $"{signal.Remote}:{signal.Port}";
+        bool server = signal.Remote is { } remote && Memory.IsKnownServer(remote);
+        bool habit = !server && Memory.IsHabitual(watch.Program, place);
+        if (watch.Places.Count < 64)
+        {
+            watch.Places.Add(place);
+        }
+
+        // Une habitude n'est plus un indice ; ses adresses restent « nommées ».
+        var clue = signal.Name is { } name
+            ? NetworkReasoning.OnName(watch.Dossier, habit ? "habituel.invalid" : name, signal.NotFound && !habit, signal.Addresses ?? new())
+            : habit ? null : NetworkReasoning.OnContact(watch.Dossier, signal.Remote!, signal.Port, signal.Udp, signal.Incoming, signal.Utc, server);
+        if (clue is not null)
+        {
+            Found(process, watch, clue);
+        }
+    }
+
+    private void Tick()
+    {
+        var now = DateTime.UtcNow;
+        var monitor = _engine.Network.Firewall.Monitor;
+        for (int i = _watched.Count - 1; i >= 0; i--)
+        {
+            var (process, watch) = _watched[i];
+            var (_, _, sent, received) = monitor.OfProcess(process.Pid);
+            foreach (var clue in NetworkReasoning.OnTick(watch.Dossier, sent, received, now, _namesSeen, ip => _named.ContainsKey(ip)))
+            {
+                Found(process, watch, clue);
+            }
+
+            bool ended = watch.Ignored || process.EndUtc is not null || ResponseManager.HasEnded(process);
+            if (ended || now - watch.LearnedUtc > TimeSpan.FromHours(1))
+            {
+                watch.LearnedUtc = now;
+                if (watch.Dossier.Clues.Count == 0 && !process.Handled && !process.Suspended)
+                {
+                    Memory.Learn(watch.Program, watch.Places, now);
+                }
+            }
+
+            if (ended)
+            {
+                _watched.RemoveAt(i);
+            }
+        }
+
+        Volatile.Write(ref _watchedCount, _watched.Count);
+        if (now - _prunedUtc > TimeSpan.FromMinutes(5))
+        {
+            _prunedUtc = now;
+            _named.ForgetOld(TimeSpan.FromHours(2));
+        }
+    }
+
+    // ------------------------------------------------------------------ Conclusion
+
+    private void Found(ProcessRecord process, NetworkWatch watch, NetworkClue clue)
+    {
+        if (_engine.ProcessShield.NetworkCase(process) is not { } file)
+        {
+            watch.Ignored = true; // approuvé par l'utilisateur ou signé par Microsoft : rien n'est retenu
+            return;
+        }
+
+        file = NetworkReasoning.Join(file, watch.Dossier);
+        var (malicious, suspicious) = _engine.Settings.Thresholds;
+        var conclusion = Detective.Judge(file, malicious, suspicious);
+        _log.LogInformation("Gardien du réseau : {Process} (PID {Pid}) {Clue} [{Weight}] → {Ruling} {Total}/100{Mode}",
+            process.Name, process.Pid, clue.Text, clue.Weight, conclusion.Ruling, conclusion.Weight, Acts ? "" : " (observation)");
+        bool first = conclusion.Ruling > watch.Highest && conclusion.Ruling >= Ruling.Pause && watch.Highest < Ruling.Pause;
+        watch.Highest = (Ruling)Math.Max((int)watch.Highest, (int)conclusion.Ruling);
+
+        if (!Acts)
+        {
+            if (first && !process.Handled && !process.Suspended)
+            {
+                Memory.CountDecision(acted: false);
+                _engine.Activity.Publish(new ActivityEvent
+                {
+                    Kind = ActivityKind.Network,
+                    Severity = Severity.Low,
+                    Title = $"Le gardien du réseau aurait mis en pause : {process.Name}",
+                    Detail = conclusion.Report,
+                    ProcessName = process.Name,
+                    Pid = process.Pid,
+                    Path = process.ImagePath,
+                    ShieldId = ShieldIds.Network,
+                    Action = ActionTaken.Logged
+                });
+            }
+
+            return;
+        }
+
+        if (file.Clues.Count <= 40)
+        {
+            process.Case = file; // partagé : un geste suspect vu ensuite par un autre bouclier trouvera ces indices
+        }
+
+        var strongest = watch.Dossier.Clues.MaxBy(c => c.Weight)!;
+        if (strongest.Weight < Detective.LineMinimum)
+        {
+            return;
+        }
+
+        var action = _engine.Response.HandleProcessThreat(process, strongest.Weight, strongest.Threat, ThreatCategory.Backdoor,
+            $"{process.Name} {strongest.Text}.", _engine.Network, quarantineImage: false, suspendOnSuspicious: false, lens: Lens.Network);
+        if (first && action is not (ActionTaken.None or ActionTaken.Allowed or ActionTaken.Logged))
+        {
+            Memory.CountDecision(acted: true);
+        }
+    }
+
+    /// <summary>Programme arrêté pour menace, par n'importe quel cerveau : ses serveurs directs sont retenus.</summary>
+    public void OnStopped(ProcessRecord process) => Servers(process, s => Memory.Remember(s, DateTime.UtcNow));
+
+    /// <summary>L'utilisateur l'autorise : Rempart s'était trompé, ses serveurs sont oubliés.</summary>
+    public void OnAllowed(ProcessRecord process) => Servers(process, Memory.Release);
+
+    private void Servers(ProcessRecord process, Action<List<IPAddress>> then)
+    {
+        if (Enabled && process.Network is { Ignored: false } watch)
+        {
+            try
+            {
+                then(watch.Dossier.DirectAddresses.ToList());
+            }
+            catch (InvalidOperationException)
+            {
+                // le dossier changeait au même moment : tant pis pour cette fois
+            }
+        }
+    }
+}
