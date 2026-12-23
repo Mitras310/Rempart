@@ -39,7 +39,7 @@ $mirror = Join-Path $env:LOCALAPPDATA 'Rempart\build-src'
 
 Write-Host "==> Copie des sources vers $mirror" -ForegroundColor Cyan
 New-Item -ItemType Directory -Force $mirror | Out-Null
-robocopy $root $mirror /MIR /XD .git .vs bin obj artifacts /XF *.user *.suo /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy $root $mirror /MIR /XD .git .vs bin obj artifacts /XF *.user *.suo atomic-etape.ps1 /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Echec de la copie des sources" }
 
 # L'ancien paquet est mis de cote, jamais efface : des centaines de fichiers supprimes d'un coup ressemblent a un
