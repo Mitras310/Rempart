@@ -250,6 +250,94 @@ public static class ImmuneLearner
         return changed;
     }
 
+    /// <summary>Indices indépendants à partir desquels une menace n'est plus l'affaire d'une seule règle.</summary>
+    private const int IndependentEvidence = 25;
+
+    /// <summary>
+    /// Le verdict tient-il à une seule règle téléchargée ? Un souvenir déjà rappelé n'est pas une preuve de plus : il se confirmerait lui-même.
+    /// </summary>
+    public static bool RestsOnOneRule(IEnumerable<ThreatFinding> findings)
+    {
+        var all = findings.Where(f => f.Score > 0).ToList();
+        int rules = all.Where(f => RuleHold.IsYaraRule(f.RuleId) && f.Score >= 30).Select(f => f.RuleId).Distinct(StringComparer.Ordinal).Count();
+        int others = all.Where(f => !RuleHold.IsYaraRule(f.RuleId) && !ImmuneMatcher.IsImmuneRule(f.RuleId)).Sum(f => f.Score);
+        return rules + all.Count(f => ImmuneMatcher.IsImmuneRule(f.RuleId)) > 0 && rules < 2 && others < IndependentEvidence;
+    }
+
+    /// <summary>
+    /// L'utilisateur fait confiance à un fichier que la mémoire connaît : elle s'endort pour lui, et ce qui l'avait fait prendre pour une
+    /// variante aussi. Sans cela, la mise à jour suivante du même logiciel serait reprise. Ses vaccins, choisis par lui, ne bougent pas.
+    /// Retourne les souvenirs touchés.
+    /// </summary>
+    public static List<ImmuneSouvenir> Pardon(IReadOnlyCollection<ImmuneSouvenir> souvenirs, string? sha256, string? threatName)
+    {
+        var touched = new List<ImmuneSouvenir>();
+        void Sleep(ImmuneSouvenir s, bool exactToo)
+        {
+            var awake = s.Antibodies.Where(a => a.Forger != "Vous" && a.State is AntibodyState.Actif or AntibodyState.Candidat &&
+                a.Kind is not (AntibodyKind.Reseau or AntibodyKind.Commande) && (exactToo || a.Kind != AntibodyKind.Empreinte)).ToList();
+            awake.ForEach(a => a.State = AntibodyState.Endormi);
+            if (awake.Count > 0 && !touched.Contains(s))
+            {
+                touched.Add(s);
+            }
+        }
+
+        const string recalled = "Rempart:Immunite/", variant = ".Variante";
+        if (threatName?.StartsWith(recalled, StringComparison.Ordinal) == true)
+        {
+            string lineage = threatName[recalled.Length..];
+            lineage = lineage.EndsWith(variant, StringComparison.Ordinal) ? lineage[..^variant.Length] : lineage;
+            foreach (var s in souvenirs.Where(s => s.Lineage.Replace("Rempart:", "").Replace('/', '.').Equals(lineage, StringComparison.Ordinal)))
+            {
+                Sleep(s, exactToo: false);
+            }
+        }
+
+        foreach (var s in souvenirs.Where(s => sha256 is { Length: > 0 } && sha256.Equals(s.Sha256, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            Sleep(s, exactToo: true);
+            if (s.ParentId is not null && souvenirs.FirstOrDefault(p => p.Id == s.ParentId) is { } parent)
+            {
+                Sleep(parent, exactToo: false);
+            }
+        }
+
+        return touched;
+    }
+
+    /// <summary>Part des fragments d'un fichier qui existent aussi dans les nôtres, au-delà de laquelle c'est une version de Rempart.</summary>
+    private const double KinShare = 0.3;
+
+    /// <summary>Le fichier est-il une version de Rempart lui-même ? Rien n'en est appris : la prochaine mise à jour serait prise pour un virus.</summary>
+    public static bool IsOurs(Specimen sp, IEnumerable<string> ownFiles)
+    {
+        if (sp.Anchors.Length < MinEpitopes)
+        {
+            return false;
+        }
+
+        foreach (string path in ownFiles)
+        {
+            try
+            {
+                byte[] own = File.ReadAllBytes(path);
+                var mine = new HashSet<ulong>();
+                new Fragments.Roller().Feed(own.AsSpan(0, (int)Math.Min(own.Length, LearnLimit)), h => mine.Add(h));
+                if (sp.Anchors.Count(mine.Contains) >= sp.Anchors.Length * KinShare)
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // fichier remplacé pendant une mise à jour
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Nom de lignée : celui de la menace s'il est précis, sinon un nom de souche tiré de son empreinte.</summary>
     public static string LineageOf(string? threatName, string sha256)
     {

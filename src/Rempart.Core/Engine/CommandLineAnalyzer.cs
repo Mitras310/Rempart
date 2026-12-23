@@ -37,6 +37,10 @@ public static partial class CommandLineAnalyzer
         "powershell.exe", "pwsh.exe", "mshta.exe", "wscript.exe", "cscript.exe", "cmd.exe"
     };
 
+    /// <summary>Outils de Windows qui lancent ce qu'on leur écrit : leur ligne se lit comme celle d'un terminal.</summary>
+    private static readonly HashSet<string> Launchers = new(StringComparer.OrdinalIgnoreCase)
+        { "conhost.exe", "forfiles.exe", "pcalua.exe", "net.exe", "net1.exe", "schtasks.exe", "wmic.exe", "ssh.exe" };
+
     private static readonly HashSet<string> ScriptHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "wscript.exe", "cscript.exe", "mshta.exe"
@@ -351,6 +355,11 @@ public static partial class CommandLineAnalyzer
             Add("ENVPIPE", "Rempart:Trojan/EnvironmentPipe", ThreatCategory.Trojan, unnamed ? 88 : 80,
                 unnamed ? "La commande sort un code caché d'une variable d'environnement et le donne à un programme dont le nom est caché lui aussi."
                         : "La commande sort un code caché d'une variable d'environnement et le donne à PowerShell.");
+        }
+
+        foreach (var chain in Chains(cmd, Interpreters.Contains(image) || Launchers.Contains(image)))
+        {
+            analysis.Findings.Add(chain);
         }
 
         // Faux dossier système (« C:\Windows \System32 ») : Windows le prend pour le vrai et élève sans demander.

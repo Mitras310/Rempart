@@ -124,6 +124,36 @@ internal static class CleanerImmuneTests
             epi is null ? "non reconnue" : $"score {epi.Score} — {epi.Description}");
         truth("Immunité : nom de variante lisible", epi?.Name == "Rempart:Immunite/Essai.Souche.Variante", epi?.Name ?? "—");
 
+        // Une seule règle publique l'avait désignée : la copie exacte reste une certitude, la version voisine n'est que signalée.
+        static ThreatFinding F(string id, int score) => new(id, "x", ThreatCategory.Trojan, score, "");
+        truth("Immunité : une règle publique seule ne condamne pas une famille", ImmuneLearner.RestsOnOneRule(new[] { F("YARA.a", 81) }) &&
+            ImmuneLearner.RestsOnOneRule(new[] { F("IMMUNE.EPITOPES.1", 90) }) && !ImmuneLearner.RestsOnOneRule(new[] { F("YARA.a", 81), F("YARA.b", 60) }) &&
+            !ImmuneLearner.RestsOnOneRule(new[] { F("YARA.a", 81), F("ML.PE", 40) }) && !ImmuneLearner.RestsOnOneRule(new[] { F("ML.PE", 85) }), "règle seule, deux règles, règle et cerveau");
+        souvenir.Weak = true;
+        var weak = ImmuneMatcher.Compile(new[] { souvenir }, Array.Empty<ImmuneTolerance>(), settings);
+        int near = Probe(weak, v, "variante.bin").Sum(f => f.Score);
+        truth("Immunité : souvenir d'une règle seule, version voisine signalée sans être retirée", near is >= 50 and < 80 &&
+            Probe(weak, threat).Any(f => ImmuneMatcher.IsDefinitiveRule(f.RuleId)), $"score {near}");
+        souvenir.Weak = false;
+
+        // « Faire confiance » endort ce qui visait le fichier et ses versions voisines, pas les vaccins de l'utilisateur.
+        var trusted = new ImmuneSouvenir { Lineage = "Essai.Pardon", Sha256 = sp.Sha256, Antibodies = ImmuneLearner.Forge(sp, null, null, negativeSelection: false).Antibodies };
+        var own = new ImmuneSouvenir { Lineage = "Essai.Vaccin", Sha256 = sp.Sha256, Antibodies = { new Antibody { Kind = AntibodyKind.Empreinte, State = AntibodyState.Actif, Value = sp.Sha256, Forger = "Vous" } } };
+        var both = new[] { trusted, own };
+        ImmuneLearner.Pardon(both, null, "Rempart:Immunite/Essai.Pardon.Variante");
+        bool half = Probe(ImmuneMatcher.Compile(both.Take(1), Array.Empty<ImmuneTolerance>(), settings), v, "variante.bin").Count == 0 &&
+            Probe(ImmuneMatcher.Compile(both.Take(1), Array.Empty<ImmuneTolerance>(), settings), threat).Any(f => ImmuneMatcher.IsDefinitiveRule(f.RuleId));
+        truth("Immunité : variante pardonnée, la menace d'origine reste reconnue", half, "");
+        ImmuneLearner.Pardon(both, sp.Sha256, null);
+        truth("Immunité : fichier pardonné oublié, vaccin de l'utilisateur gardé",
+            Probe(ImmuneMatcher.Compile(both.Take(1), Array.Empty<ImmuneTolerance>(), settings), threat).Count == 0 && own.Antibodies[0].State == AntibodyState.Actif, "");
+
+        // Rempart ne s'apprend pas lui-même.
+        string mine = Path.Combine(AppContext.BaseDirectory, "Rempart.Core.dll");
+        byte[] ourselves = File.ReadAllBytes(mine);
+        truth("Immunité : une version de Rempart n'est jamais apprise", ImmuneLearner.IsOurs(ImmuneLearner.Extract(ourselves, ourselves.Length, "copie.dll"), new[] { mine }) &&
+            !ImmuneLearner.IsOurs(sp, new[] { mine }), "");
+
         // Ce qui ne doit PAS être reconnu.
         byte[] unrelated = new byte[threat.Length];
         new Random(7).NextBytes(unrelated);

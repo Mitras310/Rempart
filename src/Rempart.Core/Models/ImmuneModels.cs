@@ -155,6 +155,12 @@ public sealed class ImmuneSouvenir
     public List<string> Debris { get; set; } = new();
     public bool Pinned { get; set; }
     public string Note { get; set; } = "";
+
+    /// <summary>
+    /// Une seule règle téléchargée l'avait désigné : la copie exacte est reconnue, une version voisine est seulement signalée (une règle
+    /// trompée une fois ne doit pas condamner toutes les mises à jour d'un logiciel honnête).
+    /// </summary>
+    public bool Weak { get; set; }
 }
 
 /// <summary>Ce que vous déclarez sain : plus aucun anticorps ne peut le viser (lymphocytes T régulateurs).</summary>

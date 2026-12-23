@@ -98,7 +98,7 @@ public sealed class QuarantineManager
 
     public int Count => Directory.EnumerateFiles(_directory, "*.json").Count();
 
-    public QuarantineItem Quarantine(string path, string threatName, ThreatCategory category, int score, string source, string? sha256)
+    public QuarantineItem Quarantine(string path, string threatName, ThreatCategory category, int score, string source, string? sha256, bool loneRule = false)
     {
         var fi = new FileInfo(path);
         if (!fi.Exists && !GuardedFile.Present(path))
@@ -176,7 +176,8 @@ public sealed class QuarantineManager
             Category = category,
             Score = score,
             Source = source,
-            QuarantinedUtc = DateTime.UtcNow
+            QuarantinedUtc = DateTime.UtcNow,
+            LoneRule = loneRule
         };
 
         if (!removed && !TryDelete(fi.FullName, real))

@@ -78,6 +78,9 @@ public sealed class QuarantineItem
     public string Source { get; set; } = "";
     public DateTime QuarantinedUtc { get; set; } = DateTime.UtcNow;
     public bool PendingDeletion { get; set; }
+
+    /// <summary>Désigné par une seule règle téléchargée, sans autre indice : la mémoire immunitaire n'en condamne pas les versions voisines.</summary>
+    public bool LoneRule { get; set; }
 }
 
 public sealed class Exclusion

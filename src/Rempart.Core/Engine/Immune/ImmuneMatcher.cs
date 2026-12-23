@@ -92,7 +92,7 @@ public sealed class ImmuneMatcher
         {
             foreach (var a in s.Antibodies)
             {
-                bool candidate = a.State == AntibodyState.Candidat;
+                bool candidate = a.State == AntibodyState.Candidat || s.Weak;
                 if (a.State is AntibodyState.Elimine or AntibodyState.Endormi)
                 {
                     continue;

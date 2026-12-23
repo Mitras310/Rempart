@@ -225,6 +225,7 @@ public sealed class ThreatHistory
                     _engine.Exclusions.Add(ExclusionType.Hash, r.Sha256, $"Débloqué depuis « Menaces bloquées » ({name})");
                 }
 
+                _engine.Immune.Pardon(r.Sha256, r.ThreatName);
                 _engine.Scanner.Invalidate(r.Path!);
                 done = $"{name} : approuvé, il ne sera plus bloqué";
             }

@@ -823,6 +823,11 @@ public sealed class ProtectionEngine : IDisposable
             Exclusions.Add(ExclusionType.Hash, item.Sha256, $"Restauré depuis la quarantaine ({Path.GetFileName(item.OriginalPath)})");
         }
 
+        if (addExclusion)
+        {
+            Immune.Pardon(item.Sha256, item.ThreatName);
+        }
+
         string restored = Quarantine.Restore(id);
 
         // Détection comportementale : ce sont les gestes du programme qui avaient déplu, pas son contenu. Il est approuvé tel qu'il est (et ses

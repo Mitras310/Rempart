@@ -278,7 +278,7 @@ public sealed class ResponseManager
         try
         {
             var item = _engine.Quarantine.Quarantine(result.Path, result.ThreatName ?? "Rempart:Unknown", result.Category,
-                result.Score, source, result.Sha256);
+                result.Score, source, result.Sha256, Rempart.Core.Engine.Immune.ImmuneLearner.RestsOnOneRule(result.Findings));
             shield?.CountThreat();
             _engine.RecordThreat();
             result.Action = ActionTaken.Quarantined;
@@ -744,6 +744,7 @@ public sealed class ResponseManager
                 if (action.Equals("allow", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(alert.Path) && !windowsTool)
                 {
                     _engine.Exclusions.Add(ExclusionType.Process, alert.Path, "Autorisé depuis une alerte", bind: true);
+                    _engine.Immune?.Pardon(proc?.ImageSha256, alert.ThreatName);
                 }
 
                 Publish(ActivityKind.Detection, Severity.Low, $"Autorisé par l'utilisateur : {alert.ProcessName ?? alert.Path}",
@@ -789,6 +790,7 @@ public sealed class ResponseManager
                 {
                     _engine.Exclusions.Add(alert.Kind == AlertKind.SuspiciousFile ? ExclusionType.File : ExclusionType.Process, alert.Path,
                         "Exclu depuis une alerte", bind: true);
+                    _engine.Immune?.Pardon(proc?.ImageSha256, alert.ThreatName);
                 }
 
                 Release(proc);

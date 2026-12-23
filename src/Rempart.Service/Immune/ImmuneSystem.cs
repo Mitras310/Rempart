@@ -295,13 +295,13 @@ internal sealed class ImmuneSystem : IDisposable
             return;
         }
 
-        await LearnContentAsync(Open, fileName, item.ThreatName, item.Category, item.Score, item.Source, item.OriginalPath, item.Id, vaccine: false)
+        await LearnContentAsync(Open, fileName, item.ThreatName, item.Category, item.Score, item.Source, item.OriginalPath, item.Id, vaccine: false, weak: item.LoneRule)
             .ConfigureAwait(false);
     }
 
     /// <summary>Le parcours complet d'une menace : capture (Dendra), forge (Plasma + Thymos), débris (Phagos), traque (Némésis).</summary>
     private async Task<ImmuneSouvenir?> LearnContentAsync(Func<Stream?> open, string fileName, string? threatName, ThreatCategory category, int score,
-        string source, string? originalPath, string? quarantineId, bool vaccine, string? vaccineName = null)
+        string source, string? originalPath, string? quarantineId, bool vaccine, string? vaccineName = null, bool weak = false)
     {
         // 1. Dendra découpe la menace en fragments.
         Specimen? sp = null;
@@ -320,6 +320,12 @@ internal sealed class ImmuneSystem : IDisposable
 
         _agents.Finish("dendra", $"{sp.Anchors.Length} fragments prélevés sur « {fileName} »");
         Journal("Cellule dendritique", $"A capturé « {fileName} » et prélevé {sp.Anchors.Length:N0} fragments{(sp.Indicators.Count > 0 ? $" et {sp.Indicators.Count} indice(s)" : "")}.");
+
+        if (!vaccine && ImmuneLearner.IsOurs(sp, OwnFiles()))
+        {
+            Journal("Thymus", $"« {fileName} » est une version de Rempart : rien n'en est retenu.", Severity.Low);
+            return null;
+        }
 
         // 2. Lignée : est-ce une variante d'une menace connue ?
         var parent = vaccine ? null : FindParent(threatName, sp);
@@ -355,8 +361,10 @@ internal sealed class ImmuneSystem : IDisposable
             Score = score,
             QuarantineId = quarantineId,
             ParentId = parent?.Id,
+            Weak = weak,
             Stage = "Actif",
-            StageText = forge.Antibodies.Any(a => a.State == AntibodyState.Candidat)
+            StageText = weak ? "Une seule règle l'avait désignée : la copie exacte est reconnue, une version voisine est seulement signalée."
+                : forge.Antibodies.Any(a => a.State == AntibodyState.Candidat)
                 ? "Signature en observation : vos fichiers sains ne sont pas encore appris (seuils plus stricts en attendant)."
                 : null,
             Antibodies = forge.Antibodies,
@@ -1083,6 +1091,33 @@ internal sealed class ImmuneSystem : IDisposable
 
         _dirty = true;
     }
+
+    /// <summary>L'utilisateur fait confiance à ce fichier : la mémoire qui le visait s'endort, ses mises à jour ne seront pas reprises.</summary>
+    public void Pardon(string? sha256, string? threatName)
+    {
+        List<ImmuneSouvenir> touched;
+        lock (_sync)
+        {
+            touched = ImmuneLearner.Pardon(_souvenirs, sha256, threatName);
+            foreach (var s in touched.Where(s => s.Antibodies.All(a => a.State is AntibodyState.Endormi or AntibodyState.Elimine)))
+            {
+                s.Stage = "Endormi";
+            }
+        }
+
+        if (touched.Count == 0)
+        {
+            return;
+        }
+
+        Recompile();
+        _dirty = true;
+        Journal("Vous", $"Confiance accordée : la mémoire de « {string.Join(" », « ", touched.Select(s => s.Name).Distinct().Take(3))} » s'endort.");
+    }
+
+    /// <summary>Les bibliothèques de Rempart en service.</summary>
+    private static IEnumerable<string> OwnFiles() =>
+        new[] { "Rempart.Service.dll", "Rempart.Core.dll", "Rempart.dll" }.Select(n => Path.Combine(AppContext.BaseDirectory, n)).Where(File.Exists);
 
     public void Forget(string id)
     {
