@@ -178,6 +178,7 @@ internal static class ToolTests
     {
         Console.OutputEncoding = Encoding.UTF8;
         int done = 0, failures = 0;
+        bool all = Environment.GetCommandLineArgs().Contains("--detail");
         Run(new ScanEngine(new SignatureDatabase(), RuleEngine.LoadDefault(RempartPaths.Rules), new TrustVerifier(), new ExclusionManager(null)), new ScanOptions(), (name, ok, expected) =>
         {
             done++;
@@ -185,6 +186,10 @@ internal static class ToolTests
             {
                 failures++;
                 Console.WriteLine($"  ÉCHEC  {name} — attendu : {expected}");
+            }
+            else if (all)
+            {
+                Console.WriteLine($"  OK     {name}");
             }
         });
         Console.WriteLine($"{done - failures}/{done} vérifications réussies.");
@@ -230,7 +235,7 @@ internal static class ToolTests
         string share = S(@"\\127.0.0.1\", "c$");
 
         Catalog(engine, truth, Blocked, Noted, Legit);
-        ImpactTests.Run(truth, Blocked, Suspicious, Noted, Legit);
+        ImpactTests.Run(engine.Rules, truth, Blocked, Suspicious, Noted, Legit);
         Blocked("certutil (téléchargement)", Sys + "certutil.exe", S("certutil.exe -url", "cache -f ", web, "a.txt a.txt"), cmd);
         Blocked("certutil (variante -verifyctl)", Sys + "certutil.exe", S("certutil -verify", "ctl -split -f ", web, "a.txt"), cmd);
         Blocked("bitsadmin", Sys + "bitsadmin.exe", S("bitsadmin /trans", "fer n /priority foreground ", web, "a.txt C:\\Temp\\a.txt"), cmd);

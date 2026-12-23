@@ -13,7 +13,7 @@ internal static class ImpactTests
 
     private static string S(params string[] parts) => string.Concat(parts);
 
-    public static void Run(Action<string, bool, string> truth, Action<string, string, string, string?> blocked, Action<string, string, string, string?> suspicious,
+    public static void Run(Rempart.Core.Engine.Rules.RuleEngine rules, Action<string, bool, string> truth, Action<string, string, string, string?> blocked, Action<string, string, string, string?> suspicious,
         Action<string, string, string, string?> noted, Action<string, string, string?> legit)
     {
         const string cmd = Sys + "cmd.exe";
@@ -98,6 +98,22 @@ internal static class ImpactTests
         truth("Bureau à distance : fichier reçu, sans les disques", ToolAbuse.DesktopTrap("full address:s:aws.exemple.invalid\r\ndrivestoredirect:s:\r\n") is { Score: < 50 }, "noté");
         truth("Bureau à distance : serveur du bureau", ToolAbuse.DesktopTrap("full address:s:192.168.1.20\r\ndrivestoredirect:s:*") is null && ToolAbuse.DesktopTrap("full address:s:compta01") is null &&
             ToolAbuse.DesktopTrap(null) is null, "aucune remarque");
+
+        // Commande interminable, faite pour essouffler l'analyse : elle ne doit pas retenir le lancement plus longtemps que sa patience.
+        long slowest = 0;
+        string worst = "";
+        foreach (var (image, piece) in new[] { (cmd, "copy a "), (cmd, "> a "), (cmd, "net use "), (py, " -c exec( b"), (node, " -e fetch( "), (ps, " irm a "), (ps, " -install --silent "), (cmd, "wget a "), (cmd, "location: ") })
+        {
+            string line = "x.exe " + string.Concat(Enumerable.Repeat(piece, 32_000 / piece.Length));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            CommandLineAnalyzer.Analyze(rules, image, line, cmd);
+            if (clock.ElapsedMilliseconds > slowest)
+            {
+                (slowest, worst) = (clock.ElapsedMilliseconds, piece.Trim());
+            }
+        }
+
+        truth($"Commande interminable : analyse bornée ({slowest} ms, « {worst} »)", slowest < 1500, "moins de 1,5 s");
 
         // Annuaire de Windows.
         string hosts = S(@"C:\Windows\System32\drivers\etc\", "hosts");
