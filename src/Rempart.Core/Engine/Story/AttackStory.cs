@@ -757,9 +757,47 @@ public static class StoryStages
         ("Rempart:AI/", AttackStage.Origin), ("Rempart:Heur/", AttackStage.Origin), ("ML.PE", AttackStage.Origin), ("UnknownProgram", AttackStage.Origin)
     };
 
+    /// <summary>Techniques du catalogue MITRE ATT&amp;CK, rangées selon l'étape de l'attaque où elles servent.</summary>
+    private static readonly Dictionary<int, AttackStage> ByTechnique = Techniques(
+        (AttackStage.Entry, new[] { 1189, 1190, 1195, 1199, 1200, 1566, 1078 }),
+        (AttackStage.Execution, new[] { 1047, 1059, 1072, 1106, 1129, 1203, 1204, 1559, 1569, 1610 }),
+        (AttackStage.Discovery, new[] { 1007, 1010, 1012, 1016, 1018, 1033, 1046, 1049, 1057, 1069, 1082, 1083, 1087, 1120, 1124, 1135, 1201, 1217, 1482, 1518, 1526, 1580, 1614, 1615 }),
+        (AttackStage.Delivery, new[] { 1105, 1608, 1588 }),
+        (AttackStage.Persistence, new[] { 1037, 1053, 1098, 1133, 1136, 1137, 1176, 1197, 1505, 1542, 1543, 1546, 1547, 1554, 1574 }),
+        (AttackStage.Evasion, new[] { 1006, 1014, 1027, 1036, 1068, 1070, 1112, 1127, 1134, 1140, 1202, 1207, 1211, 1216, 1218, 1220, 1221, 1222, 1480, 1484, 1497, 1548, 1553, 1562, 1564, 1620, 1622, 1647 }),
+        (AttackStage.Injection, new[] { 1055 }),
+        (AttackStage.Credentials, new[] { 1003, 1040, 1056, 1110, 1113, 1115, 1123, 1125, 1187, 1212, 1528, 1539, 1552, 1555, 1556, 1557, 1558, 1606, 1649 }),
+        (AttackStage.Lateral, new[] { 1021, 1080, 1091, 1210, 1534, 1550, 1563, 1570 }),
+        (AttackStage.Control, new[] { 1001, 1008, 1071, 1090, 1095, 1102, 1104, 1132, 1205, 1219, 1568, 1571, 1572, 1573 }),
+        (AttackStage.Exfiltration, new[] { 1005, 1011, 1020, 1029, 1030, 1041, 1048, 1052, 1074, 1114, 1119, 1213, 1537, 1560, 1567 }),
+        (AttackStage.Impact, new[] { 1485, 1486, 1489, 1490, 1491, 1495, 1496, 1498, 1499, 1529, 1531, 1561, 1565 }));
+
+    private static Dictionary<int, AttackStage> Techniques(params (AttackStage Stage, int[] Numbers)[] rows)
+    {
+        var map = new Dictionary<int, AttackStage>();
+        foreach (var (stage, numbers) in rows)
+        {
+            foreach (int number in numbers)
+            {
+                map[number] = stage;
+            }
+        }
+
+        return map;
+    }
+
+    private const string TechniqueMark = "Technique/T";
+
     /// <summary>Étape d'un indice d'après son identifiant (règle « CMD.… », nom « Rempart:… ») puis sa catégorie.</summary>
     public static AttackStage Of(string id, ThreatCategory category)
     {
+        int mark = id.IndexOf(TechniqueMark, StringComparison.Ordinal);
+        if (mark >= 0 && id.Length >= mark + TechniqueMark.Length + 4 && int.TryParse(id.AsSpan(mark + TechniqueMark.Length, 4), out int technique) &&
+            ByTechnique.TryGetValue(technique, out var known))
+        {
+            return known;
+        }
+
         foreach (var (word, stage) in ByName)
         {
             if (id.Contains(word, StringComparison.Ordinal))

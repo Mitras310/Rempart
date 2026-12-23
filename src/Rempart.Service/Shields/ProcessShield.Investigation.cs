@@ -29,6 +29,7 @@ public sealed partial class ProcessShield
         string hostName = Path.GetFileName(rec.ImagePath);
         string? subjectPath = rec.ImagePath;
         ScanResult? subject = image;
+        Companion? companion = null;
         bool hosted = false;
 
         if (LibraryHosts.Contains(hostName, StringComparer.OrdinalIgnoreCase))
@@ -66,6 +67,16 @@ public sealed partial class ProcessShield
             hosted = true;
             subject = Engine.Scanner.ScanFile(imposter, Engine.CurrentScanOptions());
         }
+        else if ((image?.Score ?? 0) < Detective.LineMinimum && image is { Trust: TrustLevel.Signed or TrustLevel.Microsoft } && IsUserLocation(rec.ImagePath) &&
+                 Companions.Beside(rec.ImagePath, image.Trust, image.Signer, p => Engine.Trust.Verify(p) is var t ? (t.Level, t.Signer) : default) is { } neighbour &&
+                 !Engine.Exclusions.IsPathExcluded(neighbour.Path))
+        {
+            // Vrai programme signé, bibliothèque piégée (ou réglage détourné) à côté : la signature du programme n'excuse pas son voisin.
+            companion = neighbour;
+            subjectPath = neighbour.Path;
+            hosted = true;
+            subject = Engine.Scanner.ScanFile(neighbour.Path, Engine.CurrentScanOptions());
+        }
         else if ((image?.Score ?? 0) <= 0 && cmd.Score <= 0 && LineageOf(rec.ImagePath) is null)
         {
             return null; // sauf un programme né d'un moment à risque : son dossier reste ouvert, un comportement s'y ajoutera
@@ -74,7 +85,7 @@ public sealed partial class ProcessShield
         string shown = subjectPath is null ? hostName : Path.GetFileName(subjectPath);
         var file = new CaseFile(shown, hosted || subjectPath == rec.ImagePath ? subjectPath : null, running: true)
         {
-            ThreatName = subject is { Verdict: not Verdict.Clean } ? subject.ThreatName : cmd.ThreatName
+            ThreatName = subject is { Verdict: not Verdict.Clean } ? subject.ThreatName : companion is not null ? "Rempart:Trojan/SideLoaded" : cmd.ThreatName
         };
 
         // Alibis : ceux du fichier en cause (pour un interpréteur qui ne lit qu'une commande, rien à disculper).
@@ -89,6 +100,15 @@ public sealed partial class ProcessShield
             var strongest = subject.Findings.Where(f => f.Score > 0 && !DecisionCenter.IsContext(f)).MaxBy(f => f.Score);
             int content = Math.Min(subject.Score, subject.Findings.Where(f => !DecisionCenter.IsContext(f)).Sum(f => f.Score));
             file.Add(Lens.Content, content, strongest?.Description);
+        }
+
+        if (companion is not null)
+        {
+            file.Add(Lens.Execution, companion.Weight, companion.Text);
+            if (DateTime.UtcNow - File.GetCreationTimeUtc(companion.Path) < TimeSpan.FromDays(1))
+            {
+                file.Add(Lens.Origin, 10, "posé à côté du programme il y a moins de 24 heures");
+            }
         }
 
         // Lancement : la commande (outil détourné, fenêtre cachée…) ; le script désigné, lui, est un contenu.

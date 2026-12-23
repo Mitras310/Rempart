@@ -201,7 +201,8 @@ internal static class SentinelAgent
                 var c = _context;
                 string text = $"{typeof(ScanEngine).Module.ModuleVersionId}|{Scanner.Rules.Rules.Count + Scanner.Yara.RuleCount}|{_signatures.Count}|" +
                               $"{c.SignatureStamp}|{c.Malicious}|{c.Suspicious}|{c.Archives}|{c.MaxBytes}|{Scanner.Immune.AntibodyCount}|" +
-                              $"{(c.Brain && Scanner.Brain.IsLoaded ? Scanner.Brain.Version : "-")}|{Scanner.Hold.Stamp}";
+                              $"{(c.Brain && Scanner.Brain.IsLoaded ? Scanner.Brain.Version + "+" + Scanner.SignedBrain.Version : "-")}|{Scanner.Hold.Stamp}|" +
+                              $"{Scanner.Trust.Certificates.RevokedCount}";
                 ulong hash = BitConverter.ToUInt64(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
                 return hash == 0 ? 1 : hash;
             }
@@ -217,7 +218,10 @@ internal static class SentinelAgent
                 if (!Scanner.Brain.IsLoaded)
                 {
                     Scanner.Brain = Rempart.Core.Engine.Ml.ProgramBrain.LoadEmbedded();
+                    Scanner.SignedBrain = Rempart.Core.Engine.Ml.ProgramBrain.LoadSigned();
                 }
+
+                Scanner.Trust.Certificates = CertificateBook.Load(RempartPaths.SignatureDirectories());
                 Scanner.ClearCache();
                 MemoryTrim.AfterLoading();
             }

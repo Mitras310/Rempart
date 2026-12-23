@@ -71,6 +71,12 @@ public static class CliTools
         engine.Brain = DisableBrain ? Rempart.Core.Engine.Ml.ProgramBrain.Empty
             : BrainModel is not null ? Rempart.Core.Engine.Ml.ProgramBrain.LoadFile(BrainModel)
             : Rempart.Core.Engine.Ml.ProgramBrain.LoadEmbedded();
+        if (!DisableBrain)
+        {
+            engine.SignedBrain = Rempart.Core.Engine.Ml.ProgramBrain.LoadSigned();
+            engine.Trust.Certificates = CertificateBook.Load(dirs);
+        }
+
         if (!quiet && engine.Brain.IsLoaded)
         {
             Console.WriteLine($"(cerveau « programmes » : {(engine.Brain.Version.Length > 0 ? engine.Brain.Version : "modèle du labo")})");
@@ -169,6 +175,27 @@ public static class CliTools
         }
 
         return result.YaraRules > 0 || result.IpAddresses > 0 ? 0 : 1;
+    }
+
+    /// <summary>Télécharge seulement les listes officielles de certificats retirés (~2 Mo), dans le dossier donné ou le cache de l'utilisateur.</summary>
+    public static int UpdateCertificates(string? outDir)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        string target = outDir is null ? RempartPaths.UserSignatureCache : Path.GetFullPath(outDir);
+        Directory.CreateDirectory(target);
+        string path = Path.Combine(target, CertificateBook.FileName);
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Rempart-Updater/0.1");
+        var (data, lists, wanted) = SignatureUpdater.FetchRevocationsAsync(http, File.Exists(path) ? File.ReadAllBytes(path) : null, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        if (lists > 0)
+        {
+            File.WriteAllBytes(path, data);
+        }
+
+        var book = CertificateBook.Load([target]);
+        Console.WriteLine($"{lists} listes officielles sur {wanted}, {book.RevokedCount} certificats retirés, {book.AbusedCount} détournés : {path}");
+        return lists > 0 ? 0 : 1;
     }
 
     /// <summary>
@@ -285,6 +312,15 @@ public static class CliTools
         {
             Console.WriteLine($"Modèle de détection : probabilité {brain.Probability:P1} ({brain.Level})");
             foreach (var reason in brain.Reasons.Take(6))
+            {
+                Console.WriteLine($"  · {Short(reason.Text, 160)} ({reason.Weight:+0.00;-0.00})");
+            }
+        }
+
+        if (head.Length > 2 && head[0] == (byte)'M' && head[1] == (byte)'Z' && engine.SignedBrain.Evaluate(head) is { } signedBrain)
+        {
+            Console.WriteLine($"Modèle des programmes signés : probabilité {signedBrain.Probability:P1} ({signedBrain.Level}) — ne compte que si la signature est valable");
+            foreach (var reason in signedBrain.Reasons.Take(4))
             {
                 Console.WriteLine($"  · {Short(reason.Text, 160)} ({reason.Weight:+0.00;-0.00})");
             }
@@ -1692,6 +1728,8 @@ public static class CliTools
         StoryTests.Run(engine, Truth, verbose: false);
         MonitorTests.Run(Truth);
         HardeningTests.Run(engine, options, Truth);
+        SignatureTests.Run(Truth);
+        CompanionTests.Run(Truth);
         RuleHoldTests.Run(Truth);
         ScriptBrainTests.Run(engine, options, Truth);
         ScriptEmulatorTests.Run(engine, options, Truth);

@@ -50,6 +50,11 @@ CliTools.Sensitivity = ArgValue("--sensitivity")?.ToLowerInvariant() switch
     _ => Rempart.Core.Models.Sensitivity.Standard
 };
 
+if (args.Any(a => a.Equals("--update-certificates", StringComparison.OrdinalIgnoreCase)))
+{
+    return CliTools.UpdateCertificates(ArgValue("--out"));
+}
+
 if (args.Any(a => a.Equals("--update-signatures", StringComparison.OrdinalIgnoreCase)))
 {
     return CliTools.UpdateSignatures(ArgValue("--out"), ArgValue("--abusech-key"));
@@ -133,6 +138,21 @@ if (args.Length == 2 && args[0].Equals("--site-names", StringComparison.OrdinalI
 if (args.Length == 2 && args[0].Equals("--rhythms", StringComparison.OrdinalIgnoreCase))
 {
     return Rempart.Service.Cli.GuardianTests.Rhythms(args[1]);
+}
+
+if (args.Any(a => a.Equals("--tools-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return Rempart.Service.Cli.ToolTests.Check();
+}
+
+if (args.Any(a => a.Equals("--companions-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return Rempart.Service.Cli.CompanionTests.Check();
+}
+
+if (args.Length is 2 or 3 && args[0].Equals("--companions-audit", StringComparison.OrdinalIgnoreCase))
+{
+    return Rempart.Service.Cli.CompanionTests.Audit(args[1], args.Length == 3 && int.TryParse(args[2], out int floor) ? floor : Rempart.Core.Engine.Investigation.Companions.Minimum);
 }
 
 if (args.Any(a => a.Equals("--guardian-check", StringComparison.OrdinalIgnoreCase)))
@@ -223,6 +243,26 @@ if (args.Any(a => a.Equals("--endurance-text", StringComparison.OrdinalIgnoreCas
     return EnduranceTools.Texts(ArgValue("--shard"));
 }
 #endif
+
+if (ArgValue("--command-events") is { } events)
+{
+    return ToolTests.Events(events.Split(';'), ArgValue("--out"));
+}
+
+if (ArgValue("--command-coverage") is { } commands)
+{
+    return ToolTests.Coverage(commands, args.Contains("--detail"));
+}
+
+if (ArgValue("--heartbeats") is { } heartbeats)
+{
+    return GuardianTests.HeartbeatsReplay(heartbeats);
+}
+
+if (args.Any(a => a.Equals("--signature-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return SignatureTests.Check();
+}
 
 if (args.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)))
 {

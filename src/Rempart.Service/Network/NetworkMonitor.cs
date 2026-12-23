@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Session;
 using Microsoft.Extensions.Logging;
+using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
 using Rempart.Service.Core;
@@ -30,6 +31,9 @@ internal sealed class NetFlow
     public DateTime SteadyUtc { get; init; } = SteadyClock.UtcNow;
     public DateTime LastUtc { get; set; } = DateTime.UtcNow;
     public DateTime? ClosedUtc { get; set; }
+
+    /// <summary>Échanges de la connexion, séparés par un silence (TCP seulement) : pour le gardien du réseau.</summary>
+    public HeldConnection Held { get; } = new();
     public long Sent;
     public long Received;
 }
@@ -231,6 +235,10 @@ internal sealed class NetworkMonitor : IDisposable
         {
             flow.LastUtc = DateTime.UtcNow;
             Interlocked.Add(ref receive ? ref flow.Received : ref flow.Sent, size);
+            if (!udp)
+            {
+                flow.Held.Add(e.TimeStampRelativeMSec, size);
+            }
         }
         else if (close)
         {

@@ -135,6 +135,8 @@ internal static class GuardianTests
         Follow(relay, mythic.Select(s => (double)s));
         truth("Gardien : rappel brouillé vers un site de rendez-vous", Judge(Downloaded(), relay).Ruling == Ruling.Pause, $"{Judge(Downloaded(), relay).Weight}/100");
 
+        Heartbeats(truth);
+
         var pairs = new NetworkDossier();
         Follow(pairs, Enumerable.Range(0, 7).SelectMany(_ => new[] { 0.3, 59.7 }));
         truth("Gardien : deux connexions à chaque rappel", pairs.Clues.Any(c => c.Key == "beacon"), pairs.Clues.FirstOrDefault()?.Text ?? "rien");
@@ -417,6 +419,88 @@ internal static class GuardianTests
         return worst < 1e-6 ? 0 : 1;
     }
 
+    /// <summary>Connexion gardée ouverte avec un signe de vie régulier (vrais écarts et vraies tailles : CESNET-CC25, CC BY 4.0).</summary>
+    private static HeldConnection Held(IEnumerable<double> gaps, params int[] sizes)
+    {
+        var held = new HeldConnection();
+        double at = 5000;
+        int i = 0;
+        held.Add(at, sizes[0]);
+        foreach (double gap in gaps)
+        {
+            at += gap * 1000;
+            held.Add(at, sizes[++i % sizes.Length]);
+            held.Add(at + 40, 2); // la réponse du serveur : même échange
+        }
+
+        return held;
+    }
+
+    private static void Heartbeats(Action<string, bool, string> truth)
+    {
+        double[] alive = [60.1, 59.9, 60, 60.2, 59.8, 60, 60.1, 60, 59.9];
+        var virus = new NetworkDossier();
+        var held = Held(alive, 2);
+        var clue = NetworkReasoning.OnHeld(virus, Server, 1440, held.Recent(), named: false);
+        truth("Gardien : signe de vie dans une connexion gardée ouverte", clue is { Key: "heartbeat", Weight: 30 } && held.Count == 10, clue?.Text ?? "rien");
+        truth("Gardien : signe de vie, une seule fois", NetworkReasoning.OnHeld(virus, Server, 1440, held.Recent(), false) is null, "le même indice n'est pas compté deux fois");
+        truth("Gardien : signe de vie, programme venu d'Internet", Judge(Downloaded(), virus).Ruling == Ruling.Alert, $"{Judge(Downloaded(), virus).Weight}/100 : alerte ; il faut un autre indice pour mettre en pause");
+
+        var game = new NetworkDossier();
+        NetworkReasoning.OnHeld(game, Server, 27015, held.Recent(), named: true);
+        truth("Gardien : messagerie ou jeu qui garde le contact", NetworkReasoning.OnHeld(new(), Server, 443, held.Recent(), named: true) is null &&
+            NetworkReasoning.OnHeld(new(), Server, 5228, held.Recent(), named: true) is null && game.Clues.SingleOrDefault() is { Weight: 15 } && Judge(Downloaded(), game).Ruling < Ruling.Alert,
+            "site qui a un nom, porte habituelle : rien ; autre porte : petit indice, pas une alerte");
+        truth("Gardien : signe de vie vers un numéro, porte du Web", NetworkReasoning.OnHeld(new(), Server, 443, held.Recent(), named: false) is { Weight: 20 }, "plus rare chez un virus, plus fréquent chez un logiciel honnête");
+        truth("Gardien : connexion occupée, pas un signe de vie", NetworkReasoning.Heartbeat(Held(alive, 90_000).Recent()) is null &&
+            NetworkReasoning.Heartbeat(Held([3, 41, 9, 146, 10, 270, 7, 33, 80, 12], 60).Recent()) is null && NetworkReasoning.Heartbeat(Held(alive.Take(6), 2).Recent()) is null,
+            "gros échanges, écarts au hasard, ou trop peu d'échanges");
+        truth("Gardien : signe de vie, un message au milieu", NetworkReasoning.Heartbeat(Held([60, 60, 60, 23, 60, 60, 60, 60, 60], 2, 2, 2, 2, 310).Recent()) is not null, "un écart différent est permis");
+        truth("Gardien : signe de vie sur le réseau local", NetworkReasoning.OnHeld(new(), System.Net.IPAddress.Parse("192.168.1.20"), 1440, held.Recent(), false) is null, "imprimante, box, maison connectée : jamais");
+    }
+
+    /// <summary>--heartbeats battements.json : vraies connexions tenues (CESNET-CC25, préparé par entrainement\cesnet\battements.py).</summary>
+    public static int HeartbeatsReplay(string path)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var tally = new SortedDictionary<string, (int All, int Found)>(StringComparer.Ordinal);
+        foreach (var link in json.RootElement.EnumerateArray())
+        {
+            string label = link[0][0].GetString()!;
+            var held = new HeldConnection();
+            bool found = false;
+            double start = link[1][0][0].GetDouble();
+            if (NetworkReasoning.OnHeld(new(), Server, link[0][3].GetInt32(), Held([60, 60, 60, 60, 60, 60, 60, 60, 60], 2).Recent(), named: true) is null)
+            {
+                label += " (service connu)";
+            }
+
+            foreach (var exchange in link[1].EnumerateArray())
+            {
+                held.Add((exchange[0].GetDouble() - start) * 1000, exchange[1].GetInt64());
+                found |= NetworkReasoning.Heartbeat(held.Recent()) is not null;
+            }
+
+            var (all, hits) = tally.GetValueOrDefault(label);
+            tally[label] = (all + 1, hits + (found ? 1 : 0));
+        }
+
+        int virus = tally.Count(t => t.Key.StartsWith("virus", StringComparison.Ordinal));
+        if (virus > 0)
+        {
+            Console.WriteLine($"  {tally.Count(t => t.Key.StartsWith("virus", StringComparison.Ordinal) && t.Value.Found > 0)} virus repérés sur {virus} ; ratés : " +
+                              string.Join(", ", tally.Where(t => t.Value.Found == 0).Select(t => t.Key)));
+        }
+
+        foreach (var (key, (all, found)) in tally.Where(t => !t.Key.StartsWith("virus", StringComparison.Ordinal)))
+        {
+            Console.WriteLine($"  {key} : {found} connexions tenues sur {all} ({100.0 * found / all:0.00} %)");
+        }
+
+        return 0;
+    }
+
     /// <summary>--rhythms liens.json : ce que le gardien voit de vrais rappels (TQH-C2, préparé par entrainement\c2\rythmes.py), réglage par réglage.</summary>
     public static int Rhythms(string path)
     {
@@ -430,7 +514,8 @@ internal static class GuardianTests
                 string label = link[0][0].GetString()!;
                 int port = link[0][3].GetInt32();
                 bool hostile = label == "malicious_c2" && port is (80 or 8443);
-                if (link[1].GetArrayLength() < BeaconMinimum || link[0][4].GetString() != "tcp" || !hostile && !label.StartsWith("benign", StringComparison.Ordinal))
+                bool cesnet = label.StartsWith("sain:", StringComparison.Ordinal) || label.StartsWith("virus:", StringComparison.Ordinal);
+                if (link[1].GetArrayLength() < BeaconMinimum || link[0][4].GetString() != "tcp" || !hostile && !cesnet && !label.StartsWith("benign", StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -441,7 +526,7 @@ internal static class GuardianTests
                     NetworkReasoning.OnContact(dossier, Server, 443, false, false, DateTime.UnixEpoch.AddSeconds(time.GetDouble()));
                 }
 
-                string key = hostile ? $"{cell.Name[0]}, hasard {cell.Name[(cell.Name.LastIndexOf('j') + 1)..]} %" : "trafic ordinaire";
+                string key = cesnet ? label : hostile ? $"{cell.Name[0]}, hasard {cell.Name[(cell.Name.LastIndexOf('j') + 1)..]} %" : "trafic ordinaire";
                 var (all, exact, loose) = tally.GetValueOrDefault(key);
                 tally[key] = (all + 1, exact + (dossier.Clues.Any(c => c.Key == "beacon") ? 1 : 0), loose + (dossier.Clues.Any(c => c.Key == "rhythm") ? 1 : 0));
             }

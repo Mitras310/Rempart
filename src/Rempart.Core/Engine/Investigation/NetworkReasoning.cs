@@ -86,7 +86,7 @@ public sealed class NetworkDossier
     /// <summary>Un indice plus précis raconte la même chose : le premier ne compte plus.</summary>
     internal void Replace(string key) => _clues.Remove(key);
 
-    internal bool IsNamed(IPAddress address) => _named.Contains(address);
+    public bool IsNamed(IPAddress address) => _named.Contains(address);
 
     internal void Name(IPAddress address)
     {
@@ -162,6 +162,18 @@ public static class NetworkReasoning
     public const double LooseLongest = 1.8;
     public static readonly TimeSpan LooseFastest = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// Battement de cœur dans une connexion gardée ouverte (<see cref="HeldConnection"/>) : nombre d'échanges, hasard accepté, taille. Réglé sur
+    /// CESNET-CC25 (Zenodo 16753890, CC BY 4.0) : 30 des 32 vraies prises de contrôle battent ainsi, mais aussi 24 % des connexions tenues d'un
+    /// trafic ordinaire (navigateurs, notifications, messageries). Ce qui les sépare : la porte (<see cref="KnownServices"/>, hors desquelles
+    /// il ne reste que 0,1 % du trafic ordinaire) et l'absence de nom de site.
+    /// </summary>
+    public const int HeartbeatExchanges = 9;
+    public const double HeartbeatJitter = 0.12;
+    public const int HeartbeatBytes = 400;
+    public static readonly TimeSpan HeartbeatFastest = TimeSpan.FromSeconds(8);
+    public static readonly TimeSpan HeartbeatSlowest = TimeSpan.FromMinutes(30);
+
     /// <summary>Connexions ouvertes ensemble : une seule visite.</summary>
     public static readonly TimeSpan SameVisit = TimeSpan.FromSeconds(2);
 
@@ -208,6 +220,12 @@ public static class NetworkReasoning
     private static readonly HashSet<int> SpreadPorts = new() { 22, 23, 135, 139, 445, 1433, 3389, 5900, 5985 };
 
     private static readonly HashSet<int> WebPorts = new() { 80, 443, 8080, 8443 };
+
+    /// <summary>
+    /// Portes des services où un signe de vie régulier est la règle : sites, notifications des téléphones, messageries, objets connectés,
+    /// boîtes aux lettres, musique en ligne.
+    /// </summary>
+    private static readonly HashSet<int> KnownServices = new() { 80, 443, 8080, 8443, 143, 993, 995, 1883, 3478, 4070, 5222, 5223, 5228, 5229, 5230, 5671, 5672, 8883 };
 
     private static readonly (string Name, SiteKind Kind)[] Sites = new (string, SiteKind)[]
     {
@@ -389,12 +407,64 @@ public static class NetworkReasoning
         if (period is { } exact)
         {
             dossier.Replace("rhythm");
+            dossier.Replace("heartbeat");
             return New(dossier, "beacon", 30, "Rempart:Network/Beacon", $"rappelle le même serveur à intervalle régulier (toutes les {Duration(exact)})");
         }
 
-        return step && LoosePeriod(visits.Steps) is { } about
+        return step && !dossier.Has("heartbeat") && LoosePeriod(visits.Steps) is { } about
             ? New(dossier, "rhythm", 25, "Rempart:Network/Beacon", $"rappelle sans relâche le même serveur, à intervalle à peu près régulier (environ toutes les {Duration(about)})")
             : null;
+    }
+
+    /// <summary>
+    /// Connexion gardée ouverte vers un serveur d'Internet. Beaucoup de logiciels honnêtes en gardent une : vers un site qui a un nom, par la
+    /// porte habituelle de ce service, ce n'est pas un indice. Vers un simple numéro et une porte choisie au hasard, c'est la façon de faire
+    /// d'un virus piloté à distance.
+    /// </summary>
+    public static NetworkClue? OnHeld(NetworkDossier dossier, IPAddress remote, int port, IReadOnlyList<(double At, long Bytes)> exchanges, bool named)
+    {
+        if (dossier.Peers || dossier.Has("beacon") || dossier.Has("heartbeat") || !IsPublic(remote) || Resolvers.Contains(remote) || Heartbeat(exchanges) is not { } period)
+        {
+            return null;
+        }
+
+        bool known = KnownServices.Contains(port);
+        if (named && known)
+        {
+            return null;
+        }
+
+        dossier.Replace("rhythm");
+        return named
+            ? New(dossier, "heartbeat", 15, "Rempart:Network/Heartbeat", $"garde une connexion ouverte et y donne un signe de vie régulier (toutes les {Duration(period)}, porte {port})")
+            : New(dossier, "heartbeat", known ? 20 : 30, "Rempart:Network/Heartbeat",
+                $"garde une connexion ouverte avec un serveur sans nom et y donne un signe de vie régulier (toutes les {Duration(period)}, {remote}, porte {port})");
+    }
+
+    /// <summary>Rythme des derniers échanges s'ils sont petits et réguliers (un écart sur six peut manquer), ou null.</summary>
+    public static TimeSpan? Heartbeat(IReadOnlyList<(double At, long Bytes)> exchanges)
+    {
+        if (exchanges.Count < HeartbeatExchanges)
+        {
+            return null;
+        }
+
+        var last = exchanges.Skip(exchanges.Count - HeartbeatExchanges).ToList();
+        var gaps = last.Zip(last.Skip(1), (a, b) => (b.At - a.At) / 1000).ToList();
+        double period = Median(gaps);
+        if (period < HeartbeatFastest.TotalSeconds || period > HeartbeatSlowest.TotalSeconds || Median(last.Select(e => (double)e.Bytes)) > HeartbeatBytes)
+        {
+            return null;
+        }
+
+        double allowed = Math.Max(HeartbeatJitter * period, 1);
+        return gaps.Count(g => Math.Abs(g - period) > allowed) <= gaps.Count / 6 ? TimeSpan.FromSeconds(period) : null;
+
+        static double Median(IEnumerable<double> values)
+        {
+            var sorted = values.Order().ToList();
+            return sorted.Count % 2 == 1 ? sorted[sorted.Count / 2] : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2;
+        }
     }
 
     /// <summary>

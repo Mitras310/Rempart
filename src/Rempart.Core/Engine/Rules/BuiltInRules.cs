@@ -188,6 +188,12 @@ public static class BuiltInRules
                 "Désactivation de la récupération Windows (empêche la restauration après chiffrement).", 1, true,
                 "recoveryenabled{~} no", "bootstatuspolicy{~} ignoreallfailures", "reagentc{~} /disable"),
 
+            // Scripts de diagnostic livrés avec Windows, signés Microsoft, qui savent charger du code ou lancer un programme.
+            AnyOf("EVASION.DIAGSCRIPT", "Rempart:Evasion/SignedScript.Proxy", ThreatCategory.Evasion, 85, CommandLineOnly,
+                "Un script de diagnostic signé de Windows est détourné pour lancer un autre programme.", 1, true,
+                "cl_load{~}assembly.ps1", "cl_mutex{~}verifiers.ps1", "cl_invo{~}cation.ps1", "\\networking; import-module .\\utility{~}functions.ps1",
+                "\\networking\\utility{~}functions.ps1"),
+
             AnyOf("RANSOM.MULTI", "Rempart:Ransom/AntiRecovery.Multi", ThreatCategory.Ransomware, 95, AnyKind,
                 "Plusieurs techniques anti-restauration combinées (comportement de ransomware).", 2, true,
                 "delete{~} shadows", "shadowcopy{~} delete", "recoveryenabled{~} no",

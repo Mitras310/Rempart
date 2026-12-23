@@ -348,7 +348,19 @@ public sealed class ScriptShield : ShieldBase
         {
             // Transfert de fichier écrit en script : bloqué s'il n'a pas d'usage honnête, sinon noté et gardé en mémoire.
             bool fromFile = !string.IsNullOrEmpty(filePath) && filePath.Contains('\\');
-            if (rec is null || Rempart.Core.Engine.ScriptTransfer.Analyze(text, fromFile) is not { } transfer)
+            if (rec is null)
+            {
+                return;
+            }
+
+            // Règles Sigma sur le texte du script : un indice de plus pour l'enquête et le fil de l'attaque, jamais un blocage.
+            if (Rempart.Core.Engine.Sigma.SigmaEngine.Conclude(Rempart.Core.Engine.Sigma.SigmaEngine.Default?.Script(text) ?? new(), "SCRIPT") is { } known)
+            {
+                Engine.ProcessShield.Trace(new ThreatFinding(known.RuleId, known.Name, known.Category, Math.Min(known.Score, Engine.Settings.Thresholds.Suspicious - 1), known.Description), rec.Name, rec.ImagePath, pid,
+                    $"{known.Description} ({source}) Extrait : {Extract(text)}", this, text);
+            }
+
+            if (Rempart.Core.Engine.ScriptTransfer.Analyze(text, fromFile) is not { } transfer)
             {
                 return;
             }

@@ -44,7 +44,7 @@ public static class DecisionCenter
         for (int i = 0; i < findings.Count && suspectScore > 0; i++)
         {
             var f = findings[i];
-            if (f.NeedsWitness && f.RuleId == ProgramBrain.RuleId && f.Score > suspectScore)
+            if (f.NeedsWitness && f.RuleId is ProgramBrain.RuleId or ProgramBrain.SignedRuleId && f.Score > suspectScore)
             {
                 findings[i] = new ThreatFinding(f.RuleId, f.Name, f.Category, suspectScore, f.Description) { NeedsWitness = true };
                 held = true;

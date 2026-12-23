@@ -70,7 +70,7 @@ public sealed class PeInfo
 /// Analyse statique des exécutables : sections, entropie (empaquetage/chiffrement), importations dangereuses
 /// (injection, évidement de processus, enregistreur de frappe, rançongiciel...), point d'entrée anormal, overlay.
 /// </summary>
-public static class PeAnalyzer
+public static partial class PeAnalyzer
 {
     private const int MaxSections = 96;
     private const int MaxImportDlls = 256;

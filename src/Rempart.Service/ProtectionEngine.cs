@@ -346,6 +346,8 @@ public sealed class ProtectionEngine : IDisposable
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var brain = Rempart.Core.Engine.Ml.ProgramBrain.LoadEmbedded();
             Scanner.Brain = brain;
+            Scanner.SignedBrain = Rempart.Core.Engine.Ml.ProgramBrain.LoadSigned();
+            LoadCertificates();
             if (brain.IsLoaded)
             {
                 Scanner.ClearCache();
@@ -362,6 +364,14 @@ public sealed class ProtectionEngine : IDisposable
         }
     }
 
+    /// <summary>Certificats de signature retirés par leurs autorités, ou connus pour avoir signé des virus.</summary>
+    private void LoadCertificates()
+    {
+        var book = CertificateBook.Load(RempartPaths.SignatureDirectories());
+        Trust.Certificates = book;
+        _log.LogInformation("Certificats à ne plus croire : {Revoked} retirés, {Abused} détournés", book.RevokedCount, book.AbusedCount);
+    }
+
     /// <summary>Recharge toutes les signatures depuis le disque (après une mise à jour).</summary>
     public void ReloadSignatures()
     {
@@ -372,6 +382,8 @@ public sealed class ProtectionEngine : IDisposable
         }
 
         LoadYara();
+        LoadCertificates();
+        Scanner.ClearCache();
         Network.Apply();
         Network.Guardian.LoadServers();
         Activity.Publish(new ActivityEvent

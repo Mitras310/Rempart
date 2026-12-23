@@ -203,6 +203,9 @@ public sealed class ScanEngine
     /// <summary>Cerveau « programmes » : avis d'un modèle de détection entraîné, traité comme une heuristique.</summary>
     public Ml.ProgramBrain Brain { get; set; } = Ml.ProgramBrain.Empty;
 
+    /// <summary>Cerveau réservé aux programmes signés : une signature valable ne dispense plus d'être examiné.</summary>
+    public Ml.ProgramBrain SignedBrain { get; set; } = Ml.ProgramBrain.Empty;
+
     /// <summary>Cerveau « scripts » disponible (coupé en ligne de commande par --no-brain, pour mesurer ce qu'il apporte).</summary>
     public bool ScriptBrainEnabled { get; set; } = true;
 
@@ -395,6 +398,7 @@ public sealed class ScanEngine
 
             if (result.Sha256 is not null && Exclusions.IsHashExcluded(result.Sha256))
             {
+                Trust.ClearDoubt(full);
                 result.Verdict = Verdict.Clean;
                 result.SkipReason = "Empreinte approuvée par l'utilisateur";
                 result.DurationMs = sw.Elapsed.TotalMilliseconds;
@@ -506,6 +510,10 @@ public sealed class ScanEngine
                 findings.Add(new ThreatFinding(StolenSignature, "Rempart:Trojan/StolenSignature", ThreatCategory.Trojan, 45,
                     $"Signature volée ou cassée : elle appartient à « {trust.Signer} », mais cet éditeur n'a pas signé ce contenu."));
             }
+            else if (trust is not null && StandingFinding(trust) is { } withdrawn)
+            {
+                findings.Add(withdrawn);
+            }
 
             if (trust?.Level == TrustLevel.Signed && UnwantedPublishers.Find(trust.Signer) is { } unwanted)
             {
@@ -517,7 +525,56 @@ public sealed class ScanEngine
             // le verdict (binaire Microsoft, application du Store, logiciel signé ou Program Files hors sensibilité élevée).
             var location = GetLocationTrust(full);
             bool readableText = kind == FileKind.Text && FileTypeDetector.IsReadableText(ext);
-            if (yaraBuffer is not null && yaraFilled > 0 && !readableText && YaraCanChangeVerdict(trust, location, options))
+
+            // Avis d'un cerveau sur le fichier entier (déjà lu : étudié là où il est, sans copie).
+            Ml.BrainVerdict? AskBrain(Ml.ProgramBrain asked)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (yaraBuffer is not null && yaraFilled == fs.Length)
+                {
+                    return asked.Evaluate(yaraBuffer.AsMemory(0, yaraFilled));
+                }
+
+                fs.Position = 0;
+                int length = checked((int)fs.Length);
+                byte[] extra = ScanBuffers.Rent(length);
+                try
+                {
+                    fs.ReadExactly(extra, 0, length);
+                    return asked.Evaluate(extra.AsMemory(0, length));
+                }
+                finally
+                {
+                    ScanBuffers.Return(extra);
+                }
+            }
+
+            // Programme signé, hors des dossiers protégés : une signature s'achète ou se vole, elle ne dispense pas d'être examiné. Si son
+            // contenu ressemble à celui d'un virus signé, la signature cesse de rassurer, ici et pour tous les autres cerveaux.
+            // Un fichier déjà mis en doute est questionné de nouveau à chaque analyse : le doute d'hier n'est pas un constat d'aujourd'hui.
+            bool questioned = trust is { Level: TrustLevel.Signed } or { Doubted: true } && location == LocationTrust.None && !KnownPrograms.IsOfficial(result.Sha256);
+            bool stillDoubted = false;
+            if (questioned && (kind & FileKind.PE) != 0 && options.UseBrain && SignedBrain.IsLoaded && fi.Length <= SignedBrain.MaxBytes &&
+                AskBrain(SignedBrain) is { } signedOpinion)
+            {
+                if (Doubts(signedOpinion, trust!.Signer) && SignedBrain.ToFinding(signedOpinion) is { } doubt)
+                {
+                    findings.Add(doubt);
+                    stillDoubted = true;
+                    Trust.Doubt(full, SignatureInDoubt);
+                }
+                else if (trust.Doubted)
+                {
+                    Trust.ClearDoubt(full);
+                }
+
+                trust = Trust.Verify(full);
+            }
+
+            // Règles YARA sur un programme signé qui vient d'Internet : une reconnaissance nette fait douter de la signature, elle aussi.
+            bool stranger = questioned && !stillDoubted && !EstablishedPublishers.Contains(trust!.Signer) &&
+                            (HasInternetZone(full) || InheritedOrigin(full) is not null);
+            if (yaraBuffer is not null && yaraFilled > 0 && !readableText && (stranger || YaraCanChangeVerdict(trust, location, options)))
             {
                 var stream = fs;
                 var yaraFindings = yara.Scan(yaraBuffer, yaraFilled, fi.Length, (offset, size) =>
@@ -538,47 +595,22 @@ public sealed class ScanEngine
                 {
                     trust = Trust.Verify(full);
                 }
+                else if (stranger && yaraFindings.Any(f => f.Score >= PreciseRule))
+                {
+                    Trust.Doubt(full, SignatureInDoubt);
+                    trust = Trust.Verify(full);
+                }
             }
 
             // Cerveau « programmes » : mêmes garde-fous que YARA (inutile là où une heuristique ne peut pas changer le verdict).
             var brain = Brain;
             if ((kind & FileKind.PE) != 0 && options.UseBrain && brain.IsLoaded && fi.Length <= brain.MaxBytes && !KnownPrograms.IsOfficial(result.Sha256) &&
-                YaraCanChangeVerdict(trust, location, options))
+                YaraCanChangeVerdict(trust, location, options) && trust is not { Doubted: true } && AskBrain(brain) is { } opinion)
             {
-                ct.ThrowIfCancellationRequested();
-                byte[]? extra = null;
-                try
+                result.BrainProbability = opinion.Probability;
+                if (brain.ToFinding(opinion) is { } finding)
                 {
-                    // Fichier déjà lu en entier : le modèle l'étudie là où il est, sans copie.
-                    ReadOnlyMemory<byte> whole;
-                    if (yaraBuffer is not null && yaraFilled == fs.Length)
-                    {
-                        whole = yaraBuffer.AsMemory(0, yaraFilled);
-                    }
-                    else
-                    {
-                        fs.Position = 0;
-                        int length = checked((int)fs.Length);
-                        extra = ScanBuffers.Rent(length);
-                        fs.ReadExactly(extra, 0, length);
-                        whole = extra.AsMemory(0, length);
-                    }
-
-                    if (brain.Evaluate(whole) is { } opinion)
-                    {
-                        result.BrainProbability = opinion.Probability;
-                        if (brain.ToFinding(opinion) is { } finding)
-                        {
-                            findings.Add(finding);
-                        }
-                    }
-                }
-                finally
-                {
-                    if (extra is not null)
-                    {
-                        ScanBuffers.Return(extra);
-                    }
+                    findings.Add(finding);
                 }
             }
 
@@ -1056,6 +1088,7 @@ public sealed class ScanEngine
             findings.Add(KnownHashFinding(sigName));
         }
 
+        TrustInfo? trust = null;
         var state = Rules.NewState();
         Rules.Feed(state, data.AsSpan(0, (int)Math.Min(data.Length, PatternScanLimit)));
         var effectiveKind = kind == FileKind.Unknown && depth == 0 ? FileKind.Script : kind;
@@ -1099,12 +1132,27 @@ public sealed class ScanEngine
 
             // Programme extrait d'une archive : avis du cerveau. (Pas pour un contenu en cours d'exécution vu par AMSI :
             // le modèle n'a pas été réglé sur les assemblages chargés en mémoire.)
-            if (!executed && options.UseBrain && Brain.IsLoaded && !official && Brain.Evaluate(data) is { } opinion)
+            if (!executed && options.UseBrain && !official)
             {
-                result.BrainProbability = opinion.Probability;
-                if (Brain.ToFinding(opinion) is { } finding)
+                // Programme signé : c'est le cerveau des programmes signés qui le juge. Sa signature n'est vérifiée (sur une copie
+                // temporaire) que si ce cerveau a un doute.
+                if (pe is { HasSecurityDirectory: true } && SignedBrain.IsLoaded && SignedBrain.Evaluate(data) is { Level: not Ml.BrainLevel.Clean } signedOpinion)
                 {
-                    findings.Add(finding);
+                    trust = VerifyBufferTrust(data, ext);
+                    if (trust?.Level == TrustLevel.Signed && Doubts(signedOpinion, trust.Signer) && SignedBrain.ToFinding(signedOpinion) is { } doubt)
+                    {
+                        findings.Add(doubt);
+                        trust = trust with { Level = TrustLevel.UntrustedSignature, Detail = SignatureInDoubt, Doubted = true };
+                    }
+                }
+
+                if (trust is not { Doubted: true } && Brain.IsLoaded && Brain.Evaluate(data) is { } opinion)
+                {
+                    result.BrainProbability = opinion.Probability;
+                    if (Brain.ToFinding(opinion) is { } finding)
+                    {
+                        findings.Add(finding);
+                    }
                 }
             }
         }
@@ -1170,10 +1218,14 @@ public sealed class ScanEngine
         findings.AddRange(NameHeuristics(virtualName));
 
         // Pour un exécutable extrait d'une archive et jugé suspect : vérifier sa signature sur une copie temporaire.
-        TrustInfo? trust = null;
-        if ((kind & FileKind.PE) != 0 && findings.Sum(f => f.Score) >= options.SuspiciousThreshold)
+        if ((kind & FileKind.PE) != 0 && trust is null && findings.Sum(f => f.Score) >= options.SuspiciousThreshold)
         {
             trust = VerifyBufferTrust(data, ext);
+        }
+
+        if (trust is not null && StandingFinding(trust) is { } withdrawn)
+        {
+            findings.Add(withdrawn);
         }
 
         Finalize(result, findings, options, trust, LocationTrust.None);
@@ -1588,6 +1640,34 @@ public sealed class ScanEngine
     /// <summary>Même constat, relié à un nom de site : retenu seulement si le fichier arrive d'Internet (sinon effacé).</summary>
     private const string NamedRemoteControl = "ARCHIVE.REMOTEACCESS";
 
+    /// <summary>Ce que devient la signature d'un programme que le cerveau des programmes signés, ou une règle précise, met en doute.</summary>
+    public const string SignatureInDoubt = "Signature valable, mais ce programme ressemble à un virus signé";
+
+    /// <summary>Note à partir de laquelle une règle YARA désigne une menace précise (et pas seulement une technique).</summary>
+    private const int PreciseRule = 75;
+
+    /// <summary>Cet avis suffit-il à ne plus croire la signature ? Pour un grand éditeur, il faut être quasi certain.</summary>
+    private static bool Doubts(Ml.BrainVerdict opinion, string? signer) =>
+        opinion.Level >= (EstablishedPublishers.Contains(signer) ? Ml.BrainLevel.Certain : Ml.BrainLevel.Notice);
+
+    /// <summary>Certificat retiré ou détourné : de quoi alerter si le fichier vient d'Internet, jamais de quoi le retirer à lui seul.</summary>
+    private static ThreatFinding? StandingFinding(TrustInfo trust) => trust.Standing switch
+    {
+        CertificateStanding.Revoked => new ThreatFinding("TRUST.REVOKED", "Rempart:Trojan/RevokedSignature", ThreatCategory.Trojan, 50,
+            $"Certificat retiré : l'autorité qui avait vérifié « {trust.Signer} » a annulé sa signature. C'est ce qu'elle fait quand un certificat a servi à signer des virus ou a été volé."),
+        CertificateStanding.Abused => new ThreatFinding("TRUST.ABUSED", "Rempart:Trojan/AbusedSignature", ThreatCategory.Trojan, 45,
+            $"Certificat détourné : celui de « {trust.Signer} » est connu pour avoir signé des virus."),
+        _ => null
+    };
+
+    /// <summary>
+    /// Programme signé mis en doute par un modèle : il alerte et peut être mis en pause, il n'est retiré que si autre chose le désigne
+    /// (règle précise, mémoire immunitaire, certificat retiré, empreinte connue). Un éditeur honnête ne doit pas perdre un fichier sur un avis.
+    /// </summary>
+    private static bool IsNamedThreat(ThreatFinding f) =>
+        f.RuleId.StartsWith("YARA.", StringComparison.Ordinal) && f.Score >= PreciseRule || ImmuneMatcher.IsImmuneRule(f.RuleId) ||
+        f.RuleId is "TRUST.REVOKED" or "TRUST.ABUSED" or "ARCHIVE.CONTENT" or LibraryIdentity.RuleId;
+
     /// <summary>Règle « signature d'un grand éditeur sur un contenu qu'il n'a pas signé ».</summary>
     private const string StolenSignature = "TRUST.STOLEN";
 
@@ -1648,6 +1728,11 @@ public sealed class ScanEngine
             }
 
             heuristic = kept;
+        }
+
+        if (trust is { Doubted: true } && !findings.Any(IsNamedThreat))
+        {
+            heuristic = DecisionCenter.CapBelowQuarantine(definitive, heuristic, options.MaliciousThreshold);
         }
 
         // Règles en observation : elles peuvent porter un fichier jusqu'à l'alerte, pas jusqu'à la quarantaine. Si le verdict

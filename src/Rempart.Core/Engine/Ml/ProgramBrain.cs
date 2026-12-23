@@ -39,16 +39,21 @@ public sealed class ProgramBrain
 {
     public const string RuleId = "ML.PE";
 
+    /// <summary>Avis du modèle réservé aux programmes signés (voir <see cref="LoadSigned"/>).</summary>
+    public const string SignedRuleId = "ML.SIGNED";
+
     private const string ModelResource = "Rempart.Brain.Model";
     private const string SettingsResource = "Rempart.Brain.Settings";
 
     private readonly EmberModel? _model;
     private readonly BrainSettings _settings;
+    private readonly bool _signed;
 
-    private ProgramBrain(EmberModel? model, BrainSettings settings)
+    private ProgramBrain(EmberModel? model, BrainSettings settings, bool signed = false)
     {
         _model = model;
         _settings = settings;
+        _signed = signed;
     }
 
     /// <summary>Cerveau absent (modèle introuvable ou désactivé à la construction).</summary>
@@ -65,11 +70,20 @@ public sealed class ProgramBrain
     public BrainSettings Settings => _settings;
 
     /// <summary>Charge le modèle intégré à Rempart.Core.dll (modèle compressé + réglages).</summary>
-    public static ProgramBrain LoadEmbedded()
+    public static ProgramBrain LoadEmbedded() => LoadResource(ModelResource, SettingsResource, signed: false);
+
+    /// <summary>
+    /// Modèle réservé aux programmes signés : entraîné et réglé seulement sur eux (663 000 programmes signés d'EMBER2024, dont 61 000 virus).
+    /// Pour le modèle général, une signature est presque toujours celle d'un programme honnête, et un virus signé y gagne ; ici, tous les
+    /// programmes en ont une, elle ne fait donc plus gagner personne.
+    /// </summary>
+    public static ProgramBrain LoadSigned() => LoadResource("Rempart.SignedBrain.Model", "Rempart.SignedBrain.Settings", signed: true);
+
+    private static ProgramBrain LoadResource(string modelName, string settingsName, bool signed)
     {
         var assembly = typeof(ProgramBrain).Assembly;
-        using Stream? model = assembly.GetManifestResourceStream(ModelResource);
-        using Stream? settings = assembly.GetManifestResourceStream(SettingsResource);
+        using Stream? model = assembly.GetManifestResourceStream(modelName);
+        using Stream? settings = assembly.GetManifestResourceStream(settingsName);
         if (model is null || settings is null)
         {
             return Empty;
@@ -77,11 +91,11 @@ public sealed class ProgramBrain
 
         using var gzip = new GZipStream(model, CompressionMode.Decompress);
         using var reader = new StreamReader(gzip);
-        return new ProgramBrain(EmberModel.Parse(reader.ReadToEnd()), ReadSettings(settings));
+        return new ProgramBrain(EmberModel.Parse(reader.ReadToEnd()), ReadSettings(settings), signed);
     }
 
     /// <summary>Charge un modèle texte LightGBM (et, s'il existe, son fichier de réglages .json à côté) : outils du labo.</summary>
-    public static ProgramBrain LoadFile(string modelPath, string? settingsPath = null)
+    public static ProgramBrain LoadFile(string modelPath, string? settingsPath = null, bool signed = false)
     {
         settingsPath ??= Path.ChangeExtension(modelPath, ".json");
         BrainSettings settings;
@@ -95,7 +109,7 @@ public sealed class ProgramBrain
             settings = new BrainSettings();
         }
 
-        return new ProgramBrain(EmberModel.Load(modelPath), settings);
+        return new ProgramBrain(EmberModel.Load(modelPath), settings, signed);
     }
 
     private static BrainSettings ReadSettings(Stream stream) =>
@@ -150,7 +164,19 @@ public sealed class ProgramBrain
     /// <summary>Constat à ajouter à l'analyse (null sous le premier palier).</summary>
     public ThreatFinding? ToFinding(BrainVerdict verdict)
     {
-        (int score, string name, string opinion) = verdict.Level switch
+        (int score, string name, string opinion) = _signed ? verdict.Level switch
+        {
+            BrainLevel.Certain => (_settings.Certain.Score, "Rempart:AI/Signed.Malicious",
+                "Programme signé, mais le modèle de détection est quasi certain qu'il est malveillant"),
+            BrainLevel.Malicious => (_settings.Malicious.Score, "Rempart:AI/Signed.Malicious",
+                "Programme signé, mais le modèle de détection lui trouve l'allure d'un virus signé"),
+            BrainLevel.Suspicious => (_settings.Suspicious.Score, "Rempart:AI/Signed.Suspicious",
+                "Programme signé, mais le modèle de détection le juge suspect"),
+            BrainLevel.Notice => (_settings.Notice.Score, "Rempart:AI/Signed.Unusual",
+                "Programme signé, mais le modèle de détection le juge inhabituel"),
+            _ => (0, "", ""),
+        }
+        : verdict.Level switch
         {
             BrainLevel.Certain => (_settings.Certain.Score, "Rempart:AI/Program.Malicious",
                 "Le modèle de détection est quasi certain que ce programme est malveillant"),
@@ -178,7 +204,10 @@ public sealed class ProgramBrain
         }
 
         // Sous « quasi certain », l'avis du modèle est un témoin unique : il alerte, il ne condamne pas seul.
-        return new ThreatFinding(RuleId, name, ThreatCategory.Heuristic, score, description) { NeedsWitness = verdict.Level != BrainLevel.Certain };
+        return new ThreatFinding(_signed ? SignedRuleId : RuleId, name, ThreatCategory.Heuristic, score, description)
+        {
+            NeedsWitness = _signed || verdict.Level != BrainLevel.Certain
+        };
     }
 
     /// <summary>Phrase ajoutée à un avis retenu faute d'un second indice (traduite à part par l'interface).</summary>

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Extensions.Logging;
@@ -314,9 +315,15 @@ internal sealed class NetworkGuardian : IDisposable
     {
         DateTime now = DateTime.UtcNow, steady = SteadyClock.UtcNow;
         var monitor = _engine.Network.Firewall.Monitor;
+        var held = HeldConnections(monitor.Flows);
         for (int i = _watched.Count - 1; i >= 0; i--)
         {
             var (process, watch) = _watched[i];
+            foreach (var flow in held.GetValueOrDefault(process.Pid) ?? [])
+            {
+                OnHeld(process, watch, flow);
+            }
+
             var (_, _, sent, received) = monitor.OfProcess(process.Pid);
             foreach (var clue in NetworkReasoning.OnTick(watch.Dossier, sent, received, steady, _namesSeen, ip => _named.ContainsKey(ip)))
             {
@@ -344,6 +351,37 @@ internal sealed class NetworkGuardian : IDisposable
         {
             _prunedUtc = now;
             _named.ForgetOld(TimeSpan.FromHours(2));
+        }
+    }
+
+    /// <summary>Connexions gardées ouvertes par les programmes suivis (aucun suivi : rien n'est parcouru).</summary>
+    private Dictionary<int, List<NetFlow>> HeldConnections(ICollection<NetFlow> flows)
+    {
+        var held = new Dictionary<int, List<NetFlow>>();
+        if (_watched.Count == 0)
+        {
+            return held;
+        }
+
+        foreach (var flow in flows)
+        {
+            if (!flow.Udp && !flow.Incoming && flow.Held.Count >= NetworkReasoning.HeartbeatExchanges)
+            {
+                (CollectionsMarshal.GetValueRefOrAddDefault(held, flow.Pid, out _) ??= new List<NetFlow>()).Add(flow);
+            }
+        }
+
+        return held;
+    }
+
+    /// <summary>Une connexion gardée ouverte par un programme suivi. Une habitude du programme n'est pas un indice.</summary>
+    internal void OnHeld(ProcessRecord process, NetworkWatch watch, NetFlow flow)
+    {
+        var remote = NetworkReasoning.Plain(flow.Remote);
+        if (!watch.Ignored && !Memory.IsHabitual(watch.Program, $"{remote}:{flow.RemotePort}") && NetworkReasoning.OnHeld(watch.Dossier, remote, flow.RemotePort,
+                flow.Held.Recent(), !_namesSeen || watch.Dossier.IsNamed(remote) || _named.ContainsKey(remote)) is { } clue)
+        {
+            Found(process, watch, clue);
         }
     }
 

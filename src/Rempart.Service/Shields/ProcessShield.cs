@@ -227,9 +227,10 @@ public sealed partial class ProcessShield : ShieldBase
             return false;
         }
 
+        var creator = Engine.Processes.Get(request.CreatingProcessId) ?? Engine.Processes.Get(request.ParentProcessId);
         string? parentImage = Engine.Processes.Get(request.CreatingProcessId)?.ImagePath ?? Engine.Processes.Get(request.ParentProcessId)?.ImagePath;
         ScanResult? scan = File.Exists(image) ? Engine.Scanner.ScanFile(image, Engine.CurrentScanOptions()) : null;
-        var cmd = AnalyzeCommand(image, request.CommandLine, parentImage, scan);
+        var cmd = AnalyzeCommand(image, request.CommandLine, parentImage, scan, creator?.CommandLine);
 
         var (malicious, suspicious) = settings.Thresholds;
         int imageScore = scan?.Score ?? 0;
@@ -529,7 +530,7 @@ public sealed partial class ProcessShield : ShieldBase
     private readonly ConcurrentDictionary<string, DateTime> _traces = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Ligne de commande + contexte : script visé, fichier téléchargé à l'instant, maintenance de Rempart, parent de confiance.</summary>
-    private CommandLineAnalysis AnalyzeCommand(string image, string? commandLine, string? parentImage, ScanResult? scan)
+    private CommandLineAnalysis AnalyzeCommand(string image, string? commandLine, string? parentImage, ScanResult? scan, string? parentCommandLine = null)
     {
         var cmd = CommandLineAnalyzer.Analyze(Engine.Scanner.Rules, image, commandLine, parentImage, running: true);
         bool changed = false;
@@ -639,6 +640,14 @@ public sealed partial class ProcessShield : ShieldBase
                 tool.Score = 45;
                 changed = true;
             }
+
+            // Même geste compté deux fois (la règle de texte et celle de l'outil) : un logiciel signé qui s'inscrit au démarrage
+            // (Discord, à chaque mise à jour) était refusé. Demandé par un programme inconnu ou un script, rien ne change.
+            if (tool.RuleId == "CMD.TOOL.Persistence.RunKey" && parentImage is not null && !ProcessTracker.IsAbusable(parentImage) &&
+                Engine.Trust.Verify(parentImage).Level is TrustLevel.Microsoft or TrustLevel.Signed)
+            {
+                changed |= cmd.Findings.RemoveAll(f => f.RuleId == "PERSIST.RUNKEY.SCRIPT") > 0;
+            }
         }
 
         // Réglage « Bloquer » : l'outil qui télécharge ou envoie des fichiers est refusé (jamais le terminal lui-même).
@@ -650,10 +659,20 @@ public sealed partial class ProcessShield : ShieldBase
             changed = true;
         }
 
-        if (changed)
+        // Ce que les spécialistes savent de ce geste (règles Sigma) : un indice de plus pour l'enquête, compté à part dans le score
+        // parce qu'il parle souvent du même geste que les règles de Rempart. La maintenance de Rempart en est dispensée.
+        var known = Engine.MaintenanceAllows(commandLine) ? null
+            : Rempart.Core.Engine.Sigma.SigmaEngine.Conclude(Rempart.Core.Engine.Sigma.SigmaEngine.Default?.Launch(image, commandLine, parentImage, parentCommandLine) ?? new());
+        if (changed || known is not null)
         {
             int tools = cmd.ToolFinding?.Score ?? 0;
             cmd.Score = Math.Min(100, tools + cmd.Findings.Where(f => !f.RuleId.StartsWith("CMD.TOOL.", StringComparison.Ordinal)).Sum(f => f.Score));
+            if (known is not null)
+            {
+                cmd.Score = Math.Min(100, cmd.Score + Rempart.Core.Engine.Sigma.SigmaEngine.Contribution(known, cmd.Score));
+                cmd.Findings.Add(known);
+            }
+
             var top = cmd.Findings.MaxBy(f => f.Score);
             cmd.ThreatName = top?.Name;
             cmd.Category = top?.Category ?? ThreatCategory.None;
@@ -1332,7 +1351,7 @@ public sealed partial class ProcessShield : ShieldBase
             return;
         }
 
-        bool interpreter = ProcessTracker.IsAbusable(image) || ToolAbuse.IsWatchedTool(image);
+        bool interpreter = ProcessTracker.IsAbusable(image) || ToolAbuse.IsHeldTool(image);
         bool systemImage = image.StartsWith(_system32, StringComparison.OrdinalIgnoreCase) ||
                            image.StartsWith(_sysWow64, StringComparison.OrdinalIgnoreCase);
         bool knownClean = Engine.Scanner.TryGetCachedClean(image);
@@ -1397,7 +1416,8 @@ public sealed partial class ProcessShield : ShieldBase
         try
         {
             rec.CommandLine ??= LaunchCommandLine(rec);
-            string? parentImage = Engine.Processes.Get(rec.ParentPid)?.ImagePath;
+            var parentRecord = Engine.Processes.Get(rec.ParentPid);
+            string? parentImage = parentRecord?.ImagePath;
             ScanResult? image = null;
             if (File.Exists(rec.ImagePath))
             {
@@ -1406,8 +1426,14 @@ public sealed partial class ProcessShield : ShieldBase
             }
 
             // Confiance établie MAINTENANT : un programme peut ensuite renommer son propre fichier et mettre un fichier signé à sa place.
+            // Signature que l'analyse vient de mettre en doute : la confiance déjà notée ne vaut plus.
+            if (image?.Trust == TrustLevel.UntrustedSignature && rec.Trust?.Level == TrustLevel.Signed)
+            {
+                rec.Trust = null;
+            }
+
             Engine.Processes.GetTrust(rec);
-            var cmd = AnalyzeCommand(rec.ImagePath, rec.CommandLine, parentImage, image);
+            var cmd = AnalyzeCommand(rec.ImagePath, rec.CommandLine, parentImage, image, parentRecord?.CommandLine);
 
             int imageScore = image?.Score ?? 0;
             int total = Math.Min(100, imageScore + cmd.Score);

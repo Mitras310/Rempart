@@ -289,6 +289,12 @@ public static partial class ToolAbuse
                 $"navigateur lancé en mode pilotage à distance par « {c.Parent} »");
         }
 
+        // Navigateur sans fenêtre qui rend le contenu d'une page à un script : téléchargement qui passe pour de la navigation.
+        if (headless && !parentKnown && c.HasUrl && c.OptPrefix("dump-dom", "print-to-pdf", "screenshot"))
+        {
+            return Note("Browser.Headless{~}Fetch", 45, $"« {c.Parent} » fait lire une page Internet par le navigateur, sans fenêtre");
+        }
+
         // Extension chargée hors de la boutique depuis un dossier ordinaire, par un autre programme que le navigateur.
         string? extension = OptionValue(c, "load-extension")?.Trim('"', ' ').ToLowerInvariant();
         if (extension is not null && !parentKnown &&
@@ -755,6 +761,12 @@ public static partial class ToolAbuse
             return Bad("Security.Uac{~}Bypass", "redéfinit la variable « " + value + " » de l'utilisateur : contournement connu du contrôle de compte d'utilisateur (UAC)", 90);
         }
 
+        // Clé d'installation de Windows : sa seule présence fait taire le journal des événements au redémarrage suivant.
+        if (key.EndsWith(U(@"\control\mini{~}nt"), StringComparison.Ordinal))
+        {
+            return Bad("Security.Event{~}LogOff", "crée une clé qui fait taire le journal de sécurité de Windows : les traces d'une attaque ne seront plus écrites", 90);
+        }
+
         if (key.EndsWith(@"\policies\system", StringComparison.Ordinal))
         {
             if (UacValues.Contains(value) && data is "0" or "0x0" or "0x00000000")
@@ -825,7 +837,7 @@ public static partial class ToolAbuse
     private static bool IsSecretHive(string arg)
     {
         string k = arg.Trim('"').ToLowerInvariant().TrimEnd('\\');
-        return k is @"hklm\sam" or @"hklm\security" or @"hklm\system" or @"hkey_local_machine\sam" or @"hkey_local_machine\security" or @"hkey_local_machine\system";
+        return k.EndsWith(U(@"\security\policy\sec{~}rets"), StringComparison.Ordinal) || k.EndsWith(U(@"\security\ca{~}che"), StringComparison.Ordinal) || k.EndsWith(@"\sam\sam\domains", StringComparison.Ordinal) || k is @"hklm\sam" or @"hklm\security" or @"hklm\system" or @"hkey_local_machine\sam" or @"hkey_local_machine\security" or @"hkey_local_machine\system";
     }
 
     private static readonly HashSet<string> Shells = new(StringComparer.OrdinalIgnoreCase) { "cmd", "powershell", "pwsh", "powershell_ise" };
@@ -895,13 +907,26 @@ public static partial class ToolAbuse
 
         var ctx = new Ctx { Name = name, Args = args, Raw = string.Join(' ', args), Parent = Path.GetFileName(parentImagePath ?? "") };
 
-        // Outil Windows copié sous un autre nom : jugé sous son vrai nom.
-        if (checkRenamed && (running || !Util.LocalFile.IsRemote(imagePath)) && !Tools.ContainsKey(name) && !Shells.Contains(name) && OriginalTool(imagePath) is { } original &&
-            !original.Equals(name, StringComparison.OrdinalIgnoreCase))
+        // Options qui font lancer un autre programme par un navigateur ou une application bâtie dessus, quel que soit son nom.
+        if (ChromiumLauncher(ctx) is { } launcher)
         {
-            if (Tools.TryGetValue(original, out var renamedRule))
+            hits.Add(launcher);
+            return hits;
+        }
+
+        // Outil Windows copié sous un autre nom : jugé sous son vrai nom.
+        string? original = checkRenamed && (running || !Util.LocalFile.IsRemote(imagePath)) && !Tools.ContainsKey(name) && !Shells.Contains(name) ? OriginalTool(imagePath) : null;
+        if (Brought(imagePath, name, ctx, original) is { } brought)
+        {
+            hits.Add(Judge(original is not null && Catalog.ContainsKey(original) ? original : name, ctx) is { } own && own.Score > brought.Score ? own : brought);
+            return hits;
+        }
+
+        if (original is not null && !original.Equals(name, StringComparison.OrdinalIgnoreCase))
+        {
+            if (Tools.ContainsKey(original))
             {
-                var hit = renamedRule(ctx);
+                var hit = Judge(original, ctx);
                 hits.Add(hit is { Score: >= 80 }
                     ? hit with { Description = $"{hit.Description} (outil « {original} » renommé en « {name} »)" }
                     : new ToolHit("Renamed." + original, ThreatCategory.Evasion, Math.Max(45, hit?.Score ?? 0), $"outil Windows « {original} » renommé en « {name} »"));
@@ -914,9 +939,9 @@ public static partial class ToolAbuse
             }
         }
 
-        if (Tools.TryGetValue(name, out var rule))
+        if (Tools.ContainsKey(name) || Catalog.ContainsKey(name))
         {
-            if (rule(ctx) is { } hit)
+            if (Judge(name, ctx) is { } hit)
             {
                 hits.Add(hit);
             }
@@ -999,6 +1024,16 @@ public static partial class ToolAbuse
             hits.Add(dns);
         }
 
+        if (isCmd && ShellTrick(body) is { } trick)
+        {
+            hits.Add(trick);
+        }
+
+        if (body.Contains(U("ms-app{~}installer:"), StringComparison.OrdinalIgnoreCase) && body.Contains("source=", StringComparison.OrdinalIgnoreCase))
+        {
+            hits.Add(Note("AppInstaller.Url", 45, "ouvre l'installateur d'applications de Windows sur un paquet venu d'Internet"));
+        }
+
         int embedded = 0;
         ToolHit? best = null;
         bool insideAdminShare = false;
@@ -1062,13 +1097,13 @@ public static partial class ToolAbuse
             for (int i = 0; i < tokens.Count; i++)
             {
                 string tool = ToolName(tokens[i].TrimStart('@', '(', '&'));
-                if (tool.Length < 2 || !Tools.TryGetValue(tool, out var rule) || verb is "echo" or "rem" or "where" or "help")
+                if (tool.Length < 2 || !Tools.ContainsKey(tool) && !Catalog.ContainsKey(tool) || verb is "echo" or "rem" or "where" or "help")
                 {
                     continue;
                 }
 
                 var ctx = new Ctx { Name = tool, Args = tokens.Skip(i + 1).ToList(), Raw = string.Join(' ', tokens.Skip(i + 1)) };
-                if (rule(ctx) is { } hit && (best is null || hit.Score > best.Score))
+                if (Judge(tool, ctx) is { } hit && (best is null || hit.Score > best.Score))
                 {
                     best = hit;
                     embedded = Math.Min(EmbeddedCap, hit.Score);
@@ -1346,9 +1381,21 @@ public static partial class ToolAbuse
     {
         string p = arg.Trim('"');
         int colon = p.LastIndexOf(':');
-        return colon > 2 && colon < p.Length - 1 && p.Length > 4 && p[1] == ':' && p[2] == '\\' &&
-               p.IndexOf('\\', colon) < 0 && !p.Contains("://", StringComparison.Ordinal);
+        if (colon < 3 || colon == p.Length - 1 || p.IndexOf('\\', colon) >= 0 || p.Contains("://", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Chemin complet, ou nom de fichier seul (« notes.txt:cache.vbs ») : dans ce cas l'extension doit être celle d'un fichier
+        // courant, et la suite n'être pas un port (« serveur.exemple:8080 »).
+        return p[1] == ':' && p[2] == '\\' ||
+               p[1] != ':' && StreamCarriers.Contains(SafeExtension(p[..colon])) && p[(colon + 1)..].Any(ch => !char.IsAsciiDigit(ch)) && p[0] is not ('-' or '/');
     }
+
+    private static readonly HashSet<string> StreamCarriers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".txt", ".log", ".exe", ".dll", ".dat", ".ini", ".xml", ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".html", ".csv", ".bat", ".cmd"
+    };
 
     private static bool IsSshTarget(string a)
     {

@@ -462,7 +462,8 @@ public sealed class SpywareShield : ShieldBase
     /// <summary>Outils dont la seule raison d'ouvrir LSASS est d'en extraire la mémoire.</summary>
     private static readonly HashSet<string> DumpTools = new(StringComparer.OrdinalIgnoreCase)
     {
-        "procdump.exe", "procdump64.exe", "procdump64a.exe", "sqldumper.exe", "createdump.exe", "rdrleakdiag.exe", "dumpminitool.exe"
+        "procdump.exe", "procdump64.exe", "procdump64a.exe", "sqldumper.exe", "createdump.exe", "rdrleakdiag.exe", "dumpminitool.exe",
+        "dumpminitool.x86.exe", "dumpminitool.arm64.exe", "dump64.exe", "adplus.exe", "tttracer.exe", "dotnet-dump.exe", "taskmgrdump.exe"
     };
 
     /// <summary>Lignes de commande caractéristiques d'un vol d'identifiants (assemblées à l'exécution, voir BuiltInRules).</summary>

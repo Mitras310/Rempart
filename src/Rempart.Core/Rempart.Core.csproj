@@ -17,6 +17,14 @@
                       Condition="Exists('Engine\Ml\Model\rempart-pe.model.gz')" />
     <EmbeddedResource Include="Engine\Ml\Model\rempart-pe.json" LogicalName="Rempart.Brain.Settings"
                       Condition="Exists('Engine\Ml\Model\rempart-pe.json')" />
+    <EmbeddedResource Include="Engine\Ml\Model\rempart-signes.model.gz" LogicalName="Rempart.SignedBrain.Model"
+                      Condition="Exists('Engine\Ml\Model\rempart-signes.model.gz')" />
+    <EmbeddedResource Include="Engine\Ml\Model\rempart-signes.json" LogicalName="Rempart.SignedBrain.Settings"
+                      Condition="Exists('Engine\Ml\Model\rempart-signes.json')" />
+    <EmbeddedResource Include="Engine\Trust\autorites.tsv.gz" LogicalName="Rempart.Trust.Authorities" />
+    <EmbeddedResource Include="Engine\Trust\certificats-detournes.bin" LogicalName="Rempart.Trust.Abused" />
+    <EmbeddedResource Include="Engine\Investigation\bibliotheques-detournees.tsv.gz" LogicalName="Rempart.HijackedLibraries" />
+    <EmbeddedResource Include="Engine\Sigma\sigma.bin" LogicalName="Rempart.Sigma.Rules" />
     <EmbeddedResource Include="Engine\Ml\Model\noms-de-sites.bin" LogicalName="Rempart.SiteNames.Rarity" />
     <EmbeddedResource Include="Engine\Ml\Model\noms-de-sites.model.gz" LogicalName="Rempart.SiteNames.Model" />
     <EmbeddedResource Include="Engine\Ml\Model\programmes-officiels.bin" LogicalName="Rempart.Brain.Officials"

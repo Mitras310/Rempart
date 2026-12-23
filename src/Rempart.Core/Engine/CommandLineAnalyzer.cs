@@ -298,6 +298,18 @@ public static partial class CommandLineAnalyzer
                 Add("WMI.CHILD", "Rempart:Behavior/WmiExecution", ThreatCategory.Backdoor, 35,
                     $"Exécution de {image} via WMI (persistance ou mouvement latéral).");
             }
+            else if (parent.Equals("services.exe", StringComparison.OrdinalIgnoreCase) && ShellLike.Contains(image) && cmd.Contains(@"\\.\pipe\", StringComparison.Ordinal))
+            {
+                // Un service éphémère qui parle à un canal nommé : c'est ainsi que les outils d'attaque passent d'administrateur à SYSTEM.
+                Add("GETSYSTEM", "Rempart:HackTool/GetSystem", ThreatCategory.HackTool, 90,
+                    $"Un service créé à l'instant fait écrire {image} dans un canal nommé : méthode des outils d'attaque pour obtenir tous les droits (SYSTEM).");
+            }
+            else if (ToolAbuse.ElevatesItself(parent) && ShellLike.Contains(image))
+            {
+                // Programmes que Windows élève sans demander : ils n'ouvrent jamais d'eux-mêmes un terminal ou un script.
+                Add("UAC.CHILD", "Rempart:Evasion/Uac.Bypass", ThreatCategory.Evasion, 85,
+                    $"{parent}, programme que Windows élève sans demander, a lancé {image} : contournement du contrôle de compte d'utilisateur (UAC).");
+            }
         }
 
         // Garde-fou : sans chemin complet vérifiable (ex. processus d'un autre compte), aucune conclusion d'usurpation.

@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using Rempart.Core.Engine.Investigation;
+using Rempart.Core.Engine;
 using Rempart.Core.Engine.Yara;
 using Rempart.Core.Util;
 
@@ -17,6 +18,9 @@ public sealed class SignatureUpdateResult
 
     /// <summary>Serveurs de virus connus d'abuse.ch, pour le gardien du réseau (0 sans clé).</summary>
     public int Servers { get; set; }
+
+    /// <summary>Certificats de signature retirés par leurs autorités.</summary>
+    public int Certificates { get; set; }
     public List<string> Messages { get; set; } = new();
 
     public override string ToString() =>
@@ -28,6 +32,7 @@ public sealed class SignatureUpdateResult
 /// téléchargement de sources publiques puis traitement local.
 ///   • règles YARA « signature-base » (Florian Roth / Nextron Systems, licence DRL 1.1) — stockées chiffrées ;
 ///   • liste noire IP Feodo Tracker (abuse.ch) — serveurs de commande de chevaux de Troie bancaires ;
+///   • listes officielles de certificats de signature retirés, publiées par les autorités elles-mêmes (vérifiées avec leur certificat) ;
 ///   • avec une clé gratuite d'abuse.ch : empreintes MalwareBazaar, et serveurs de virus ThreatFox et URLhaus (gardien du réseau).
 /// </summary>
 public static class SignatureUpdater
@@ -198,6 +203,27 @@ public static class SignatureUpdater
             Say("Liste des pilotes vulnérables : échec — " + ex.Message);
         }
 
+        // ---------------------------------------------------------- Certificats retirés par leurs autorités
+        try
+        {
+            Say("Téléchargement des listes officielles de certificats retirés…");
+            string? kept = previousDir is null ? null : Path.Combine(previousDir, CertificateBook.FileName);
+            byte[]? previous = kept is not null && File.Exists(kept) ? await File.ReadAllBytesAsync(kept, ct).ConfigureAwait(false) : null;
+            var (data, lists, wanted) = await FetchRevocationsAsync(http, previous, ct).ConfigureAwait(false);
+            if (lists == 0)
+            {
+                throw new InvalidDataException("aucune autorité n'a répondu");
+            }
+
+            await File.WriteAllBytesAsync(Path.Combine(outDir, CertificateBook.FileName), data, ct).ConfigureAwait(false);
+            result.Certificates = CertificateBook.Load([outDir]).RevokedCount;
+            Say($"Certificats retirés : {result.Certificates} ({lists} listes officielles sur {wanted}).");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Say("Certificats retirés : échec — " + ex.Message);
+        }
+
         // ---------------------------------------------------------- Liste noire IP Feodo Tracker
         try
         {
@@ -289,6 +315,50 @@ public static class SignatureUpdater
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Listes officielles de certificats retirés (CRL) des autorités qui signent des programmes. Les mêmes fichiers pour tout le monde :
+    /// demander une liste entière ne dit à personne quels programmes sont sur ce PC (contrairement à une question par certificat).
+    /// </summary>
+    public static async Task<(byte[] Data, int Lists, int Wanted)> FetchRevocationsAsync(HttpClient http, byte[]? previous, CancellationToken ct)
+    {
+        const int most = 16 * 1024 * 1024;
+        var authorities = CertificateBook.Authorities();
+        var received = new System.Collections.Concurrent.ConcurrentBag<CertificateBook.Section>();
+        await Parallel.ForEachAsync(authorities, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct }, async (one, token) =>
+        {
+            try
+            {
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+                limit.CancelAfter(TimeSpan.FromSeconds(30));
+                using var answer = await http.GetAsync(new Uri(one.Url), HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+                answer.EnsureSuccessStatusCode();
+                if (answer.Content.Headers.ContentLength > most)
+                {
+                    return;
+                }
+
+                await using var stream = await answer.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+                using var memory = new MemoryStream();
+                byte[] buffer = new byte[1 << 16];
+                int read;
+                while ((read = await stream.ReadAsync(buffer, limit.Token).ConfigureAwait(false)) > 0 && memory.Length <= most)
+                {
+                    memory.Write(buffer, 0, read);
+                }
+
+                if (memory.Length <= most)
+                {
+                    received.Add(CertificateBook.ReadList(one.Url, memory.ToArray(), one.Authority));
+                }
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
+            {
+                // Autorité injoignable ou liste refusée : sa liste précédente reste en service.
+            }
+        }).ConfigureAwait(false);
+        return (CertificateBook.Merge(previous, received), received.Count, authorities.Count);
     }
 
     /// <summary>
