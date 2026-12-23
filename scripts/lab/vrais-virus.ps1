@@ -695,6 +695,8 @@ function Write-Report {
 
 # ------------------------------------------------------------------ Sortie des résultats (fin du test)
 function Export-Results {
+    # Noms demandés à Windows, avec le programme et la réponse : dit pourquoi le gardien du réseau a cru, ou non, qu'un serveur avait un nom.
+    if ($FauxInternet -and -not $EssaiSurCePC) { $null = Invoke-LabSim @('fi-noms', (Join-Path $script:Out 'noms-windows.txt')) 120 }
     Stop-FakeInternet
     Write-Banner 'DERNIÈRE ÉTAPE : SORTIR LES RÉSULTATS DE LA VM' 'Yellow'
     Write-Line 'Les virus sont tous fermés. On ouvre maintenant, quelques instants, un dossier NEUF et VIDE de ton PC.' 'Yellow'

@@ -179,7 +179,10 @@ détection n'en dépend jamais.
     enregistrements : ce n'est pas un examen indépendant. `--rhythms liens.json` refait la mesure avec le programme compilé.
   * Ses indices : serveur rappelé à intervalle régulier, site de rendez-vous (tunnel, nom à adresse changeante, texte ou fichier
     anonyme, messagerie pour robots, minage, passerelle Tor), noms tirés au hasard, serveur appelé par son numéro, envoi massif,
-    e-mails ou FTP, balayage des appareils voisins, serveur d'un programme déjà arrêté.
+    e-mails ou FTP, balayage des appareils voisins, serveur d'un programme déjà arrêté, serveur d'une liste d'abuse.ch.
+  * Les listes d'abuse.ch (`Engine/Investigation/ServerList.cs`), si l'utilisateur a donné sa clé gratuite : serveurs de
+    ThreatFox (confiance ≥ 75 ; une adresse sert 60 jours, à la porte signalée) et sites d'URLhaus qui distribuent encore un
+    virus, sans les sites de partage. Elles servent à reconnaître un serveur, jamais à entraîner un modèle.
   * Son avis : il ne juge jamais seul. Ses indices sont l'angle « Réseau » du détective, à côté du contenu, de la provenance et
     des gestes. Avec une provenance Internet, il peut conduire à une pause ; à un arrêt, seulement aux côtés d'une autre piste
     solide (au moins 40 points, ou deux autres pistes).
@@ -289,6 +292,13 @@ détection n'en dépend jamais.
     même signé par l'éditeur de l'outil ; le service est mis en pause en attendant la réponse.
   * *Signature fabriquée* : certificat au nom de Microsoft (ou d'un autre grand éditeur, s'il s'est signé lui-même) que personne
     n'a délivré (`TRUST.FORGED`, 70).
+  * *Signature volée ou cassée* (ajoutée le 23/12, comme les deux suivantes) : vraie signature de Microsoft (ou d'un autre grand éditeur) sur un contenu qu'il n'a pas signé
+    (`TRUST.STOLEN`, 45). Venu d'Internet, le fichier est signalé, puis mis en pause s'il est lancé ; un programme modifié sur
+    place par son utilisateur ne l'est pas. 0 cas sur 2 815 programmes installés du PC de développement.
+  * *Fausse bibliothèque* (`Engine/LibraryIdentity.cs`, `LIB.IMPOSTER`, 75) : DLL au nom d'une bibliothèque répandue (Python,
+    OpenSSL, SQLite, Visual C++, Qt…) qui n'en offre presque aucune fonction. Même signée, elle ne vaut pas alibi ; rangée à côté
+    d'un vrai programme lancé depuis un dossier de l'utilisateur, c'est elle que l'enquête juge.
+  * *Logiciel indésirable connu* (`Engine/UnwantedPublishers.cs`, `PUA.PUBLISHER`, 50) : reconnu à son éditeur, simple alerte.
   * *Scripts* : mots piochés lettre par lettre dans un texte mélangé (`TPicked`), y compris dans une commande encodée ; fichier
     .bat qui vérifie sa propre taille ; page HTA réglée pour rester invisible ; script gonflé qui se recopie sans fenêtre.
 * **Ajouts du 19/12** (58/60 ; défauts vus sur ce lot) :
@@ -371,7 +381,8 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   virus qui parle rarement, à un site ordinaire, sans rythme et sans gros envoi lui échappe. Un programme qui fait lui-même
   ses demandes de noms (DNS chiffré) paraît appeler ses serveurs par leur numéro ; un virus peut imiter un partage de fichiers
   entre particuliers pour cacher ses envois. Des rappels cachés dans une seule connexion restée ouverte, ou en HTTP/3 (UDP),
-  n'ont pas de rythme visible. Il n'a encore été essayé que sur des attaques imitées et des enregistrements, sans vrai trafic.
+  n'ont pas de rythme visible. Au premier essai face à de vrais virus (VM du 23/12, faux Internet), neuf ont appelé un serveur
+  et il n'en a noté aucun : une cause est corrigée (serveur appelé par son numéro), pas encore revérifiée en VM.
 * **Adaptation** : sur un petit PC ou pendant un long jeu, la patrouille avance moins vite : un fichier malveillant endormi
   depuis longtemps est trouvé plus tard (il est toujours analysé s'il se lance). Le plein écran n'est connu que si l'interface
   de Rempart tourne.
@@ -396,8 +407,10 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   rien montrer dans le temps imparti : il reste jugé par le dépliage, les règles et le comportement au lancement.
 * **Blocage au lancement** : sans pilote noyau, quelques millisecondes séparent la création du processus de sa suspension
   (latence ETW). Le bouclier Fichiers compense en neutralisant les fichiers *dès leur écriture*, avant toute exécution.
-* **Signatures** : ~4 800 règles YARA publiques et la liste IP Feodo sont livrées ; les empreintes MalwareBazaar nécessitent une
-  clé abuse.ch gratuite. ~1 100 règles signature-base (regex, modules `pe`/`math`, `xor`/`base64`) ne sont pas encore prises en
+* **Signatures** : ~4 800 règles YARA publiques et la liste IP Feodo sont livrées ; les empreintes MalwareBazaar et les
+  serveurs ThreatFox et URLhaus nécessitent une clé abuse.ch gratuite. Depuis le 21/10/2026, abuse.ch ne donne que les empreintes
+  des 48 dernières heures par ce chemin : elles s'ajoutent à chaque mise à jour. Lecture vérifiée sur des lignes inventées au
+  format publié, pas encore avec une vraie clé. ~1 100 règles signature-base (regex, modules `pe`/`math`, `xor`/`base64`) ne sont pas encore prises en
   charge. Mise à jour manuelle uniquement (aucune connexion automatique).
 * **Centre de sécurité Windows** : l'enregistrement officiel comme antivirus (désactivant Defender) est réservé aux éditeurs
   membres du programme Microsoft MVI. Rempart fonctionne donc **en complément** de Windows Defender.

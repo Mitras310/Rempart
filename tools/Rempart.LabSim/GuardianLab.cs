@@ -13,6 +13,7 @@ namespace Rempart.LabSim;
 ///   fi-installer   carte de bouclage seulement (test des vrais virus)
 ///   fi-servir      faux Internet, jusqu'à la fermeture du programme
 ///   fi-verifier    le faux Internet répond-il, et est-il le seul réseau ?
+///   fi-noms        noms demandés à Windows pendant le test, recopiés dans un fichier texte
 ///   fi-essai       essais de développement, sur 127.0.0.1
 ///   gardien-essai  répétition à blanc sur le PC de développement : aucune carte, rien dans Téléchargements, les programmes
 ///                  refusent de travailler (pas de faux Internet) ; vérifie seulement que le test va jusqu'à son rapport
@@ -68,11 +69,17 @@ internal static class GuardianLab
             case "gardien-essai":
                 _rehearsal = true;
                 return Run();
-            case "gardien" or "fi-installer" or "fi-servir" or "fi-verifier" when args.Contains("--force-host"):
+            case "gardien" or "fi-installer" or "fi-servir" or "fi-verifier" or "fi-noms" when args.Contains("--force-host"):
                 Console.WriteLine("Refusé : le faux Internet change les réglages réseau, il ne s'installe que dans la VM de test.");
                 return 3;
             case "fi-installer":
-                return Try(() => FakeInternet.Install());
+                return Try(() =>
+                {
+                    FakeInternet.Install();
+                    WatchNames();
+                });
+            case "fi-noms" when args.Length >= 2:
+                return Try(() => SaveNames(args[1]));
             case "fi-servir" when args.Length >= 2:
                 return Try(() =>
                 {
@@ -171,7 +178,7 @@ internal static class GuardianLab
             if (!_rehearsal)
             {
                 FakeInternet.Install();
-                NamesJournal("sl " + NamesLog + " /e:true /q:true");
+                WatchNames();
             }
 
             using var net = new FakeInternet(Path.Combine(results, "faux-internet.tsv"), local: _rehearsal);
@@ -456,11 +463,21 @@ internal static class GuardianLab
         }
     }
 
+    /// <summary>Assez grand (32 Mo) pour garder un test de soixante virus en entier.</summary>
+    private static void WatchNames()
+    {
+        NamesJournal("sl " + NamesLog + " /ms:33554432 /q:true");
+        NamesJournal("sl " + NamesLog + " /e:true /q:true");
+    }
+
+    private static void SaveNames(string file) =>
+        File.WriteAllText(file, NamesJournal("qe " + NamesLog + " /q:*[System[(EventID=3008)]] /f:xml"), new UTF8Encoding(false));
+
     private static int Finish(string results, List<string> report, int code)
     {
         if (!_rehearsal)
         {
-            File.WriteAllText(Path.Combine(results, "noms-windows.xml"), NamesJournal("qe " + NamesLog + " /q:*[System[(EventID=3008)]] /f:xml"), new UTF8Encoding(false));
+            SaveNames(Path.Combine(results, "noms-windows.xml"));
         }
 
         string file = Path.Combine(results, "RAPPORT.txt");

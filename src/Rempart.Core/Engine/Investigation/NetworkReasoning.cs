@@ -262,7 +262,20 @@ public static class NetworkReasoning
         return SiteKind.Ordinary;
     }
 
+    /// <summary>Le nom d'un service partagé lui-même (et non celui d'un de ses clients, « nom.service.org »).</summary>
+    internal static bool IsServiceItself(string name) => SiteIndex.ContainsKey(name.Trim().TrimEnd('.'));
+
+    internal static bool IsResolver(IPAddress address) => Resolvers.Contains(address);
+
     // ------------------------------------------------------------------ Événements
+
+    /// <summary>Le site demandé, ou le serveur contacté, est dans une liste publique de serveurs de virus (<see cref="ServerList"/>).</summary>
+    public static NetworkClue? OnListed(NetworkDossier dossier, ServerKind kind, string place) => kind switch
+    {
+        ServerKind.Control => New(dossier, "listed", 60, "Rempart:Network/ListedServer", $"contacte un serveur qui commande des virus, connu d'abuse.ch ({place})"),
+        ServerKind.Delivery => New(dossier, "delivery", 35, "Rempart:Network/ListedDelivery", $"contacte un site signalé pour distribuer des virus, connu d'abuse.ch ({place})"),
+        _ => null
+    };
 
     /// <summary>Le programme a demandé l'adresse d'un site. Rend l'indice nouveau, s'il y en a un.</summary>
     public static NetworkClue? OnName(NetworkDossier dossier, string name, bool notFound, IEnumerable<IPAddress> addresses, DateTime utc = default)

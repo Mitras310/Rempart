@@ -424,6 +424,11 @@ public sealed class ScanEngine
                     }
 
                     findings.AddRange(PeAnalyzer.Analyze(pe, fi.Length, IsHighRiskLocation(full)));
+                    if (LibraryIdentity.Examine(pe, full) is { } imposter)
+                    {
+                        findings.Add(imposter);
+                    }
+
                     if (pe.IsNativeDriver && !IsUnder(full, Environment.GetFolderPath(Environment.SpecialFolder.Windows)))
                     {
                         findings.Add(new ThreatFinding("PE.DRIVER.LOCATION", "Rempart:Heur/Driver.UserLocation", ThreatCategory.Rootkit, 25,
@@ -494,6 +499,18 @@ public sealed class ScanEngine
             {
                 findings.Add(new ThreatFinding("TRUST.FORGED", "Rempart:Trojan/ForgedSignature", ThreatCategory.Trojan, 70,
                     $"Signature fabriquée : le certificat porte le nom « {trust.Signer} », mais aucune autorité reconnue ne l'a délivré."));
+            }
+            else if (trust is { Stolen: true })
+            {
+                // Compté avant le contexte : venu d'Internet, il est signalé, et mis en pause s'il est lancé. Jamais retiré sur ce seul motif.
+                findings.Add(new ThreatFinding(StolenSignature, "Rempart:Trojan/StolenSignature", ThreatCategory.Trojan, 45,
+                    $"Signature volée ou cassée : elle appartient à « {trust.Signer} », mais cet éditeur n'a pas signé ce contenu."));
+            }
+
+            if (trust?.Level == TrustLevel.Signed && UnwantedPublishers.Find(trust.Signer) is { } unwanted)
+            {
+                findings.Add(new ThreatFinding(UnwantedPublishers.RuleId, "Rempart:PUA/" + unwanted, ThreatCategory.PUA, UnwantedPublishers.Score,
+                    $"Logiciel indésirable connu : {unwanted}. Ce n'est pas un virus, mais il installe souvent des publicités ou d'autres logiciels."));
             }
 
             // Règles YARA : traitées comme des heuristiques, donc inutiles là où les heuristiques ne peuvent pas changer
@@ -1074,6 +1091,10 @@ public sealed class ScanEngine
             if (pe is not null)
             {
                 findings.AddRange(PeAnalyzer.Analyze(pe, data.Length, riskyLocation: false));
+                if (!executed && LibraryIdentity.Examine(pe, virtualName) is { } imposter)
+                {
+                    findings.Add(imposter);
+                }
             }
 
             // Programme extrait d'une archive : avis du cerveau. (Pas pour un contenu en cours d'exécution vu par AMSI :
@@ -1567,6 +1588,9 @@ public sealed class ScanEngine
     /// <summary>Même constat, relié à un nom de site : retenu seulement si le fichier arrive d'Internet (sinon effacé).</summary>
     private const string NamedRemoteControl = "ARCHIVE.REMOTEACCESS";
 
+    /// <summary>Règle « signature d'un grand éditeur sur un contenu qu'il n'a pas signé ».</summary>
+    private const string StolenSignature = "TRUST.STOLEN";
+
     /// <summary>Règle « installateur qui lance un programme au nom, ou vers une adresse, imitant Windows ou Microsoft ».</summary>
     private const string DisguisedByInstaller = "ARCHIVE.DISGUISED";
 
@@ -1575,7 +1599,7 @@ public sealed class ScanEngine
         result.Trust = trust?.Level ?? TrustLevel.Unknown;
         result.Signer = trust?.Signer;
 
-        if (trust?.Level == TrustLevel.InvalidSignature)
+        if (trust is { Level: TrustLevel.InvalidSignature, Stolen: false })
         {
             findings.Add(new ThreatFinding("TRUST.INVALID", "Rempart:Heur/InvalidSignature", ThreatCategory.Trojan, 30,
                 "Signature numérique invalide : " + (trust.Detail ?? "fichier altéré")));
@@ -1595,7 +1619,7 @@ public sealed class ScanEngine
         bool held = lone && DecisionCenter.HoldBrain(findings, Brain.Settings.Suspicious.Score);
         result.AwaitsWitness = lone;
 
-        bool IsDefinitive(ThreatFinding f) => f.RuleId is "HASH.KNOWN" or "HASH.VULNDRIVER" || Rules.IsDefinitive(f.RuleId) ||
+        bool IsDefinitive(ThreatFinding f) => f.RuleId is "HASH.KNOWN" or "HASH.VULNDRIVER" or UnwantedPublishers.RuleId || Rules.IsDefinitive(f.RuleId) ||
                                               ImmuneMatcher.IsDefinitiveRule(f.RuleId) ||
                                               (f.RuleId == "ARCHIVE.CONTENT" && f.Score >= 100);
 
@@ -1660,7 +1684,7 @@ public sealed class ScanEngine
                 break;
             case TrustLevel.Signed:
                 // Paquet signé qui lance aussitôt un programme non signé, jugé malveillant par le modèle : alerte (jamais plus).
-                heuristic = SignedScore(heuristic, findings.Any(f => f.RuleId is LaunchedByInstaller or DisguisedByInstaller or RemoteControlInside));
+                heuristic = SignedScore(heuristic, findings.Any(f => f.RuleId is LaunchedByInstaller or DisguisedByInstaller or RemoteControlInside or LibraryIdentity.RuleId));
                 break;
         }
 

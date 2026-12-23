@@ -200,7 +200,8 @@ in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 | [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | IP addresses of active command-and-control servers (blocked by the WFP firewall; private addresses always ignored) | public |
 | [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) (Robert J. Joyce et al.) | features and labels of ~2.9 million Windows programs (no programs themselves), used to train Rempart's machine-learning detection model, which ships inside Rempart and runs locally | public, Apache-2.0 |
 | [Scoop](https://scoop.sh) catalogs (Main and Extras) | ~5,200 published SHA-256 hashes of official programs, used only to spare them the machine-learning model; signatures, rules and behavior checks still apply | public, Unlicense |
-| [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | hundreds of thousands of malware SHA-256 hashes | free key (auth.abuse.ch), optional |
+| [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | SHA-256 hashes of recent malware (last 48 hours, added up at each update) | free key (auth.abuse.ch), optional |
+| [ThreatFox](https://threatfox.abuse.ch/) and [URLhaus](https://urlhaus.abuse.ch/) (abuse.ch) | servers that control or distribute malware, used by the network guardian to recognise them (never to train a model) | free key (auth.abuse.ch), optional |
 
 * **No automatic connection:** the bundled rules work offline. The network is used only when you click
   **Settings → Update signatures** (or run `Rempart.Service.exe --update-signatures`). These are plain downloads: no data

@@ -17,6 +17,7 @@ public static class RempartPaths
     public static string ExclusionsFile => Path.Combine(DataRoot, "exclusions.json");
     public static string StatsFile => Path.Combine(DataRoot, "stats.json");
     public static string CanaryFile => Path.Combine(DataRoot, "canaries.json");
+    public static string ServerListFile => Path.Combine(Signatures, "abusech-servers.list");
     public static string IpBlocklistFile => Path.Combine(Signatures, "ip-blocklist.txt");
     public static string AbuseChKeyFile => Path.Combine(DataRoot, "abusech.key");
 

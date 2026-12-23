@@ -254,6 +254,9 @@ internal sealed class NetworkMonitor : IDisposable
 
     private static UInt128 ToKey(IPAddress ip) => System.Buffers.Binary.BinaryPrimitives.ReadUInt128BigEndian(ip.MapToIPv6().GetAddressBytes());
 
+    /// <summary>Cette adresse est-elle une de celles de ce PC ?</summary>
+    internal bool IsMine(IPAddress address) => _localAddresses.Contains(ToKey(address));
+
     private void RefreshLocalAddresses()
     {
         try

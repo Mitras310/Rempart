@@ -373,6 +373,7 @@ public sealed class ProtectionEngine : IDisposable
 
         LoadYara();
         Network.Apply();
+        Network.Guardian.LoadServers();
         Activity.Publish(new ActivityEvent
         {
             Kind = ActivityKind.System,
@@ -416,7 +417,7 @@ public sealed class ProtectionEngine : IDisposable
                     _log.LogInformation("{Message}", m);
                     _signatureUpdateMessage = m;
                     NotifyStatusChanged();
-                }, cts.Token).ConfigureAwait(false);
+                }, cts.Token, RempartPaths.Signatures).ConfigureAwait(false);
 
                 AdoptStagedSignatures(staging, "Mise à jour terminée : " + result + ". ");
             }

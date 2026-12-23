@@ -146,7 +146,8 @@ l'événement, programme, famille de menace, certitude, action effectuée et bou
 | Catalogues [Scoop](https://scoop.sh) (Main et Extras) | ~5 200 empreintes SHA-256 publiées de programmes officiels, seulement pour leur épargner le modèle d'apprentissage ; signatures, règles et comportement s'appliquent toujours | public, Unlicense |
 | [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | adresses IP de serveurs de commande actifs (bloquées par le pare-feu WFP ; adresses privées toujours ignorées) | public |
 | [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) (Robert J. Joyce et al.) | caractéristiques et étiquettes d'environ 2,9 millions de programmes Windows (aucun programme lui-même), qui ont servi à entraîner le modèle de détection par apprentissage automatique, livré dans Rempart et exécuté sur le PC | public, Apache-2.0 |
-| [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | centaines de milliers d'empreintes SHA-256 de malwares | clé gratuite (auth.abuse.ch), facultative |
+| [MalwareBazaar](https://bazaar.abuse.ch/) (abuse.ch) | empreintes SHA-256 des malwares récents (48 dernières heures, cumulées à chaque mise à jour) | clé gratuite (auth.abuse.ch), facultative |
+| [ThreatFox](https://threatfox.abuse.ch/) et [URLhaus](https://urlhaus.abuse.ch/) (abuse.ch) | serveurs qui commandent ou distribuent des malwares, pour que le gardien du réseau les reconnaisse (jamais pour entraîner un modèle) | clé gratuite (auth.abuse.ch), facultative |
 
 * **Aucune connexion automatique** : la base livrée fonctionne hors-ligne ; le réseau n'est utilisé que lorsque vous cliquez
   sur **Paramètres → Mettre à jour les signatures** (ou `Rempart.Service.exe --update-signatures`). Ce sont de simples

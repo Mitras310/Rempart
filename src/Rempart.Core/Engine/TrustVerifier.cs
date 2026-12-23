@@ -15,6 +15,12 @@ public sealed record TrustInfo(TrustLevel Level, string? Signer, string? Detail)
     /// les autres éditeurs (dont la racine peut manquer sur un PC hors ligne), seul un certificat signé par lui-même compte.
     /// </summary>
     public bool Forged { get; init; }
+
+    /// <summary>
+    /// Vraie signature d'un grand éditeur, posée sur un contenu qu'il n'a pas signé : recopiée d'un autre fichier pour faire honnête (labo
+    /// des 22 et 23/12, quatre virus avec celle de Microsoft), ou programme modifié après coup.
+    /// </summary>
+    public bool Stolen { get; init; }
 }
 
 /// <summary>
@@ -104,6 +110,14 @@ public sealed class TrustVerifier
         (signer.StartsWith("Microsoft ", StringComparison.OrdinalIgnoreCase) ||
          (chain == 1 && BigNames.Any(n => signer.StartsWith(n, StringComparison.OrdinalIgnoreCase))));
 
+    /// <summary>La signature est-elle celle d'un grand éditeur, sur un contenu qui n'est pas le sien ?</summary>
+    public static bool IsStolen(int result, string? signer) =>
+        result == TRUST_E_BAD_DIGEST && signer is { Length: > 0 } &&
+        (signer.StartsWith("Microsoft ", StringComparison.OrdinalIgnoreCase) || BigNames.Any(n => signer.StartsWith(n, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>Code de Windows : le contenu ne correspond pas à la signature.</summary>
+    public const int BadDigest = TRUST_E_BAD_DIGEST;
+
     private static TrustInfo VerifyUncached(string path)
     {
         var (result, signer, isMsRoot, chain) = VerifyEmbedded(path);
@@ -125,7 +139,7 @@ public sealed class TrustVerifier
 
         return result switch
         {
-            TRUST_E_BAD_DIGEST => new TrustInfo(TrustLevel.InvalidSignature, signer, "Signature invalide : fichier modifié après signature"),
+            TRUST_E_BAD_DIGEST => new TrustInfo(TrustLevel.InvalidSignature, signer, "Signature invalide : fichier modifié après signature") { Stolen = IsStolen(result, signer) },
             CERT_E_REVOKED => new TrustInfo(TrustLevel.InvalidSignature, signer, "Certificat révoqué"),
             TRUST_E_EXPLICIT_DISTRUST => new TrustInfo(TrustLevel.InvalidSignature, signer, "Certificat explicitement non approuvé"),
             CERT_E_EXPIRED => new TrustInfo(TrustLevel.UntrustedSignature, signer, "Certificat expiré (sans horodatage)"),

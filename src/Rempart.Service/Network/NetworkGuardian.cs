@@ -66,6 +66,7 @@ internal sealed class NetworkGuardian : IDisposable
     {
         _engine = engine;
         _log = log;
+        IsMine = address => _engine.Network.Firewall.Monitor.IsMine(address);
         Memory = NetworkMemory.Load(RempartPaths.NetworkMemoryFile, DateTime.UtcNow);
         Task.Run(ConsumeAsync);
     }
@@ -92,6 +93,7 @@ internal sealed class NetworkGuardian : IDisposable
         firewall.Monitor.NewAttempt += OnAttempt;
         _engine.Etw.Subscribe(Owner, EtwHub.DnsClient, ulong.MaxValue, new[] { QueryCompleted }, OnQuery, TraceEventLevel.Informational);
         _running = true;
+        LoadServers();
         _timer ??= new Timer(_ => _queue.Writer.TryWrite(default), null, 5000, 5000);
     }
 
@@ -164,7 +166,7 @@ internal sealed class NetworkGuardian : IDisposable
     internal List<IPAddress> Answered(string? name, List<IPAddress> addresses)
     {
         _namesSeen = true;
-        if (name is not null && name.Trim().TrimEnd('.').Split('.')[0].Equals(OwnName, StringComparison.OrdinalIgnoreCase))
+        if (name is not null && name.Trim().TrimEnd('.').Split('.')[0].Equals(OwnName, StringComparison.OrdinalIgnoreCase) || IsOwnList(addresses))
         {
             return new List<IPAddress>();
         }
@@ -176,6 +178,28 @@ internal sealed class NetworkGuardian : IDisposable
         }
 
         return addresses;
+    }
+
+    /// <summary>
+    /// Deux adresses de ce PC ou plus dans une même réponse : c'est la liste de ses adresses, quel que soit le nom demandé (Windows en
+    /// connaît plusieurs pour lui-même). Aucun site ne répond cela.
+    /// </summary>
+    private bool IsOwnList(List<IPAddress> addresses) => addresses.Count >= 2 && addresses.Count(IsMine) >= 2;
+
+    /// <summary>Remplaçable dans les tests.</summary>
+    internal Func<IPAddress, bool> IsMine { get; set; }
+
+    /// <summary>Serveurs de virus connus d'abuse.ch, si l'utilisateur a téléchargé leurs listes.</summary>
+    internal ServerList Listed { get; set; } = ServerList.Empty;
+
+    /// <summary>Relit la liste des serveurs connus (au démarrage, et après une mise à jour des signatures).</summary>
+    public void LoadServers()
+    {
+        Listed = ServerList.Load(RempartPaths.ServerListFile);
+        if (Listed.Count > 0)
+        {
+            _log.LogInformation("Gardien du réseau : {Count} serveurs de virus connus (abuse.ch)", Listed.Count);
+        }
     }
 
     // ------------------------------------------------------------------ Travail (un seul fil)
@@ -258,6 +282,12 @@ internal sealed class NetworkGuardian : IDisposable
         if (watch.Places.Count < 64)
         {
             watch.Places.Add(place);
+        }
+
+        var listed = signal.Name is { } asked ? Listed.Find(asked) : signal.Incoming ? ServerKind.Unknown : Listed.Find(signal.Remote!, signal.Port);
+        if (NetworkReasoning.OnListed(watch.Dossier, listed, place) is { } found)
+        {
+            Found(process, watch, found);
         }
 
         // Une habitude n'est plus un indice ; ses adresses restent « nommées ».

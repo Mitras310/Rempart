@@ -42,6 +42,57 @@ internal static class GuardianTests
     private static List<NetworkClue> Tick(NetworkDossier d, DateTime at, long sent = 0, long received = 0, bool names = true) =>
         NetworkReasoning.OnTick(d, sent, received, at, names, _ => false);
 
+    /// <summary>Listes d'abuse.ch : lignes inventées, au format décrit par leur site. Aucun téléchargement.</summary>
+    private static void Lists(Action<string, bool, string> truth, DateTime now)
+    {
+        string day = now.AddDays(-3).ToString("yyyy-MM-dd HH:mm:ss"), old = now.AddDays(-120).ToString("yyyy-MM-dd HH:mm:ss"), web = S("ht", "tp://");
+        string fox = string.Join("\n",
+            "################", "# \"first_seen_utc\",\"ioc_id\",\"ioc_value\",\"ioc_type\",\"threat_type\",\"fk_malware\",\"malware_alias\",\"malware_printable\",\"last_seen_utc\",\"confidence_level\",\"reference\"",
+            $"\"{day}\", \"1\", \"203.0.113.9:4782\", \"ip:port\", \"botnet_cc\", \"win.x\", \"None\", \"X, le virus\", \"\", \"100\", \"\"",
+            $"\"{old}\", \"2\", \"203.0.113.10:80\", \"ip:port\", \"botnet_cc\", \"win.x\", \"None\", \"X\", \"\", \"100\", \"\"",
+            $"\"{old}\", \"3\", \"Chef.Exemple.org\", \"domain\", \"botnet_cc\", \"win.x\", \"None\", \"X\", \"\", \"75\", \"\"",
+            $"\"{day}\", \"4\", \"douteux.exemple.org\", \"domain\", \"botnet_cc\", \"win.x\", \"None\", \"X\", \"\", \"50\", \"\"",
+            $"\"{day}\", \"5\", \"git{""}hub.com\", \"domain\", \"payload_delivery\", \"win.x\", \"None\", \"X\", \"\", \"100\", \"\"",
+            $"\"{day}\", \"6\", \"192.168.1.4:443\", \"ip:port\", \"botnet_cc\", \"win.x\", \"None\", \"X\", \"\", \"100\", \"\"",
+            $"\"{day}\", \"7\", \"{new string('a', 64)}\", \"sha256_hash\", \"payload\", \"win.x\", \"None\", \"X\", \"\", \"100\", \"\"");
+        string haus = string.Join("\n", "# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter",
+            $"\"1\",\"{old}\",\"{web}203.0.113.20:8080/bin.sh\",\"online\",\"{day}\",\"malware_download\",\"a,b\",\"\",\"x\"",
+            $"\"2\",\"{old}\",\"{web}ancien.exemple.net/a.exe\",\"offline\",\"{old}\",\"malware_download\",\"\",\"\",\"x\"",
+            $"\"3\",\"{old}\",\"{web}depot.exemple.net/a.exe\",\"online\",\"{day}\",\"malware_download\",\"\",\"\",\"x\"",
+            $"\"4\",\"{old}\",\"{web}drive.goo{""}gle.com/uc?id=1\",\"online\",\"{day}\",\"malware_download\",\"\",\"\",\"x\"");
+        var control = ServerList.ReadThreatFox(new StringReader(fox), now).ToList();
+        var delivery = ServerList.ReadUrlHaus(new StringReader(haus), now).ToList();
+        truth("Liste ThreatFox lue", control.SequenceEqual(["c;203.0.113.9|4782", "c;chef.exemple.org"]), "sans les adresses trop anciennes, les signalements douteux, les grands sites ni les fichiers");
+        truth("Liste URLhaus lue", delivery.SequenceEqual(["d;203.0.113.20|8080", "d;depot.exemple.net"]), "seulement ce qui sert encore des virus, sans les sites de partage");
+
+        string file = Path.Combine(Path.GetTempPath(), "rempart-serveurs-" + Guid.NewGuid().ToString("N")[..8] + ".list");
+        try
+        {
+            File.WriteAllLines(file, control.Concat(delivery).Prepend("# essai"));
+            var list = ServerList.Load(file);
+            truth("Serveurs connus retrouvés", list.Count == 4 && list.Find("a.chef.exemple.org.") == ServerKind.Control && list.Find(IPAddress.Parse("203.0.113.9"), 4782) == ServerKind.Control &&
+                  list.Find("Depot.exemple.net") == ServerKind.Delivery && list.Find(IPAddress.Parse("::ffff:203.0.113.20"), 8080) == ServerKind.Delivery, "sous-domaines, majuscules et adresses compris");
+            truth("Serveurs ordinaires laissés tranquilles", list.Find("exemple.org") == ServerKind.Unknown && list.Find("monchef.exemple.org") == ServerKind.Unknown &&
+                  list.Find(IPAddress.Parse("203.0.113.9"), 443) == ServerKind.Unknown && ServerList.Load(file + ".absent").Count == 0, "autre site, ou autre porte de la même adresse");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+
+        var known = new NetworkDossier();
+        NetworkReasoning.OnListed(known, ServerKind.Control, "chef.exemple.org");
+        var spread = new NetworkDossier();
+        NetworkReasoning.OnListed(spread, ServerKind.Delivery, "depot.exemple.net");
+        truth("Serveur connu : décision", Judge(Downloaded(), known).Ruling == Ruling.Pause && Judge(Downloaded(), spread).Ruling == Ruling.Alert && NetworkReasoning.OnListed(new(), ServerKind.Unknown, "x") is null,
+            "commande de virus : pause ; site de distribution seul (peut-être piraté) : alerte");
+
+        string a = new('a', 64), b = new('b', 64), c = new('c', 64);
+        var merged = Rempart.Core.Services.SignatureUpdater.MergeHashes([$"{a};MalwareBazaar", "# note", $"{b};MalwareBazaar"],
+            Rempart.Core.Services.SignatureUpdater.ReadHashes(new StringReader($"# \"first_seen_utc\",\"sha256_hash\"\n\"{day}\", \"{b.ToUpperInvariant()}\", \"x\"\n\"{day}\", \"{c}\", \"x\"")));
+        truth("Empreintes ajoutées à celles déjà reçues", merged is { Count: 3, Added: 1 } && merged.Text.Contains(c + ";MalwareBazaar"), "la nouvelle liste ne couvre que deux jours");
+    }
+
     public static void Run(Action<string, bool, string> truth)
     {
         var now = DateTime.UtcNow;
@@ -56,6 +107,8 @@ internal static class GuardianTests
             "un nom qui se termine pareil n'est pas un sous-domaine");
         var answer = NetworkReasoning.ParseAnswer("type:  5 alias.exemple.fr;::ffff:198.51.100.20;2001:db8::5;");
         truth("Gardien : réponse de Windows lue", answer.Count == 2 && answer[0].Equals(Web), string.Join(", ", answer));
+
+        Lists(truth, now);
 
         var regular = new NetworkDossier();
         Beat(regular, Server, 4000, now, 30, 6, 0.1);
@@ -484,6 +537,12 @@ internal static class GuardianTests
             IPAddress bare = IPAddress.Parse("203.0.113.50"), known = IPAddress.Parse("203.0.113.51");
             guardian.Answered(Dns.GetHostName().ToLowerInvariant() + ".maison.", new() { bare });
             guardian.Answered(Dns.GetHostName(), new() { bare });
+            // Windows se nomme aussi autrement (nom vide…) : reconnu à ce que la réponse contient plusieurs adresses de ce PC.
+            var mine = guardian.IsMine;
+            guardian.IsMine = ip => ip.Equals(bare) || ip.Equals(Server);
+            guardian.Answered("..localmachine", new() { Server, bare });
+            guardian.Answered(null, new() { bare, Server });
+            guardian.IsMine = mine;
             guardian.Answered("www.exemple.fr", new() { known });
             var numbers = new[] { bare, known }.Select((ip, i) =>
             {
@@ -494,6 +553,15 @@ internal static class GuardianTests
             guardian.Handle(default);
             Truth("Serveur appelé par son numéro, malgré le nom de ce PC", numbers[0].Network!.Dossier.Clues.Any(c => c.Key == "direct") && numbers[1].Network!.Dossier.Clues.Count == 0,
                 "le serveur d'un vrai site, nommé par un autre programme, reste sans indice");
+
+            // Serveur d'une liste d'abuse.ch.
+            string list = Path.Combine(folder, "serveurs.list");
+            File.WriteAllLines(list, ["# essai", "c;203.0.113.80|443", "d;depot.exemple.org"]);
+            guardian.Listed = ServerList.Load(list);
+            var caller = Fake("lecteur.exe", internet: true);
+            guardian.Handle(new Network.NetworkGuardian.Signal(caller, null, false, null, IPAddress.Parse("203.0.113.80"), 443, false, false, DateTime.UtcNow));
+            Truth("Serveur de virus connu d'abuse.ch", caller.Network is { Highest: Ruling.Pause } w && w.Dossier.Clues.Any(c => c.Key == "listed"), "pause demandée dès le premier contact");
+            guardian.Listed = ServerList.Empty;
 
             settings.NetworkBrainActs = true;
             var acting = Fake("relais.exe", internet: true);

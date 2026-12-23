@@ -214,8 +214,8 @@ public sealed class SettingsViewModel : ObservableObject
     }
 
     public string AbuseChKeyText => Loc.T(_shell.Status.HasAbuseChKey
-        ? "Clé abuse.ch enregistrée (chiffrée, lisible uniquement par le service) : les empreintes MalwareBazaar sont incluses."
-        : "Facultatif : avec une clé gratuite abuse.ch (auth.abuse.ch), des centaines de milliers d'empreintes MalwareBazaar sont ajoutées.");
+        ? "Clé abuse.ch enregistrée (chiffrée, lisible uniquement par le service) : les empreintes et les serveurs de virus récents sont inclus."
+        : "Facultatif : avec une clé gratuite abuse.ch (auth.abuse.ch), les empreintes des virus récents et leurs serveurs sont ajoutés à chaque mise à jour.");
 
     private async Task UpdateSignaturesAsync()
     {

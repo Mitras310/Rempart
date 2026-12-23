@@ -41,6 +41,10 @@ public sealed class PeInfo
     public bool HasTls { get; set; }
     public bool HasSecurityDirectory { get; set; }
     public bool HasResources { get; set; }
+
+    /// <summary>Nom que la bibliothèque se donne, et nombre de fonctions qu'elle offre.</summary>
+    public string? ExportName { get; set; }
+    public int ExportCount { get; set; }
     public string? ParseWarning { get; set; }
 
     public bool IsNativeDriver => Subsystem == 1;
@@ -89,7 +93,9 @@ public static class PeAnalyzer
         [".kkrunchy"] = ("kkrunchy", 20), [".neolite"] = ("Neolite", 20), [".shrink1"] = ("Shrinker", 20),
     };
 
-    public static PeInfo? Parse(Stream stream)
+    /// <param name="stream">Le fichier.</param>
+    /// <param name="headersOnly">En-tête et fonctions offertes seulement : ni mesure du désordre, ni importations.</param>
+    public static PeInfo? Parse(Stream stream, bool headersOnly = false)
     {
         long length = stream.Length;
         if (length < 0x80)
@@ -204,6 +210,23 @@ public static class PeAnalyzer
                 info.EntryPointSection = i;
                 break;
             }
+        }
+
+        var (exportRva, exportSize) = Dir(0);
+        if (exportRva != 0 && exportSize != 0 && RvaToOffset(info, exportRva) is >= 0 and var exports)
+        {
+            Span<byte> table = stackalloc byte[40];
+            if (ReadAt(stream, exports, table) == 40)
+            {
+                info.ExportCount = (int)Math.Min(1_000_000, Math.Max(BinaryPrimitives.ReadUInt32LittleEndian(table[20..]), BinaryPrimitives.ReadUInt32LittleEndian(table[24..])));
+                info.ExportName = ReadAsciiAtRva(stream, info, BinaryPrimitives.ReadUInt32LittleEndian(table[12..]), 128);
+            }
+        }
+
+        if (headersOnly)
+        {
+            info.IsDotNet = Dir(14).Size != 0;
+            return info;
         }
 
         // Entropie par section

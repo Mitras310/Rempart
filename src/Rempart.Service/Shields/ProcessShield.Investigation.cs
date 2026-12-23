@@ -58,6 +58,14 @@ public sealed partial class ProcessShield
             hosted = true;
             subject = null;
         }
+        else if ((image?.Score ?? 0) < Detective.LineMinimum && IsUserLocation(rec.ImagePath) && LibraryIdentity.Beside(rec.ImagePath) is { } imposter &&
+                 !Engine.Exclusions.IsPathExcluded(imposter))
+        {
+            // Vrai programme, signé et honnête, à côté d'une fausse bibliothèque qu'il va charger : c'est elle, le fichier en cause.
+            subjectPath = imposter;
+            hosted = true;
+            subject = Engine.Scanner.ScanFile(imposter, Engine.CurrentScanOptions());
+        }
         else if ((image?.Score ?? 0) <= 0 && cmd.Score <= 0 && LineageOf(rec.ImagePath) is null)
         {
             return null; // sauf un programme né d'un moment à risque : son dossier reste ouvert, un comportement s'y ajoutera
@@ -174,7 +182,8 @@ public sealed partial class ProcessShield
             return false;
         }
 
-        if (trust == TrustLevel.Signed)
+        // Une fausse bibliothèque signée l'est par le faussaire : ce n'est pas un alibi.
+        if (trust == TrustLevel.Signed && scan?.Findings.Any(f => f.RuleId == LibraryIdentity.RuleId) != true)
         {
             file.Excuse(AlibiStrength.Strong, string.IsNullOrEmpty(signer) ? "signé par un éditeur reconnu" : $"signé par un éditeur reconnu ({signer})");
         }

@@ -1,7 +1,9 @@
 using System.IO.Compression;
 using System.Net;
 using System.Text;
+using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Engine.Yara;
+using Rempart.Core.Util;
 
 namespace Rempart.Core.Services;
 
@@ -12,6 +14,9 @@ public sealed class SignatureUpdateResult
     public int YaraSkipped { get; set; }
     public int IpAddresses { get; set; }
     public int Hashes { get; set; }
+
+    /// <summary>Serveurs de virus connus d'abuse.ch, pour le gardien du réseau (0 sans clé).</summary>
+    public int Servers { get; set; }
     public List<string> Messages { get; set; } = new();
 
     public override string ToString() =>
@@ -23,13 +28,18 @@ public sealed class SignatureUpdateResult
 /// téléchargement de sources publiques puis traitement local.
 ///   • règles YARA « signature-base » (Florian Roth / Nextron Systems, licence DRL 1.1) — stockées chiffrées ;
 ///   • liste noire IP Feodo Tracker (abuse.ch) — serveurs de commande de chevaux de Troie bancaires ;
-///   • empreintes MalwareBazaar (abuse.ch) — nécessite une clé d'authentification gratuite.
+///   • avec une clé gratuite d'abuse.ch : empreintes MalwareBazaar, et serveurs de virus ThreatFox et URLhaus (gardien du réseau).
 /// </summary>
 public static class SignatureUpdater
 {
     public const string SignatureBaseUrl = "https://codeload.github.com/Neo23x0/signature-base/zip/refs/heads/master";
     public const string FeodoUrl = "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt";
-    public const string MalwareBazaarUrl = "https://bazaar.abuse.ch/export/txt/sha256/full/";
+
+    /// <summary>Serveurs de fichiers d'abuse.ch (les anciennes adresses sans clé ont fermé le 21 octobre 2026).</summary>
+    public const string MalwareBazaarHost = "mb-api.abuse.ch", ThreatFoxHost = "threatfox-api.abuse.ch", UrlHausHost = "urlhaus-api.abuse.ch";
+
+    private const long MostBytes = 200L * 1024 * 1024;
+    private const int MostHashes = 1_000_000;
 
     public const string YaraForgeUrl = "https://github.com/YARAHQ/yara-forge/releases/latest/download/yara-forge-rules-core.zip";
 
@@ -46,7 +56,12 @@ public static class SignatureUpdater
     public const string VulnerableDriverFamily = "VulnerableDriver.";
     public const string MaliciousDriverFamily = "MaliciousDriver.";
 
-    public static async Task<SignatureUpdateResult> UpdateAsync(string outDir, string? abuseChKey, Action<string>? log, CancellationToken ct)
+    /// <param name="outDir">Dossier où déposer les listes.</param>
+    /// <param name="abuseChKey">Clé gratuite d'abuse.ch, facultative.</param>
+    /// <param name="log">Messages d'avancement.</param>
+    /// <param name="ct">Annulation.</param>
+    /// <param name="previousDir">Dossier des listes en service : les empreintes déjà reçues y sont reprises.</param>
+    public static async Task<SignatureUpdateResult> UpdateAsync(string outDir, string? abuseChKey, Action<string>? log, CancellationToken ct, string? previousDir = null)
     {
         Directory.CreateDirectory(outDir);
         var result = new SignatureUpdateResult();
@@ -208,48 +223,69 @@ public static class SignatureUpdater
             Say("Liste noire IP : échec — " + ex.Message);
         }
 
-        // ---------------------------------------------------------- Empreintes MalwareBazaar (clé requise)
-        if (!string.IsNullOrWhiteSpace(abuseChKey))
-        {
-            try
-            {
-                Say("Téléchargement des empreintes MalwareBazaar…");
-                using var request = new HttpRequestMessage(HttpMethod.Get, MalwareBazaarUrl);
-                request.Headers.Add("Auth-Key", abuseChKey.Trim());
-                using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    throw new HttpRequestException($"réponse {(int)response.StatusCode} (clé invalide ou service modifié)");
-                }
-
-                byte[] payload = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-                string text = payload.Length > 4 && payload[0] == 'P' && payload[1] == 'K'
-                    ? ReadFirstZipEntry(payload)
-                    : Encoding.UTF8.GetString(payload);
-                var sb = new StringBuilder("# MalwareBazaar (abuse.ch) — empreintes SHA-256 de logiciels malveillants\r\n");
-                int count = 0;
-                foreach (string line in text.Split('\n'))
-                {
-                    string t = line.Trim();
-                    if (t.Length == 64 && t.All(char.IsAsciiHexDigit))
-                    {
-                        sb.Append(t).Append(";MalwareBazaar\r\n");
-                        count++;
-                    }
-                }
-
-                File.WriteAllText(Path.Combine(outDir, HashListName), sb.ToString());
-                result.Hashes += count;
-                Say($"Empreintes MalwareBazaar : {count}.");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Say("Empreintes MalwareBazaar : échec — " + ex.Message);
-            }
-        }
-        else
+        // ---------------------------------------------------------- Listes d'abuse.ch (clé requise)
+        if (string.IsNullOrWhiteSpace(abuseChKey))
         {
             Say("Empreintes MalwareBazaar : ignorées (aucune clé abuse.ch fournie).");
+            return result;
+        }
+
+        string key = abuseChKey.Trim();
+        try
+        {
+            Say("Téléchargement des empreintes MalwareBazaar…");
+            await using var csv = await OpenAbuseChAsync(http, MalwareBazaarHost, key, "recent.csv", ct).ConfigureAwait(false);
+            using var reader = new StreamReader(csv, Encoding.UTF8);
+            // La liste ne couvre que les deux derniers jours : elle s'ajoute aux empreintes déjà reçues.
+            string? kept = previousDir is null ? null : Path.Combine(previousDir, HashListName);
+            var (text, count, added) = MergeHashes(kept is not null && File.Exists(kept) ? File.ReadLines(kept) : [], ReadHashes(reader));
+            if (added == 0 && count == 0)
+            {
+                throw new InvalidDataException("aucune empreinte reconnue (format modifié ?)");
+            }
+
+            File.WriteAllText(Path.Combine(outDir, HashListName), text);
+            result.Hashes += count;
+            Say($"Empreintes MalwareBazaar : {count}.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Say("Empreintes MalwareBazaar : échec — " + ex.Message);
+        }
+
+        // Serveurs de virus, pour le gardien du réseau. Une liste en échec laisse servir l'ancien fichier.
+        try
+        {
+            Say("Téléchargement des serveurs de virus connus (ThreatFox et URLhaus, abuse.ch)…");
+            var now = DateTime.UtcNow;
+            var servers = new HashSet<string>(StringComparer.Ordinal);
+            await using (var zip = await OpenAbuseChAsync(http, ThreatFoxHost, key, "full.csv.zip", ct).ConfigureAwait(false))
+            {
+                using var archive = new ZipArchive(zip, ZipArchiveMode.Read);
+                var entry = archive.Entries.FirstOrDefault(e => e.Length > 0) ?? throw new InvalidDataException("archive vide");
+                using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
+                servers.UnionWith(ServerList.ReadThreatFox(reader, now));
+            }
+
+            await using (var csv = await OpenAbuseChAsync(http, UrlHausHost, key, "recent.csv", ct).ConfigureAwait(false))
+            {
+                using var reader = new StreamReader(csv, Encoding.UTF8);
+                servers.UnionWith(ServerList.ReadUrlHaus(reader, now));
+            }
+
+            if (servers.Count == 0)
+            {
+                throw new InvalidDataException("aucun serveur reconnu (format modifié ?)");
+            }
+
+            File.WriteAllLines(Path.Combine(outDir, Path.GetFileName(RempartPaths.ServerListFile)),
+                servers.Order(StringComparer.Ordinal).Prepend($"# ThreatFox et URLhaus (abuse.ch), serveurs de virus connus, mise à jour {DateTime.Now:yyyy-MM-dd HH:mm}"));
+            result.Servers = servers.Count;
+            Say($"Serveurs de virus connus : {servers.Count}.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Say("Serveurs de virus connus : échec — " + ex.Message);
         }
 
         return result;
@@ -368,11 +404,83 @@ public static class SignatureUpdater
         return rows;
     }
 
-    private static string ReadFirstZipEntry(byte[] zip)
+    /// <summary>
+    /// Fichier d'abuse.ch. Depuis le 21 octobre 2026, la clé personnelle fait partie de l'adresse : l'adresse n'est donc jamais écrite dans
+    /// un message ni dans le journal.
+    /// </summary>
+    private static async Task<Stream> OpenAbuseChAsync(HttpClient http, string host, string key, string file, CancellationToken ct)
     {
-        using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);
-        var entry = archive.Entries.FirstOrDefault(e => e.Length > 0) ?? throw new InvalidDataException("archive vide");
-        using var reader = new StreamReader(entry.Open());
-        return reader.ReadToEnd();
+        if (!IsPlausibleKey(key))
+        {
+            throw new InvalidDataException("la clé abuse.ch ne contient que des lettres et des chiffres : vérifiez-la dans les paramètres");
+        }
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await http.GetAsync($"https://{host}/v2/files/exports/{key}/{file}", ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            throw new InvalidDataException($"{host} ne répond pas");
+        }
+
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidDataException((int)response.StatusCode is 401 or 403
+                    ? "abuse.ch refuse la clé : vérifiez-la dans les paramètres"
+                    : $"{host} répond {(int)response.StatusCode}");
+            }
+
+            if (response.Content.Headers.ContentLength > MostBytes)
+            {
+                throw new InvalidDataException("liste trop volumineuse");
+            }
+
+            return new MemoryStream(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false), writable: false);
+        }
+    }
+
+    internal static bool IsPlausibleKey(string key) => key.Length is >= 16 and <= 128 && key.All(char.IsAsciiLetterOrDigit);
+
+    /// <summary>Empreintes SHA-256 d'une liste (la seule suite de 64 caractères hexadécimaux de chaque ligne).</summary>
+    public static IEnumerable<string> ReadHashes(TextReader csv)
+    {
+        while (csv.ReadLine() is { } line)
+        {
+            if (line.Length > 0 && line[0] != '#' && ServerList.Split(line).Find(f => f.Length == 64 && f.All(char.IsAsciiHexDigit)) is { } hash)
+            {
+                yield return hash.ToLowerInvariant();
+            }
+        }
+    }
+
+    /// <summary>Ajoute les nouvelles empreintes à celles déjà reçues ; les plus anciennes partent si la liste devient trop longue.</summary>
+    public static (string Text, int Count, int Added) MergeHashes(IEnumerable<string> previous, IEnumerable<string> recent)
+    {
+        var all = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string line in previous)
+        {
+            string hash = line.Split(';')[0].Trim().ToLowerInvariant();
+            if (hash.Length == 64 && hash.All(char.IsAsciiHexDigit) && seen.Add(hash))
+            {
+                all.Add(hash);
+            }
+        }
+
+        int before = all.Count;
+        all.AddRange(recent.Where(seen.Add));
+        int added = all.Count - before;
+        var kept = all.Skip(Math.Max(0, all.Count - MostHashes)).ToList();
+        var text = new StringBuilder("# MalwareBazaar (abuse.ch) — empreintes SHA-256 de logiciels malveillants\r\n");
+        foreach (string hash in kept)
+        {
+            text.Append(hash).Append(";MalwareBazaar\r\n");
+        }
+
+        return (text.ToString(), kept.Count, added);
     }
 }

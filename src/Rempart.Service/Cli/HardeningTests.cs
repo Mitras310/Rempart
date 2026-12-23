@@ -1,6 +1,7 @@
 using System.Text;
 using Rempart.Core.Engine;
 using Rempart.Core.Engine.Containers;
+using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Models;
 using Rempart.Core.Util;
 using Rempart.Service.Shields;
@@ -101,6 +102,38 @@ internal static class HardeningTests
         truth("Signature fabriquée", TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Microsoft Windows Production PCA 2011", 3) && TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Google LLC", 1) &&
             !TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Google LLC", 3) && !TrustVerifier.IsForged(0, "Microsoft Corporation", 3) &&
             !TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Essai SARL", 1), "grand nom sans autorité reconnue ; un petit éditeur non reconnu n'est pas accusé");
+
+        // Labo du 23/12 : quatre virus portaient la vraie signature de Microsoft, recopiée d'un autre fichier.
+        truth("Signature volée à un grand éditeur", TrustVerifier.IsStolen(TrustVerifier.BadDigest, "Microsoft Corporation") && TrustVerifier.IsStolen(TrustVerifier.BadDigest, "Google LLC") &&
+            !TrustVerifier.IsStolen(0, "Microsoft Corporation") && !TrustVerifier.IsStolen(TrustVerifier.BadDigest, "Essai SARL") && !TrustVerifier.IsStolen(TrustVerifier.BadDigest, null) &&
+            !TrustVerifier.IsStolen(TrustVerifier.UntrustedRoot, "Microsoft Corporation"), "seulement si le contenu n'est pas celui qu'il a signé");
+        var stolen = new CaseFile("mise-a-jour.exe", @"C:\Users\u\Downloads\mise-a-jour.exe", running: true).Add(Lens.Content, 45, "Signature volée ou cassée")
+            .Add(Lens.Origin, 15, "venu d'Internet (marque du Web)").Add(Lens.Origin, 5, "rangé dans un dossier à risque (Téléchargements ou Temp)");
+        truth("Signature volée, programme venu d'Internet", Detective.Judge(stolen, 80, 50).Ruling == Ruling.Pause && Detective.Judge(
+            new CaseFile("jeu.exe", @"D:\Jeux\jeu.exe", running: true).Add(Lens.Content, 45, "Signature volée ou cassée"), 80, 50).Ruling < Ruling.Alert,
+            "mis en pause au lancement ; le même fichier, modifié sur place par son utilisateur, reste tranquille");
+
+        // Fausse bibliothèque : son nom (celui du fichier, ou celui qu'elle se donne) promet des centaines de fonctions.
+        static PeInfo Library(string? name, int functions) => new() { IsDll = true, ExportName = name, ExportCount = functions };
+        truth("Fausse bibliothèque connue", LibraryIdentity.Examine(Library("python314.dll", 3), "a1b2.exe") is not null && LibraryIdentity.Examine(Library(null, 0), "libcrypto-3-x64.dll") is not null &&
+            LibraryIdentity.Examine(Library("jeu.dll", 2), @"C:\x\SQLite3.dll") is not null, "nom du fichier ou nom intérieur");
+        truth("Vraies bibliothèques et noms ordinaires", LibraryIdentity.Examine(Library("python311.dll", 1629), "python311.dll") is null && LibraryIdentity.Examine(Library("python3.dll", 5), "python3.dll") is null &&
+            LibraryIdentity.Examine(Library("version.dll", 14), "version.dll") is null && LibraryIdentity.Examine(Library("mon-outil.dll", 1), "mon-outil.dll") is null &&
+            LibraryIdentity.Examine(new PeInfo { ExportName = "python314.dll" }, "python314.dll") is null, "une bibliothèque de Windows remplacée par un logiciel honnête n'est pas accusée");
+        string real = Path.Combine(Environment.SystemDirectory, "version.dll");
+        byte[] bytes = File.ReadAllBytes(real);
+        using (var memory = new MemoryStream(bytes, writable: false))
+        {
+            var pe = PeAnalyzer.Parse(memory, headersOnly: true);
+            truth("Fonctions offertes par une bibliothèque", pe is { IsDll: true, ExportCount: >= 10 and < 60 } && pe.ExportName?.Equals("version.dll", StringComparison.OrdinalIgnoreCase) == true,
+                $"{pe?.ExportName} : {pe?.ExportCount} fonctions");
+        }
+
+        // En mémoire seulement : aucun faux fichier n'est posé sur le disque.
+        truth("Fausse bibliothèque dans une archive", engine.ScanBuffer(bytes, "python314.dll", options).Findings.Any(f => f.RuleId == LibraryIdentity.RuleId) &&
+            engine.ScanBuffer(bytes, "version.dll", options).Findings.All(f => f.RuleId != LibraryIdentity.RuleId), "jugée avec le nom qu'elle y porte");
+        truth("Logiciel indésirable connu", UnwantedPublishers.Find("Global Microtrading PTE. LTD") == "MediaGet" && UnwantedPublishers.Find("Microsoft Corporation") is null && UnwantedPublishers.Find(null) is null,
+            "dit une fois, jamais retiré d'office");
 
         // Modules de sécurité : un chemin avec des espaces reste entier.
         string client = @"C:\Program Files (x86)\Outil (1a2b)\Module.dll";
