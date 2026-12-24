@@ -499,6 +499,17 @@ internal static class IntegrityTests
         truth("Script qui se réclame du fichier d'un autre", !Shields.ScriptShield.ComesFrom(script, Unicode("Write-Output 'autre chose'")) &&
             !Shields.ScriptShield.ComesFrom(Path.Combine(root, "absent.ps1"), Unicode("bonjour")) && !Shields.ScriptShield.ComesFrom(@"\\serveur\a.ps1", Unicode("bonjour")), "");
 
+        // Les modules de Windows n'ont pas de marque d'encodage : PowerShell 5 les lit dans l'alphabet du PC, et tout PowerShell les charge au démarrage.
+        string accents = Path.Combine(root, "accents.psd1");
+        const string said = "@{ Copyright=\"© Essai\" ; Note='déjà là' }";
+        File.WriteAllBytes(accents, new UTF8Encoding(false).GetBytes(said));
+        bool fromUtf8 = Shields.ScriptShield.ComesFrom(accents, Unicode(Encoding.Latin1.GetString(new UTF8Encoding(false).GetBytes(said))));
+        File.WriteAllBytes(accents, Encoding.Latin1.GetBytes(said));
+        truth("Module accentué sans marque d'encodage : reconnu comme venant de son fichier", fromUtf8 && Shields.ScriptShield.ComesFrom(accents, Unicode(said)) &&
+            !Shields.ScriptShield.ComesFrom(accents, Unicode("é©")) && !Shields.ScriptShield.ComesFrom(accents, Unicode("@{ Copyright=\"© Autre\"")), "");
+        var (read, foreign) = Shields.ScriptShield.WindowsModules();
+        truth("Modules de PowerShell livrés avec Windows : tous reconnus", read > 0 && foreign.Count == 0, $"{read} fichiers lus, {foreign.Count} non reconnus {string.Join(", ", foreign.Take(3))}");
+
         var pieces = new Shields.ScriptPieces();
         var now = DateTime.UtcNow;
         string? early = pieces.Rejoin("1|a", 2, 3, "deux ", now), other = pieces.Rejoin("1|b", 1, 2, "x", now), still = pieces.Rejoin("1|a", 1, 3, "un ", now);

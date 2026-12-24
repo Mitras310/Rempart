@@ -196,14 +196,86 @@ public sealed class ScriptShield : ShieldBase
 
             byte[] bytes = new byte[file.Length];
             file.ReadExactly(bytes);
-            static string Plain(byte[] raw) => string.Concat(Rempart.Core.Engine.ScriptAnalyzer.DecodeText(raw).Where(c => !char.IsWhiteSpace(c) && c != '\uFEFF'));
-            string said = Plain(content);
-            return said.Length > 0 && Plain(bytes).Contains(said, StringComparison.Ordinal);
+            string said = PlainText(content);
+            return said.Any(c => c != NotAscii) && PlainText(bytes).Contains(said, StringComparison.Ordinal);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// Contrôle : les modules livrés avec PowerShell, lus comme PowerShell 5 les lit (alphabet du PC quand le fichier n'a pas de marque), sont-ils
+    /// bien reconnus comme venant de leur fichier ? Tout PowerShell en charge au démarrage : un seul raté, et chaque lancement serait suspect.
+    /// </summary>
+    internal static (int Read, List<string> Foreign) WindowsModules()
+    {
+        int read = 0;
+        var foreign = new List<string>();
+        string home = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "Modules");
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        foreach (string file in Directory.Exists(home) ? Directory.EnumerateFiles(home, "*.ps*1", options) : [])
+        {
+            byte[] raw;
+            try
+            {
+                raw = File.ReadAllBytes(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            if (raw.Length is < 16 or > 4 << 20)
+            {
+                continue;
+            }
+
+            bool marked = raw[0] == 0xFF && raw[1] == 0xFE || raw[0] == 0xFE && raw[1] == 0xFF || raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
+            string heard = marked ? Rempart.Core.Engine.ScriptAnalyzer.DecodeText(raw) : Encoding.Latin1.GetString(raw);
+            read++;
+            if (!ComesFrom(file, Encoding.Unicode.GetBytes(heard)))
+            {
+                foreign.Add(Path.GetFileName(file));
+            }
+        }
+
+        return (read, foreign);
+    }
+
+    private const char NotAscii = '\u00A4';
+
+    /// <summary>
+    /// Texte réduit à ce qui se compare : sans espaces, et chaque suite de caractères accentués ou spéciaux ramenée à un seul signe. PowerShell 5
+    /// lit un fichier sans marque d'encodage dans l'alphabet du PC : le « © » des modules de Windows n'y donne pas les mêmes lettres que chez nous.
+    /// </summary>
+    private static string PlainText(byte[] raw)
+    {
+        string text = Rempart.Core.Engine.ScriptAnalyzer.DecodeText(raw);
+        var plain = new StringBuilder(text.Length);
+        bool special = false;
+        foreach (char c in text)
+        {
+            // Les espaces spéciaux (« à » lu dans un autre alphabet donne « Ã » puis une espace insécable) comptent comme des signes, pas comme des blancs.
+            if (c == '\uFEFF' || c < 128 && char.IsWhiteSpace(c))
+            {
+                continue;
+            }
+
+            if (c < 128)
+            {
+                plain.Append(c);
+                special = false;
+            }
+            else if (!special)
+            {
+                plain.Append(NotAscii);
+                special = true;
+            }
+        }
+
+        return plain.ToString();
     }
 
     /// <summary>

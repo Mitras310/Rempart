@@ -254,7 +254,7 @@ public sealed class ThreatHistory
     }
 
     private static string DisplayName(ThreatRecord r) =>
-        r.ProcessName ?? (string.IsNullOrEmpty(r.Path) ? r.Title : Path.GetFileName(r.Path));
+        r.ProcessName is { Length: > 0 } process ? process : Path.GetFileName(r.Path) is { Length: > 0 } file ? file : r.Title;
 
     /// <summary>Famille de menace et explication pour un non-spécialiste.</summary>
     public static (string Family, string Explanation) Explain(string threatName) => ThreatExplainer.Explain(threatName);

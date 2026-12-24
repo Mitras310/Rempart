@@ -81,7 +81,7 @@ public sealed class ThreatItem : ObservableObject
         };
     }
 
-    public string DisplayName => Record.ProcessName ?? (string.IsNullOrEmpty(Record.Path) ? Record.Title : Path.GetFileName(Record.Path));
+    public string DisplayName => Record.ProcessName is { Length: > 0 } process ? process : Path.GetFileName(Record.Path) is { Length: > 0 } file ? file : Loc.T(Record.Title);
     public string Family => Record.Family;
     public string FamilyText => Loc.T(Record.Family);
     public string State => Loc.T(Record.State);
