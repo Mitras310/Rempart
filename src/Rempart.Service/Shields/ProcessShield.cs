@@ -1465,7 +1465,17 @@ public sealed partial class ProcessShield : ShieldBase
         var options = Engine.CurrentScanOptions().ForLaunch();
         if (!LocalFile.IsRemote(path))
         {
-            return Rempart.Core.Native.GuardedFile.Present(path) ? Engine.Scanner.ScanFile(path, options) : null;
+            if (!Rempart.Core.Native.GuardedFile.Present(path))
+            {
+                return null;
+            }
+
+            // Installateur lu en partie (le programme attend) et qui paraît suspect : lu en entier avant d'être accusé. Si c'est trop long, le
+            // programme démarre et l'analyse continue.
+            var seen = Engine.Scanner.ScanFile(path, options);
+            return seen is { CutShort: true, IsThreat: true } && seen.Score < options.MaliciousThreshold
+                ? Engine.Scanner.ScanFile(path, Engine.CurrentScanOptions().ForLaunchInFull())
+                : seen;
         }
 
         if (LocalFile.InternetServer(path) is not null)

@@ -120,6 +120,33 @@ internal static class HardeningTests
         truth("Vraies bibliothèques et noms ordinaires", LibraryIdentity.Examine(Library("python311.dll", 1629), "python311.dll") is null && LibraryIdentity.Examine(Library("python3.dll", 5), "python3.dll") is null &&
             LibraryIdentity.Examine(Library("version.dll", 14), "version.dll") is null && LibraryIdentity.Examine(Library("mon-outil.dll", 1), "mon-outil.dll") is null &&
             LibraryIdentity.Examine(new PeInfo { ExportName = "python314.dll" }, "python314.dll") is null, "une bibliothèque de Windows remplacée par un logiciel honnête n'est pas accusée");
+
+        // Examen du 24/12 sur 1 000 programmes sains : la couche Unix de Cygwin (TestDisk, DFexplore, Git) était prise pour un injecteur.
+        static List<ThreatFinding> Injector() => [new("INJECT.SECTION.API", "Essai", ThreatCategory.Injector, 40, ""), new("INJECT.REMOTE.API", "Essai", ThreatCategory.Injector, 25, ""),
+            new("PE.HOLLOWING", "Essai", ThreatCategory.Injector, 21, ""), new("PE.WX", "Essai", ThreatCategory.Heuristic, 15, "")];
+        int Left(PeInfo pe)
+        {
+            var list = Injector();
+            LibraryIdentity.ExcuseUnixLayer(pe, list);
+            return list.Sum(f => f.Score);
+        }
+
+        truth("Vraie couche Unix (Cygwin, MSYS2)", Left(Library("cygwin1.dll", 1748)) == 30 && Left(Library("msys-2.0.dll", 1767)) == 30, "créer des programmes à la manière d'Unix est son métier");
+        truth("Injecteur qui prend son nom", Left(Library("cygwin1.dll", 12)) == 101 && Left(Library("autre.dll", 1748)) == 101 &&
+            Left(new PeInfo { ExportName = "cygwin1.dll", ExportCount = 1748 }) == 101, "jugé comme un injecteur");
+
+        // Compressé avec UPX : la table d'importations presque vide vient d'UPX, ce n'est pas un deuxième indice.
+        var packed = new PeInfo { ImportCount = 4, EntryPointSection = 1 };
+        packed.Sections.Add(new PeSection { Name = "UPX0", VirtualAddress = 0x1000, VirtualSize = 0x9000, Characteristics = 0xE0000080 });
+        packed.Sections.Add(new PeSection { Name = "UPX1", VirtualAddress = 0xA000, VirtualSize = 0x5000, RawPointer = 0x400, RawSize = 0x5000, Characteristics = 0xE0000040, Entropy = 7.9 });
+        packed.AllImports.UnionWith(["LoadLibraryA", "GetProcAddress", "VirtualProtect", "ExitProcess"]);
+        var upx = PeAnalyzer.Analyze(packed, 2_000_000);
+        packed.Sections[0].Name = packed.Sections[1].Name = ".abc";
+        var unknown = PeAnalyzer.Analyze(packed, 2_000_000);
+        truth($"UPX compté une seule fois ({upx.Sum(f => f.Score)} ; compresseur inconnu : {unknown.Sum(f => f.Score)})", upx.Any(f => f.RuleId == "PE.PACKER.UPX") &&
+            upx.Sum(f => f.Score) < DecisionCenter.WitnessMinimum && unknown.Any(f => f.RuleId == "PE.IMPORTS.DYNAMIC") && unknown.Sum(f => f.Score) > upx.Sum(f => f.Score),
+            "un compresseur inconnu garde tous ses indices");
+
         string real = Path.Combine(Environment.SystemDirectory, "version.dll");
         byte[] bytes = File.ReadAllBytes(real);
         using (var memory = new MemoryStream(bytes, writable: false))

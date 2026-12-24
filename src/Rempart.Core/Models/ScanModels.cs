@@ -80,6 +80,17 @@ public sealed class ScanResult
     /// <summary>Probabilité « malveillant » donnée par le cerveau (programmes seulement ; null s'il n'a pas jugé le fichier).</summary>
     public double? BrainProbability { get; set; }
 
+    /// <summary>
+    /// Installateur dont l'emballage est authentique, lu en entier et jugé sur son contenu : l'avis du modèle sur l'emballage n'a plus d'objet
+    /// (il est le même pour tous les logiciels qui l'utilisent).
+    /// </summary>
+    [JsonIgnore]
+    public bool ContentJudged { get; set; }
+
+    /// <summary>Contenu d'un installateur lu en partie seulement, parce que le programme attendait pour démarrer : ce résultat n'est pas gardé.</summary>
+    [JsonIgnore]
+    public bool CutShort { get; set; }
+
     [JsonIgnore]
     public string DisplayPath => InnerPath is null ? Path : $"{Path} » {InnerPath}";
 

@@ -112,11 +112,14 @@ public sealed class EmberModel
     }
 
     /// <summary>Score brut (somme des feuilles), comme predict(raw_score=True).</summary>
-    public double PredictRaw(ReadOnlySpan<float> features)
+    public double PredictRaw(ReadOnlySpan<float> features) => PredictRaw(features, _trees.Length);
+
+    /// <summary>Score brut des premiers arbres seulement : l'avis du modèle d'avant, quand le nouveau est l'ancien suivi d'une correction.</summary>
+    public double PredictRaw(ReadOnlySpan<float> features, int trees)
     {
         CheckLength(features);
         double sum = 0;
-        foreach (Tree tree in _trees)
+        foreach (Tree tree in _trees.AsSpan(0, Math.Clamp(trees, 0, _trees.Length)))
         {
             sum += tree.LeafValue[tree.Leaf(features)];
         }

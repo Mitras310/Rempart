@@ -513,6 +513,50 @@ public static class ScriptTells
         return seen > 0;
     }, false);
 
+    /// <summary>
+    /// Adresses où Microsoft sert les composants que d'autres logiciels installent : WebView2, Visual C++ et .NET. Pas tout Microsoft : ses
+    /// liens courts mènent aussi à des outils de tunnel ou de contrôle à distance que les pirates détournent.
+    /// </summary>
+    private static readonly Regex MicrosoftAddress = new(
+        @"^https://(?:go\.microsoft\.com/fwlink/(?:p/)?\?linkid=(?:2124701|2124703|2099616|2099617)(?!\d)|aka\.ms/vs/\d{2}/release/vc_redist\.|" +
+        @"aka\.ms/dotnet/|builds\.dotnet\.microsoft\.com/dotnet/|dotnetcli\.azureedge\.net/dotnet/)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Budget);
+
+    private static readonly Regex AnyAddress = new(@"(?:https?|ftp|file)://[^\s'""`)\\;|]+|\\\\[\w.-]+\\", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Budget);
+
+    /// <summary>
+    /// Cette commande ne télécharge-t-elle que des fichiers servis par Microsoft lui-même ? Les installateurs des applications faites avec
+    /// Tauri installent ainsi le composant WebView2 qui leur manque. Une autre adresse, un téléchargement dont l'adresse n'est pas écrite en
+    /// clair, du texte encodé, et l'excuse tombe.
+    /// </summary>
+    public static bool OnlyFromMicrosoft(string text) => Guarded(() =>
+    {
+        if (text.Length > 8_000 || Encoded.IsMatch(text))
+        {
+            return false;
+        }
+
+        var addresses = AnyAddress.Matches(text);
+        if (addresses.Count == 0 || !addresses.All(a => MicrosoftAddress.IsMatch(a.Value)))
+        {
+            return false;
+        }
+
+        int calls = 0;
+        foreach (Match call in DownloadCall.Matches(text))
+        {
+            var address = FirstAddress.Match(text, call.Index + call.Length);
+            if (!address.Success || !MicrosoftAddress.IsMatch(address.Groups["u"].Value))
+            {
+                return false;
+            }
+
+            calls++;
+        }
+
+        return calls > 0;
+    }, false);
+
     // ------------------------------------------------------------------ Scripts à exécuter d'abord
 
     private static readonly Regex Mangled = new(@"\b_0x[0-9a-f]{4,8}\b", Opt, Budget);

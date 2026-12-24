@@ -315,6 +315,11 @@ public static class CliTools
             {
                 Console.WriteLine($"  · {Short(reason.Text, 160)} ({reason.Weight:+0.00;-0.00})");
             }
+
+            if (engine.Brain.Earlier(head) is { } earlier)
+            {
+                Console.WriteLine($"Avis du modèle d'avant ({earlier.Version}) : probabilité {earlier.Probability:P1} ({earlier.Level})");
+            }
         }
 
         if (head.Length > 2 && head[0] == (byte)'M' && head[1] == (byte)'Z' && engine.SignedBrain.Evaluate(head) is { } signedBrain)
@@ -877,6 +882,134 @@ public static class CliTools
         return failed == 0 ? 0 : 1;
     }
 
+    /// <summary>Outil du labo : ce que Rempart lit dans les installateurs Inno Setup d'un dossier (une ligne par installateur, puis le détail).</summary>
+    public static int InnoCards(string folder, string? details, int part, int parts)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        var all = File.Exists(folder) ? [folder] : Directory.EnumerateFiles(folder, "*.exe", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        using var writer = details is null ? null : new StreamWriter(details);
+        for (int i = part; i < all.Count; i += parts)
+        {
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                using var stream = File.OpenRead(all[i]);
+                if (Rempart.Core.Engine.Containers.ContainerReader.InnoCard(stream) is not { } card)
+                {
+                    continue;
+                }
+
+                Console.WriteLine($"{card.Version}\t{card.Loader}\t{card.Engine}\t{(card.Genuine ? "vrai" : "inconnu")}\t{(card.Complete ? "complet" : "partiel")}{(card.Closed ? "" : " ouvert")}\t{card.Files}\t" +
+                                  $"{card.Failures.Count}\t{card.Commands.Count}\t{card.AutoStarts.Count}\t{card.Code.Count}\t{watch.ElapsedMilliseconds}\t{stream.Length}\t{all[i]}");
+                writer?.WriteLine("=== " + all[i]);
+                foreach (string line in card.Failures.Take(5).Select(f => "ÉCHEC " + f).Concat(card.Commands.Select(c => $"COMMANDE {c.Origin} : {c.CommandLine}"))
+                             .Concat(card.AutoStarts.Select(c => $"DÉMARRAGE {c.Origin} : {c.CommandLine}")).Concat(card.Names.Take(30).Select(n => "FICHIER " + n))
+                             .Concat(card.Code.Select(c => "TEXTE " + c)))
+                {
+                    writer?.WriteLine(line.ReplaceLineEndings(" "));
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"ILLISIBLE\t{ex.Message}\t{all[i]}");
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// Outil du labo : mesures de tous les programmes d'un dossier, y compris ceux rangés dans les archives et les installateurs (lus en
+    /// mémoire, rien n'est extrait ni lancé). Un même fichier n'est compté qu'une fois. À côté des mesures, un tableau : empreinte, taille,
+    /// profondeur, chemin.
+    /// </summary>
+    public static int MlBoxFeatures(string folder, string outFile, int part, int parts)
+    {
+        const long Largest = 104_857_600; // limite du modèle
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var watch = Stopwatch.StartNew();
+        int count = 0, files = 0;
+        using var output = File.Create(outFile);
+        using var table = new StreamWriter(outFile + ".tsv");
+
+        void Visit(Stream stream, long length, string name, int depth)
+        {
+            Span<byte> head = stackalloc byte[8];
+            stream.Position = 0;
+            int read = stream.ReadAtLeast(head, 8, throwOnEndOfStream: false);
+            stream.Position = 0;
+            if (read >= 2 && head[0] == 'M' && head[1] == 'Z')
+            {
+                if (length > Largest)
+                {
+                    return;
+                }
+
+                byte[] data = new byte[length];
+                stream.ReadExactly(data);
+                string sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(data));
+                if (!seen.Add(sha))
+                {
+                    return;
+                }
+
+                float[] vector = Rempart.Core.Engine.Ml.EmberFeatures.Extract(data);
+                if (vector[2] != 0)
+                {
+                    output.Write(MemoryMarshal.AsBytes(vector.AsSpan()));
+                    table.WriteLine($"{sha}\t{length}\t{depth}\t{name}");
+                    count++;
+                }
+
+                stream = new MemoryStream(data, writable: false); // un installateur est un programme qui en contient d'autres
+            }
+
+            if (depth >= 3 || Rempart.Core.Engine.Containers.ContainerReader.Open(stream) is not { } box)
+            {
+                return;
+            }
+
+            using (box)
+            {
+                foreach (var entry in box.Entries)
+                {
+                    if (entry.Length is < 1024 or > Largest)
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        using var inner = new MemoryStream(entry.Read(), writable: false);
+                        Visit(inner, inner.Length, name + " » " + entry.FullName, depth + 1);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        // entrée illisible ou protégée
+                    }
+                }
+            }
+        }
+
+        var all = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        for (int i = part % parts; i < all.Count; i += parts)
+        {
+            try
+            {
+                using var stream = File.OpenRead(all[i]);
+                Visit(stream, stream.Length, all[i], 0);
+                files++;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"échec {all[i]} : {ex.Message}");
+            }
+        }
+
+        Console.WriteLine($"{count} programme(s) différents dans {files} fichier(s), {watch.Elapsed.TotalSeconds:F0} s : {outFile}");
+        return 0;
+    }
+
     public static int MlFeatures(string listFile, string outFile)
     {
         string[] paths = [.. File.ReadAllLines(listFile).Select(l => l.Trim()).Where(l => l.Length > 0)];
@@ -1048,6 +1181,11 @@ public static class CliTools
             UseCache = false, MaliciousThreshold = maliciousThreshold, SuspiciousThreshold = suspiciousThreshold,
             OpenInstalledPackages = Environment.GetEnvironmentVariable("REMPART_OPEN_PACKAGES") == "1"
         };
+        if (Environment.GetEnvironmentVariable("REMPART_AU_LANCEMENT") == "1")
+        {
+            options = options.ForLaunch(); // mesure de l'attente d'un programme que l'on vient de lancer
+        }
+
         var files = new List<string>();
         if (target.StartsWith('@') && File.Exists(target[1..]))
         {
@@ -1729,6 +1867,7 @@ public static class CliTools
         StoryTests.Run(engine, Truth, verbose: false);
         MonitorTests.Run(Truth);
         HardeningTests.Run(engine, options, Truth);
+        InstallerTests.Run(engine, options, Truth);
         SignatureTests.Run(Truth);
         IntegrityTests.Run(Truth);
         CompanionTests.Run(Truth);
@@ -1869,6 +2008,12 @@ public static class CliTools
         byte[] body = Encoding.ASCII.GetBytes("xx rempart-nom-essai xx");
         bool Named(string path) => named.Scan(body, body.Length, body.Length, null, FileKind.PE, path).Any(f => f.RuleId == "YARA.Rempart_Test_Filename");
         check("YARA : nom, chemin et extension du fichier (règle compilée)", named.RuleCount == 1 ? Verdict.Clean : Verdict.Suspicious, named.RuleCount,
+            v => v == Verdict.Clean, "Clean");
+        // Règle publique qui vise en fait une bibliothèque commune : un indice, pas une condamnation ; la même sous un autre nom garde ses points.
+        int Points(string rule) => YaraEngine.Load(new[] { ("commune.yar", $"rule {rule} {{ strings: $a = \"rempart-nom-essai\" condition: $a }}") })
+            .Scan(body, body.Length, body.Length, null, FileKind.PE).Sum(f => f.Score);
+        (int common, int other) = (Points("MALPEDIA_Win_Bqtlock_Auto"), Points("MALPEDIA_Win_Autre_Auto"));
+        check("YARA : règle qui reconnaît la bibliothèque standard de GCC", common is > 0 and <= 15 && other == 75 ? Verdict.Clean : Verdict.Suspicious, common,
             v => v == Verdict.Clean, "Clean");
         check("YARA : filename / filepath / extension / matches", Named(@"C:\Users\x\AppData\Local\Temp\OUTIL42.exe") ? Verdict.Malicious : Verdict.Clean, 75,
             v => v == Verdict.Malicious, "Malicious");

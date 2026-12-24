@@ -50,6 +50,17 @@ public sealed class ScanOptions
     /// </summary>
     public bool FromOfficial { get; init; }
 
+    /// <summary>
+    /// Contenu étudié dans les installateurs .exe (plusieurs secondes de calcul). Au-delà, seuls les petits fichiers (scripts, réglages) et les
+    /// programmes que l'installateur lance lui-même le sont encore ; au lancement d'un programme, qui attend, la lecture s'arrête là.
+    /// </summary>
+    public long MaxInstallerBytes { get; init; } = 96L * 1024 * 1024;
+
+    private const long MaxInstallerBytesAtLaunch = 8L * 1024 * 1024;
+
+    /// <summary>Un programme attend pour démarrer : la lecture d'un installateur s'arrête à la limite.</summary>
+    public bool StopAtInstallerLimit { get; init; }
+
     /// <summary>Mêmes réglages, pour le contenu d'un paquet officiel.</summary>
     public ScanOptions InsideOfficial() => new()
     {
@@ -63,6 +74,9 @@ public sealed class ScanOptions
         UseScriptBrain = UseScriptBrain,
         OpenInstalledPackages = OpenInstalledPackages,
         LaunchedByScriptHost = LaunchedByScriptHost,
+        Launched = Launched,
+        MaxInstallerBytes = MaxInstallerBytes,
+        StopAtInstallerLimit = StopAtInstallerLimit,
         FromOfficial = true
     };
 
@@ -79,6 +93,9 @@ public sealed class ScanOptions
         UseScriptBrain = UseScriptBrain,
         OpenInstalledPackages = OpenInstalledPackages,
         LaunchedByScriptHost = LaunchedByScriptHost,
+        Launched = Launched,
+        MaxInstallerBytes = MaxInstallerBytes,
+        StopAtInstallerLimit = StopAtInstallerLimit,
         FromOfficial = FromOfficial
     };
 
@@ -96,6 +113,26 @@ public sealed class ScanOptions
         OpenInstalledPackages = OpenInstalledPackages,
         LaunchedByScriptHost = LaunchedByScriptHost,
         Launched = true,
+        MaxInstallerBytes = Math.Min(MaxInstallerBytes, MaxInstallerBytesAtLaunch),
+        StopAtInstallerLimit = true,
+        FromOfficial = FromOfficial
+    };
+
+    /// <summary>Programme lancé dont l'installateur, lu en partie, paraît suspect : il est lu en entier avant d'être accusé.</summary>
+    public ScanOptions ForLaunchInFull() => new()
+    {
+        MaliciousThreshold = MaliciousThreshold,
+        SuspiciousThreshold = SuspiciousThreshold,
+        ScanArchives = ScanArchives,
+        MaxFileSizeBytes = MaxFileSizeBytes,
+        UseCache = UseCache,
+        LowPriorityIo = LowPriorityIo,
+        UseBrain = UseBrain,
+        UseScriptBrain = UseScriptBrain,
+        OpenInstalledPackages = OpenInstalledPackages,
+        LaunchedByScriptHost = LaunchedByScriptHost,
+        Launched = true,
+        MaxInstallerBytes = MaxInstallerBytes,
         FromOfficial = FromOfficial
     };
 
@@ -113,6 +150,8 @@ public sealed class ScanOptions
         OpenInstalledPackages = OpenInstalledPackages,
         LaunchedByScriptHost = true,
         Launched = true,
+        MaxInstallerBytes = Math.Min(MaxInstallerBytes, MaxInstallerBytesAtLaunch),
+        StopAtInstallerLimit = true,
         FromOfficial = FromOfficial
     };
 
@@ -156,6 +195,10 @@ public sealed class ScanEngine
         public const long MaxBytes = 512L * 1024 * 1024;
         public int Entries;
         public long Bytes;
+
+        /// <summary>Contenu d'installateur .exe déjà étudié (limite : <see cref="ScanOptions.MaxInstallerBytes"/>), et taille d'un petit fichier.</summary>
+        public long InstallerBytes;
+        public const long SmallInstallerFile = 512 * 1024;
 
         // Bac à sable : un installateur peut livrer tout Node.js et ses milliers de scripts ordinaires. Les exécuter un par un
         // prenait dix minutes (labo, 18/12) : le verdict arrivait après l'infection. Quelques exécutions suffisent, données
@@ -475,6 +518,7 @@ public sealed class ScanEngine
                     }
 
                     findings.AddRange(PeAnalyzer.Analyze(pe, length, IsHighRiskLocation(full)));
+                    LibraryIdentity.ExcuseUnixLayer(pe, findings);
                     useful = PaddedProgram.UsefulLength(fs);
                     if (PaddedProgram.IsBloated(length, useful))
                     {
@@ -553,7 +597,8 @@ public sealed class ScanEngine
                     yaraBuffer, yaraFilled, length, kind));
             }
 
-            if (options.ScanArchives && !tooBig && ContainerReader.MightBeContainer(head, kind) && !IsInstalledPackage(full, ext, options))
+            if (options.ScanArchives && !tooBig && (ContainerReader.MightBeContainer(head, kind) || pe is { OverlaySize: > 1024 } && !IsEstablishedProgram(pe, full)) &&
+                !IsInstalledPackage(full, ext, options))
             {
                 fs.Position = 0;
                 ScanArchive(fs, full, KnownPrograms.IsOfficial(result.Sha256) ? options.InsideOfficial() : options, ct, 1, findings, result, ooxml, new ContainerBudget());
@@ -692,10 +737,12 @@ public sealed class ScanEngine
                 (YaraCanChangeVerdict(trust, location, options) || newcomer && trust?.Level is TrustLevel.Unsigned or TrustLevel.UntrustedSignature) && trust is not { Doubted: true } && AskBrain(brain) is { } opinion)
             {
                 result.BrainProbability = opinion.Probability;
-                if (brain.ToFinding(opinion) is { } finding)
+                if (brain.ToFinding(opinion) is { } finding && !(opinion.Level < Ml.BrainLevel.Certain && ContainerReader.IsKnownInstallerEngine(fs)))
                 {
                     findings.Add(finding);
                 }
+
+                ForgetWrapperOpinion(findings, result);
             }
 
             // Programme Go : sa fiche de fabrication dit de quel projet il vient, même renommé et recompilé.
@@ -785,7 +832,7 @@ public sealed class ScanEngine
         result.DurationMs = sw.Elapsed.TotalMilliseconds;
         Interlocked.Increment(ref _filesScanned);
         result.Incomplete = Scripts.ScriptEmulator.Missed != missed;
-        if (result.Error is null && !result.Incomplete && options.UseCache && stamped)
+        if (result.Error is null && !result.Incomplete && !result.CutShort && options.UseCache && stamped)
         {
             _cache[full] = new CacheEntry(stamp, result, DateTime.UtcNow);
             if (_cache.Count > 200_000)
@@ -1235,6 +1282,11 @@ public sealed class ScanEngine
             if (pe is not null)
             {
                 findings.AddRange(PeAnalyzer.Analyze(pe, data.Length, riskyLocation: false));
+                if (!executed)
+                {
+                    LibraryIdentity.ExcuseUnixLayer(pe, findings);
+                }
+
                 if (!executed && LibraryIdentity.Examine(pe, virtualName) is { } imposter)
                 {
                     findings.Add(imposter);
@@ -1330,10 +1382,11 @@ public sealed class ScanEngine
         }
 
         if (options.ScanArchives && depth < MaxArchiveDepth && !executed &&
-            ContainerReader.MightBeContainer(data.AsSpan(0, Math.Min(data.Length, 16)), kind))
+            (ContainerReader.MightBeContainer(data.AsSpan(0, Math.Min(data.Length, 16)), kind) || (kind & FileKind.PE) != 0))
         {
             using var ms = new MemoryStream(data, writable: false);
             ScanArchive(ms, result.Path, official && !options.FromOfficial ? options.InsideOfficial() : options, ct, depth + 1, findings, result, ooxml, budget ?? new ContainerBudget());
+            ForgetWrapperOpinion(findings, result);
         }
 
         findings.AddRange(NameHeuristics(virtualName));
@@ -1474,6 +1527,7 @@ public sealed class ScanEngine
             string worstName = "";
             var contents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool macroFound = false;
+            bool allSeen = true;
             using var entries = box.Entries.GetEnumerator();
             while (true)
             {
@@ -1493,6 +1547,7 @@ public sealed class ScanEngine
                 var entry = entries.Current;
                 if (++count > MaxArchiveEntries || ++budget.Entries > ContainerBudget.MaxEntries)
                 {
+                    allSeen = false;
                     break;
                 }
 
@@ -1527,11 +1582,13 @@ public sealed class ScanEngine
 
                 if (!interesting || entry.Length > MaxArchiveEntryBytes)
                 {
+                    allSeen &= entry.Length <= MaxArchiveEntryBytes;
                     continue;
                 }
 
                 if (budget.Bytes + entry.Length > ContainerBudget.MaxBytes)
                 {
+                    allSeen = false;
                     break;
                 }
 
@@ -1542,6 +1599,7 @@ public sealed class ScanEngine
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    allSeen = false;
                     if (zip && FileTypeDetector.ExecutableExtensions.Contains(entryExt))
                     {
                         findings.Add(new ThreatFinding("ARCHIVE.PROTECTED.EXEC", "Rempart:Heur/ProtectedArchive.Executable",
@@ -1553,6 +1611,36 @@ public sealed class ScanEngine
                 }
 
                 budget.Bytes += data.Length;
+
+                // Installateur Inno Setup : ses fichiers ont leur vrai nom. Données, traductions et images passent, comme dans un .zip, sauf si
+                // leur contenu est celui d'un programme, d'une archive ou d'un script.
+                if (box is InnoContainer && !FileTypeDetector.IsInteresting(entry.Name) && !(data.Length <= 4 * 1024 * 1024 && entryExt is "" or ".bin" or ".tmp" or ".dat" or ".txt") &&
+                    FileTypeDetector.Detect(data.AsSpan(0, Math.Min(data.Length, 0x8010)), entryExt, out _) is FileKind.Unknown or FileKind.Text)
+                {
+                    continue;
+                }
+
+                if (box is InnoContainer setup)
+                {
+                    if (budget.InstallerBytes + data.Length > options.MaxInstallerBytes)
+                    {
+                        allSeen = false;
+                        if (options.StopAtInstallerLimit)
+                        {
+                            parent.CutShort = true;
+                            break;
+                        }
+
+                        // Le programme que l'installateur lance lui-même est toujours étudié, où qu'il soit rangé.
+                        if (data.Length > ContainerBudget.SmallInstallerFile &&
+                            !setup.Uses(entry.Name) && !Containers.InstallerLaunch.Starts(setup.Commands.Take(200), entry.Name))
+                        {
+                            continue;
+                        }
+                    }
+
+                    budget.InstallerBytes += data.Length;
+                }
 
                 // Logiciel de prise de contrôle à distance réglé pour un accès permanent, relié à une simple adresse IP.
                 if (data.Length <= 256 * 1024 && entryExt is ".config" or ".xml" or ".json" or ".ini" or ".txt" &&
@@ -1625,7 +1713,7 @@ public sealed class ScanEngine
                 string? disguise = null;
                 foreach (var command in commands.Commands.Take(200))
                 {
-                    var analysis = CommandLineAnalyzer.Analyze(Rules, command.Image, command.CommandLine, MsiexecPath);
+                    var analysis = CommandLineAnalyzer.Analyze(Rules, command.Image, command.CommandLine, box.Format == "msi" ? MsiexecPath : container);
                     disguise ??= analysis.Findings.FirstOrDefault(f => f.RuleId is "CMD.TYPOSQUAT" or "CMD.FAKEHOST")?.Description;
                     var top = analysis.Findings.MaxBy(f => f.Score);
                     if (analysis.Score > 0 && top is not null && (gravest is null || analysis.Score > gravest.Score))
@@ -1687,6 +1775,12 @@ public sealed class ScanEngine
                 }
             }
 
+            if (box is InnoContainer { Genuine: true, Closed: true } && allSeen && (worst is null || worst.Score < options.SuspiciousThreshold) &&
+                findings.All(f => !f.RuleId.StartsWith("ARCHIVE.", StringComparison.Ordinal) || f.Score < 20))
+            {
+                parent.ContentJudged = true;
+            }
+
             if (worst is not null && worst.Score > 0)
             {
                 // Boîte dans une boîte : chemin complet (« setup.msi/Data1.cab/outil.exe »).
@@ -1710,13 +1804,25 @@ public sealed class ScanEngine
     }
 
     /// <summary>
+    /// Emballage authentique, contenu lu en entier et jugé : l'avis du modèle sur l'emballage tombe, sauf s'il est certain. Il ne parlait que
+    /// d'un programme identique pour tous les éditeurs (examen du 24/12 : 77 installateurs sains sur 172 signalés pour cette seule raison).
+    /// </summary>
+    private void ForgetWrapperOpinion(List<ThreatFinding> findings, ScanResult result)
+    {
+        if (result.ContentJudged && result.BrainProbability is { } p && Brain.LevelOf(p) < Ml.BrainLevel.Certain)
+        {
+            findings.RemoveAll(f => f.RuleId == Ml.ProgramBrain.RuleId);
+        }
+    }
+
+    /// <summary>
     /// Installateur ou cabinet signé, rangé dans Windows ou Program Files (cache de Windows Installer, « Package Cache ») :
     /// son contenu est déjà installé et analysé là où il est, et une heuristique n'y changerait pas le verdict. L'ouvrir
     /// (parfois des centaines de Mo à décompresser) ne servirait à rien. Ceux qui arrivent d'ailleurs sont toujours ouverts.
     /// </summary>
     private bool IsInstalledPackage(string path, string ext, ScanOptions options)
     {
-        if (options.OpenInstalledPackages || ext is not (".msi" or ".msp" or ".cab" or ".msu"))
+        if (options.OpenInstalledPackages || ext is not (".msi" or ".msp" or ".cab" or ".msu" or ".exe" or ".dll" or ".scr"))
         {
             return false;
         }
@@ -1730,6 +1836,14 @@ public sealed class ScanEngine
         var trust = Trust.Verify(path); // gardé en cache : pas de seconde vérification plus loin
         return trust.Level is TrustLevel.Microsoft or TrustLevel.Signed && !YaraCanChangeVerdict(trust, location, options);
     }
+
+    /// <summary>
+    /// Installateur .exe signé par Microsoft ou par un éditeur reconnu, sans rien qui fasse douter de la signature : le lire coûterait plusieurs
+    /// secondes de calcul. Les autres installateurs signés sont ouverts (une signature s'achète ou se vole).
+    /// </summary>
+    private bool IsEstablishedProgram(PeInfo pe, string path) =>
+        pe.HasSecurityDirectory && Trust.Verify(path) is { Doubted: false } trust &&
+        (trust.Level == TrustLevel.Microsoft || trust.Level == TrustLevel.Signed && EstablishedPublishers.Contains(trust.Signer));
 
     /// <summary>
     /// Vrai si des résultats YARA (heuristiques) pourraient modifier le verdict, d'après les réductions appliquées par

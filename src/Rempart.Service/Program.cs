@@ -155,6 +155,11 @@ if (args.Any(a => a.Equals("--tools-check", StringComparison.OrdinalIgnoreCase))
     return Rempart.Service.Cli.ToolTests.Check();
 }
 
+if (args.Any(a => a.Equals("--installer-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return Rempart.Service.Cli.InstallerTests.Check();
+}
+
 if (args.Any(a => a.Equals("--companions-check", StringComparison.OrdinalIgnoreCase)))
 {
     return Rempart.Service.Cli.CompanionTests.Check();
@@ -202,6 +207,18 @@ if (ArgValue("--ml-score") is { } mlInput && ArgValue("--model") is { } mlModel)
 if (ArgValue("--box") is { } boxPath)
 {
     return CliTools.Box(boxPath, ArgValue("--raw"));
+}
+
+if (ArgValue("--inno") is { } innoFolder)
+{
+    string[] slice = (ArgValue("--shard") ?? "0/1").Split('/');
+    return CliTools.InnoCards(innoFolder, ArgValue("--out"), int.Parse(slice[0]), int.Parse(slice[1]));
+}
+
+if (ArgValue("--ml-box-features") is { } mlFolder)
+{
+    string[] slice = (ArgValue("--shard") ?? "0/1").Split('/');
+    return CliTools.MlBoxFeatures(mlFolder, ArgValue("--out") ?? "ml-features.bin", int.Parse(slice[0]), int.Parse(slice[1]));
 }
 
 if (ArgValue("--ml-features") is { } mlList)

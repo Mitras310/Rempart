@@ -103,6 +103,8 @@ internal static class BrainTests
             Truth("Paliers croissants", s.Notice.Probability <= s.Suspicious.Probability && s.Suspicious.Probability <= s.Malicious.Probability &&
                                         s.Malicious.Probability <= s.Certain.Probability && s.Certain.Probability < 1,
                 $"{s.Notice.Probability:F4} / {s.Suspicious.Probability:F4} / {s.Malicious.Probability:F4} / {s.Certain.Probability:F4}");
+            var old = embedded.Earlier(File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "notepad.exe")));
+            Truth("Avis du modèle d'avant gardé à côté", s.Before is null || old is { Level: BrainLevel.Clean }, old is { } o ? $"{o.Version}, bloc-notes à {o.Probability:F4}" : "aucun");
             foreach (var (name, value) in s.Measures)
             {
                 Console.WriteLine($"          {name} : {value}");

@@ -48,6 +48,38 @@ public static partial class LibraryIdentity
         _ => 0
     };
 
+    /// <summary>
+    /// Couche Unix de Cygwin ou de MSYS2 (celle de Git, TestDisk, DFexplore…) : pour créer un programme « à la manière d'Unix », elle écrit
+    /// dans la mémoire de ce programme, comme le ferait un injecteur. C'est son métier. Reconnue à son nom intérieur et à ses 1 700 fonctions :
+    /// un virus qui prendrait seulement le nom n'en profite pas.
+    /// </summary>
+    public static bool IsUnixLayer(PeInfo pe) => pe is { IsDll: true, IsDotNet: false, ExportCount: >= 1400 } && pe.ExportName is { } name &&
+        (name.Equals("cygwin1.dll", StringComparison.OrdinalIgnoreCase) || name.Equals("msys-2.0.dll", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Points gardés par tous les indices d'injection réunis d'une couche Unix.</summary>
+    private const int UnixLayerScore = 15;
+
+    /// <summary>Couche Unix : ses fonctions d'injection ne comptent plus que pour un indice faible. Tout le reste est jugé comme ailleurs.</summary>
+    public static void ExcuseUnixLayer(PeInfo pe, List<ThreatFinding> findings)
+    {
+        if (!IsUnixLayer(pe))
+        {
+            return;
+        }
+
+        int left = UnixLayerScore;
+        foreach (var f in findings.Where(f => f.RuleId.StartsWith("INJECT.", StringComparison.Ordinal) || f.RuleId is "PE.HOLLOWING" or "PE.INJECTION")
+                     .OrderByDescending(f => f.Score).ToList())
+        {
+            f.Score = Math.Min(f.Score, left);
+            left -= f.Score;
+            if (f.Score == 0)
+            {
+                findings.Remove(f);
+            }
+        }
+    }
+
     /// <summary>L'indice, ou null. Le nom du fichier compte, et aussi celui que la bibliothèque se donne à l'intérieur.</summary>
     public static ThreatFinding? Examine(PeInfo pe, string fileName)
     {

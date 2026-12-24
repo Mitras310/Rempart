@@ -338,12 +338,28 @@ internal static class IntegrityTests
         var packed = scanner.ScanFile(zip, options);
         truth("Archive minuscule qui contient un programme gonflé", packed.Findings.Any(f => f.RuleId == "ARCHIVE.BLOATED"), $"{new FileInfo(zip).Length >> 10} Ko, {packed.Score}/100");
 
-        using (var locked = new FileStream(small, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        using (var locked = OpenWhenFree(small))
         {
             locked.Lock(0, locked.Length);
             var result = scanner.ScanFile(small, options);
             truth("Fichier verrouillé contre la lecture : lu quand même", result.Error is null && result.Sha256 is not null && result.Findings.Any(f => f.RuleId == "FILE.LOCKED"), result.Error ?? $"{result.Score}/100");
             locked.Unlock(0, locked.Length);
+        }
+    }
+
+    /// <summary>L'antivirus du PC peut être en train de lire le fichier d'essai qui vient d'être écrit : quelques secondes de patience.</summary>
+    private static FileStream OpenWhenFree(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+            }
+            catch (IOException) when (attempt < 40)
+            {
+                Thread.Sleep(250);
+            }
         }
     }
 

@@ -459,11 +459,12 @@ public static partial class PeAnalyzer
     {
         var findings = AnalyzeRaw(pe);
 
-        // UPX (compresseur open source très répandu) crée PAR CONSTRUCTION une section vide auto-décompressée et une section
-        // inscriptible + exécutable : ces indices sont un seul et même fait, compté une seule fois.
+        // UPX (compresseur open source très répandu) crée PAR CONSTRUCTION une section vide auto-décompressée, une section
+        // inscriptible + exécutable et une table d'importations presque vide : ces indices sont un seul et même fait, compté une
+        // seule fois. (Ensemble, ils passaient pour le second témoin qui confirme l'avis du modèle : quarantaine de programmes sains.)
         if (findings.Any(f => f.RuleId == "PE.PACKER.UPX"))
         {
-            findings.RemoveAll(f => f.RuleId is "PE.SELFUNPACK" or "PE.WX" or "PE.ENTROPY.CODE");
+            findings.RemoveAll(f => f.RuleId is "PE.SELFUNPACK" or "PE.WX" or "PE.ENTROPY.CODE" or "PE.IMPORTS.DYNAMIC");
         }
 
         bool evasive = findings.Any(f => EvasionPrefixes.Any(p => f.RuleId.StartsWith(p, StringComparison.Ordinal)) &&

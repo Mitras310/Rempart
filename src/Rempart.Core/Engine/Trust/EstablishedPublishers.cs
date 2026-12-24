@@ -23,7 +23,7 @@ public static class EstablishedPublishers
         "GOG sp. z o.o.", "Google Inc", "Google LLC", "Guillemot Recherche et Développement, Inc", "Harman International Industries, Incorporated", "HP Inc.", "Hewlett-Packard Company",
         "Huawei Technologies Co., Ltd.", "IObit Information Technology", "Indigo Rose Software Design Corporation", "Intel Corporation", "Intel(R) Software Development Products",
         "Intel(R) Software Products", "International Business Machines Corporation", "Intuit, Inc.", "JetBrains s.r.o.", "Johannes Schindelin", "Kaspersky Lab", "Kaspersky Lab JSC",
-        "KeePassXC Team", "Lenovo", "Lenovo (Beijing) Limited", "LG Electronics Inc.", "Logitech", "Logitech Inc", "LunarG, Inc.", "Malwarebytes Inc", "Malwarebytes Inc.",
+        "KeePassXC Team", "Keeper Security Inc.", "Lenovo", "Lenovo (Beijing) Limited", "LG Electronics Inc.", "Logitech", "Logitech Inc", "LunarG, Inc.", "Malwarebytes Inc", "Malwarebytes Inc.",
         "McAfee, LLC", "Meta Platforms, Inc.", "MICRO-STAR INTERNATIONAL CO., LTD.", "Mojang AB", "Mozilla Corporation", "MOZILLA CORPORATION", "Mullvad VPN AB", "NCSOFT Corporation",
         "Nefarius Software Solutions e.U.", "Nexon Korea Corporation", "Nmap Software LLC", "Node.js Foundation", "Notepad++", "Notion Labs, Inc.", "NVIDIA Corporation",
         "NVIDIA Corporation-PE-Prod-Sha1", "OBS Project, LLC", "OpenAI, L.L.C.", "OpenJS Foundation", "Opera Norway AS", "Opera Software AS", "Oracle America, Inc.", "OWNCLOUD GMBH",

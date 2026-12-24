@@ -70,6 +70,11 @@ public static class ContainerReader
             return CabContainer.Open(stream, "");
         }
 
+        if (head.Length >= 2 && head[0] == 'M' && head[1] == 'Z')
+        {
+            return InnoContainer.Open(stream);
+        }
+
         if (CompoundFile.HasSignature(head))
         {
             var cfb = CompoundFile.Open(stream);
@@ -141,6 +146,56 @@ public static class ContainerReader
 
             yield return (label, got == text, got);
         }
+    }
+
+    /// <summary>Moteur d'une version connue d'Inno Setup, à l'octet près (images et textes de l'éditeur mis à part).</summary>
+    public static bool IsKnownInstallerEngine(Stream stream) => InnoContainer.IsKnownEngine(stream);
+
+    /// <summary>Outil du labo : tout ce qui est lu dans un installateur Inno Setup, sauf le contenu des fichiers. Null : ce n'en est pas un.</summary>
+    public static (string Version, string Loader, string Engine, bool Genuine, bool Complete, bool Closed, int Files, List<string> Failures, IReadOnlyList<ContainerCommand> Commands,
+        IReadOnlyList<ContainerCommand> AutoStarts, IReadOnlyList<string> Code, List<string> Names)? InnoCard(Stream stream)
+    {
+        if (Open(stream) is not InnoContainer box)
+        {
+            return null;
+        }
+
+        var failures = new List<string>();
+        var names = new List<string>();
+        foreach (var entry in box.Entries)
+        {
+            names.Add(entry.FullName);
+            try
+            {
+                entry.Read();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                failures.Add($"{entry.FullName} : {ex.Message}");
+            }
+        }
+
+        return (box.Version, box.LoaderCode, box.EngineCode, box.Genuine, box.Complete, box.Closed, box.FileCount, failures, box.Commands, box.AutoStarts, box.CodeTexts, names);
+    }
+
+    /// <summary>Essais automatiques : décompresse un échantillon LZMA ou LZMA2, propriétés en tête comme dans un installateur.</summary>
+    public static byte[] LzmaSample(byte[] sample, bool two, int length)
+    {
+        using var stream = new MemoryStream(sample, writable: false);
+        var reader = two ? Lzma.Two(buffer => stream.Read(buffer), length) : Lzma.One(buffer => stream.Read(buffer), length);
+        byte[] output = new byte[length];
+        for (int done = 0; done < length;)
+        {
+            int read = reader.Read(output.AsSpan(done));
+            if (read <= 0)
+            {
+                throw new EndOfStreamException();
+            }
+
+            done += read;
+        }
+
+        return output;
     }
 
     /// <summary>Outil du labo : flux bruts d'un fichier composé (.msi), noms décodés, pour comparer avec les outils de Windows.</summary>

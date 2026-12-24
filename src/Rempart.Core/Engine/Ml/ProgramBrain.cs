@@ -157,6 +157,30 @@ public sealed class ProgramBrain
         return new BrainVerdict(probability, raw, level, EmberExplainer.Explain(data, vector, contributions, max: 3));
     }
 
+    /// <summary>
+    /// Ce que disait le modèle d'avant (ses arbres sont les premiers du nouveau, ses paliers sont gardés à côté) : outil du labo, pour vérifier
+    /// qu'un virus manqué ne l'est pas à cause de la correction. Null : inconnu.
+    /// </summary>
+    public (string Version, double Probability, BrainLevel Level)? Earlier(ReadOnlyMemory<byte> data)
+    {
+        if (_model is null || _settings.Before is not { Trees: > 0 } before || data.Length < 97 || data.Length > _settings.MaxBytes)
+        {
+            return null;
+        }
+
+        try
+        {
+            float[] vector = EmberFeatures.Extract(data);
+            double p = _model.Sigmoid(_model.PredictRaw(vector, before.Trees));
+            return vector[2] == 0 ? null : (before.Version, p, p >= before.Certain ? BrainLevel.Certain : p >= before.Malicious ? BrainLevel.Malicious
+                : p >= before.Suspicious ? BrainLevel.Suspicious : p >= before.Notice ? BrainLevel.Notice : BrainLevel.Clean);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     public BrainLevel LevelOf(double probability) =>
         probability >= _settings.Certain.Probability ? BrainLevel.Certain
         : probability >= _settings.Malicious.Probability ? BrainLevel.Malicious
@@ -236,6 +260,24 @@ public sealed class BrainSettings
 
     /// <summary>Mesures du modèle (pour l'affichage et les notes de version) : texte libre.</summary>
     public Dictionary<string, string> Measures { get; set; } = new();
+
+    /// <summary>Le modèle d'avant, contenu dans celui-ci : nombre d'arbres et paliers.</summary>
+    public BrainBefore? Before { get; set; }
+}
+
+public sealed class BrainBefore
+{
+    public string Version { get; set; } = "";
+
+    public int Trees { get; set; }
+
+    public double Notice { get; set; } = 2;
+
+    public double Suspicious { get; set; } = 2;
+
+    public double Malicious { get; set; } = 2;
+
+    public double Certain { get; set; } = 2;
 }
 
 public sealed class BrainStep

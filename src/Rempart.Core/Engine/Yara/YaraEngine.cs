@@ -904,6 +904,14 @@ public sealed class YaraEngine
         return sources.Count == 0 ? Empty : Load(sources, log);
     }
 
+    /// <summary>
+    /// Règles publiques qui réagissent sur la bibliothèque standard d'un compilateur, présente dans des milliers de programmes honnêtes
+    /// (examen du 24/12 : « libstdc++-6.dll » de GCC, telle que distribuée, et tous les programmes qui la contiennent).
+    /// </summary>
+    private static readonly HashSet<string> SharedCode = new(StringComparer.Ordinal) { "MALPEDIA_Win_Bqtlock_Auto" };
+
+    private const int SharedCodeScore = 15;
+
     private static void Classify(YaraRule rule)
     {
         string n = rule.Name.ToUpperInvariant();
@@ -933,7 +941,9 @@ public sealed class YaraEngine
             };
         }
 
-        rule.Score = Math.Clamp(score, 1, 100);
+        // Règle fabriquée automatiquement qui reconnaît en fait une bibliothèque commune : gardée comme simple indice.
+        bool shared = SharedCode.Contains(rule.Name);
+        rule.Score = Math.Clamp(shared ? Math.Min(score, SharedCodeScore) : score, 1, 100);
         string description = rule.Meta.TryGetValue("description", out var d) ? d.Trim('"') : "";
         rule.Description = string.IsNullOrWhiteSpace(description)
             ? $"Règle YARA {rule.Name} ({rule.SourceFile})."

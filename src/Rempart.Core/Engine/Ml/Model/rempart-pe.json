@@ -1,26 +1,34 @@
 {
-  "version": "2026.12.23-v2",
+  "version": "2026.12.24-v3",
   "maxBytes": 104857600,
   "measures": {
-    "notice": "seuil 0.49638 ; fausses alertes EMBER2024 1 % ; détectés 98.2 % ; difficiles 72.1 % ; programmes sains du PC de réglage au-dessus 51/45843",
-    "suspicious": "seuil 0.96553 ; fausses alertes EMBER2024 0.1 % ; détectés 91.3 % ; difficiles 47.6 % ; programmes sains du PC de réglage au-dessus 3/45843",
-    "malicious": "seuil 0.99753 (relevé au-dessus du programme sain du PC de réglage le mieux noté, marge 0.47 en score brut) ; fausses alertes EMBER2024 0.0044 % ; détectés 78.0 % ; difficiles 32.6 % ; programmes sains du PC de réglage au-dessus 0/45843",
-    "certain": "seuil 0.99977 ; sains EMBER2024 au-dessus 0/134967 ; détectés 58.6 % ; difficiles 17.4 % ; marge sur le programme sain du PC de réglage le mieux noté 2.84 (score brut)"
+    "notice": "seuil 0.53093 ; détectés 98.3 % (avant 98.2) ; difficiles 72.1 % (avant 72.1) ; sains EMBER2024 au-dessus 1554/134967 (avant 1349) ; programmes sains du PC de réglage au-dessus 45/45843 (avant 51)",
+    "suspicious": "seuil 0.97766 ; détectés 91.3 % (avant 91.3) ; difficiles 49.1 % (avant 47.6) ; sains EMBER2024 au-dessus 119/134967 (avant 134) ; programmes sains du PC de réglage au-dessus 2/45843 (avant 3)",
+    "malicious": "seuil 0.99857 ; détectés 78.2 % (avant 78.0) ; difficiles 34.5 % (avant 32.6) ; sains EMBER2024 au-dessus 10/134967 (avant 6) ; programmes sains du PC de réglage au-dessus 0/45843 (avant 0)",
+    "certain": "seuil 0.99988 ; détectés 58.9 % (avant 58.6) ; difficiles 17.8 % (avant 17.4) ; sains EMBER2024 au-dessus 0/134967 (avant 1) ; programmes sains du PC de réglage au-dessus 0/45843 (avant 0)"
   },
   "notice": {
-    "probability": 0.49637876150745275,
+    "probability": 0.5309260470617294,
     "score": 15
   },
   "suspicious": {
-    "probability": 0.9655290540005247,
+    "probability": 0.977657302697108,
     "score": 50
   },
   "malicious": {
-    "probability": 0.9975273768433653,
+    "probability": 0.9985667740211308,
     "score": 80
   },
   "certain": {
-    "probability": 0.9997672817074217,
+    "probability": 0.9998778771687526,
     "score": 80
+  },
+  "before": {
+    "version": "2026.12.23-v2",
+    "trees": 1200,
+    "notice": 0.49637876150745275,
+    "suspicious": 0.9655290540005247,
+    "malicious": 0.9975273768433653,
+    "certain": 0.9997672817074217
   }
 }

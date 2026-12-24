@@ -205,6 +205,9 @@ public static partial class CommandLineAnalyzer
 
     public static bool IsScriptHostOrLolBin(string imagePath) => ShellLike.Contains(Path.GetFileName(imagePath));
 
+    [GeneratedRegex(@"\b(?:powershell|pwsh)(?:\.exe)?""?\s+\S", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex InnerPowerShell();
+
     public static CommandLineAnalysis Analyze(RuleEngine rules, string imagePath, string? commandLine, string? parentImagePath, bool running = false)
     {
         var analysis = new CommandLineAnalysis();
@@ -235,6 +238,22 @@ public static partial class CommandLineAnalyzer
             }
         }
 
+        void JudgeTransfer(string line)
+        {
+            if (ScriptTransfer.Analyze(ExtractEncodedCommand(line) ?? line) is { } transfer)
+            {
+                Add("TOOL." + transfer.Id, transfer.ThreatName, transfer.Category, transfer.Score, transfer.Description);
+                analysis.TransferDestination ??= transfer.Destination;
+            }
+        }
+
+        // « cmd /c powershell … » : ce que l'invite de commandes fait lancer est jugé comme un lancement direct (installateur, raccourci,
+        // démarrage automatique : le deuxième programme n'existe pas encore).
+        if (image.Equals("cmd.exe", StringComparison.OrdinalIgnoreCase) && InnerPowerShell().Match(cmd) is { Success: true } innerShell)
+        {
+            JudgeTransfer(cmd[innerShell.Index..]);
+        }
+
         // Outils légitimes : ce qu'ils font d'après leurs arguments (détournement = refus, simple transfert = trace).
         foreach (var hit in ToolAbuse.Analyze(imagePath ?? "", cmd, parentImagePath, running: running))
         {
@@ -244,11 +263,7 @@ public static partial class CommandLineAnalyzer
 
         if (image.Equals("powershell.exe", StringComparison.OrdinalIgnoreCase) || image.Equals("pwsh.exe", StringComparison.OrdinalIgnoreCase))
         {
-            if (ScriptTransfer.Analyze(ExtractEncodedCommand(cmd) ?? cmd) is { } transfer)
-            {
-                Add("TOOL." + transfer.Id, transfer.ThreatName, transfer.Category, transfer.Score, transfer.Description);
-                analysis.TransferDestination ??= transfer.Destination;
-            }
+            JudgeTransfer(cmd);
 
             // Script écrit dans la commande (« & {…} », -Command) : les guillemets y sont échappés (\"…\"), ce qui masque des
             // motifs aux règles. Le texte rétabli est jugé à son tour (sans compter deux fois une même règle).

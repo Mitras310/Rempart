@@ -114,6 +114,13 @@ public static partial class ScriptTransfer
                 // Programme ou script téléchargé puis lancé dans la foulée : la décision revient à l'utilisateur (pause), comme
                 // pour un programme lancé juste après avoir été téléchargé par un script. Sans fenêtre et effacé ensuite, il
                 // pèse plus lourd : c'est la façon de faire d'un chargeur qui ne veut ni être vu ni laisser de trace.
+                if (exec && ran && !fromFile && !cmdlet && Scripts.ScriptTells.OnlyFromMicrosoft(t) && RunsOnly(t, destination!))
+                {
+                    // Composant de Microsoft (WebView2, Visual C++, .NET) qu'un installateur honnête ajoute s'il manque.
+                    return new ToolHit("Script.DownloadRun", ThreatCategory.Downloader, 20,
+                        $"Télécharge un composant sur le site de Microsoft ({Short(destination!)}) puis l'installe.", destination);
+                }
+
                 if (exec && ran && !fromFile && !cmdlet)
                 {
                     bool hidden = HiddenWindow().IsMatch(t);
@@ -197,6 +204,14 @@ public static partial class ScriptTransfer
     }
 
     /// <summary>Le fichier téléchargé est-il effacé plus loin dans la même commande (Remove-Item, del…) ?</summary>
+    private static bool RunsOnly(string text, string destination)
+    {
+        string name = Path.GetFileName(destination.Replace('/', '\\'));
+        var runs = RunsSomething().Matches(text);
+        return name.Length > 4 && runs.Count == 1 && text.IndexOf(name, runs[0].Index, StringComparison.OrdinalIgnoreCase) is >= 0 and var at &&
+               at - runs[0].Index < 200 && !text.AsSpan(runs[0].Index, at - runs[0].Index).ContainsAny(';', '|', '\n');
+    }
+
     private static bool Erases(string text, string destination)
     {
         string name;
