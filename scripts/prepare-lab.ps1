@@ -236,7 +236,26 @@ if (-not (Test-Path $exe)) { Write-Host 'Rempart n est pas installe dans cette V
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 & $exe --firewall-check | Tee-Object -Variable lines
 $code = $LASTEXITCODE
-@($lines) + "" + "Code de sortie : $code" + "" + "===== Gestionnaire des taches =====" | Set-Content $out -Encoding UTF8
+@($lines) + "" + "Code de sortie : $code" | Set-Content $out -Encoding UTF8
+
+# La notification elle-meme, avec le Rempart installe : une adresse de sa liste noire est demandee une fois, sur un port sans
+# interet (9). Seulement si l essai ci-dessus prouve que le blocage marche : rien ne quitte alors la VM.
+$list = 'C:\ProgramData\Rempart\Signatures\ip-blocklist.txt', 'C:\Program Files\Rempart\Signatures\ip-blocklist.txt' | Where-Object { Test-Path $_ } | Select-Object -First 1
+$ip = if ($list) { Get-Content $list | ForEach-Object { ($_ -split '[#;\s]')[0] } | Where-Object { $_ -match '^\d{1,3}(\.\d{1,3}){3}$' } | Select-Object -First 1 }
+$proof = 'PAS FAIT : ' + $(if ($code -ne 0) { 'l essai du pare-feu a echoue' } else { 'liste noire introuvable' })
+if ($code -eq 0 -and $ip) {
+    Write-Host ""
+    Write-Host 'Regarde en bas a droite de l ecran : une notification rouge doit apparaitre.' -ForegroundColor Yellow
+    $null = Test-NetConnection -ComputerName $ip -Port 9 -InformationLevel Quiet -WarningAction SilentlyContinue
+    $proof = 'NON : refus absent de l activite de Rempart'
+    $log = "C:\ProgramData\Rempart\Logs\activity-$(Get-Date -Format yyyyMMdd).jsonl"
+    for ($i = 0; $i -lt 20; $i++) {
+        if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch $ip -Quiet)) { $proof = 'OUI : refus note dans l activite de Rempart'; break }
+        Start-Sleep -Seconds 1
+    }
+}
+Write-Host "Adresse dangereuse, Rempart installe : $proof"
+"", "Adresse dangereuse, Rempart installe : $proof", "", "===== Gestionnaire des taches =====" | Add-Content $out -Encoding UTF8
 Write-Host ""
 Write-Host "Mesures du gestionnaire des taches (10 secondes)..." -ForegroundColor Cyan
 & $exe --monitor-check | Add-Content $out -Encoding UTF8

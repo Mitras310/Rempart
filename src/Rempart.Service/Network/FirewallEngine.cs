@@ -94,6 +94,9 @@ public sealed class FirewallEngine : IDisposable
 
     internal NetworkMonitor Monitor => _monitor;
 
+    /// <summary>Filtres de Rempart posés hors de cette page (adresses dangereuses, programmes coupés) : leurs refus sont notés et annoncés.</summary>
+    internal Func<ulong, PlannedFilter?>? Companion { set => _wfp.Companion = value; }
+
     public FirewallConfig Config => _config;
 
     // ------------------------------------------------------------------ Démarrage
@@ -719,9 +722,21 @@ public sealed class FirewallEngine : IDisposable
 
         _noticed[key] = now;
         bool tool = filter.Source == FilterSource.Protection;
-        Publish(tool ? Severity.Medium : Severity.Low,
+        bool threat = ThreatNotice.IsThreat(filter);
+        Publish(threat ? Severity.High : tool ? Severity.Medium : Severity.Low,
             $"Connexion refusée : {entry.Name} {(drop.Incoming ? "←" : "→")} {entry.RemoteAddress}:{entry.RemotePort}",
             $"{entry.Protocol} — {filter.Reason}.", path, ActionTaken.NetworkBlocked);
+        if (threat && _config.NotifyThreats)
+        {
+            var trust = known?.Trust ?? TrustLevel.Unknown;
+            if (ThreatNotice.For(filter, drop.Incoming, path, entry.RemoteAddress, drop.Incoming ? 0 : entry.RemotePort, trust) is { } notice)
+            {
+                Warn(notice, key, ThreatNotice.Quiet(trust));
+            }
+
+            return;
+        }
+
         if (_config.NotifyBlocked || tool && known is { } k && ProcessTracker.IsAbusable(k.Path))
         {
             _engine.SendFirewallNotice(new FirewallNotice
@@ -730,6 +745,20 @@ public sealed class FirewallEngine : IDisposable
                 Path = path, Blocked = true
             });
         }
+    }
+
+    /// <summary>Prévient l'utilisateur d'une menace, une seule fois par sujet pendant <paramref name="quiet"/>.</summary>
+    internal void Warn(FirewallNotice notice, string subject, TimeSpan quiet)
+    {
+        string key = "menace|" + subject;
+        var now = DateTime.UtcNow;
+        if (!_config.NotifyThreats || _noticed.TryGetValue(key, out var last) && now - last < quiet)
+        {
+            return;
+        }
+
+        _noticed[key] = now;
+        _engine.SendFirewallNotice(notice);
     }
 
     private void Ask(WfpDrop drop, KnownProgram known)
@@ -988,6 +1017,7 @@ public sealed class FirewallEngine : IDisposable
         Publish(Severity.High, $"Balayage de ports bloqué : {ip}",
             $"{ip} a frappé à {distinct} ports différents de ce PC en moins d'une minute : c'est le début habituel d'une intrusion. Adresse bloquée pendant une heure.",
             null, ActionTaken.NetworkBlocked);
+        Warn(ThreatNotice.Scan(ip, distinct), "balayage", TimeSpan.FromHours(1));
         RequestRebuild();
     }
 

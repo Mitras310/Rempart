@@ -30,9 +30,24 @@ public sealed class NetworkShield : ShieldBase
 
     public NetworkShield(ProtectionEngine engine) : base(engine)
     {
-        Firewall = new FirewallEngine(engine, Log);
+        Firewall = new FirewallEngine(engine, Log) { Companion = Explain };
         Firewall.NewFlow += OnFlow;
         Guardian = new NetworkGuardian(engine, Log);
+    }
+
+    /// <summary>Refus venu d'un filtre de ce bouclier : dit au journal du pare-feu ce qui a été bloqué, et si c'est une menace ou votre choix.</summary>
+    private PlannedFilter? Explain(ulong filterId)
+    {
+        if (_firewall.Find(filterId) is not { } target)
+        {
+            return null;
+        }
+
+        bool yours = target.Program
+            ? !_temporaryBlocks.ContainsKey(target.Name) && Engine.Settings.BlockedApps.Contains(target.Name, StringComparer.OrdinalIgnoreCase)
+            : !_fileBlocklist.Contains(target.Name) && !_immuneIps.Contains(target.Name, StringComparer.OrdinalIgnoreCase) &&
+              Engine.Settings.BlockedIps.Any(i => IPAddress.TryParse(i.Trim(), out var ip) && ip.ToString() == target.Name);
+        return ThreatNotice.Describe(target.Program, target.Outgoing, yours);
     }
 
     /// <summary>Cerveau 9 : ce que les programmes inconnus font du réseau.</summary>
@@ -495,6 +510,10 @@ public sealed class NetworkShield : ShieldBase
                 Path = rec.ImagePath,
                 ShieldId = Id
             });
+            if (!_firewall.IsAvailable)
+            {
+                Firewall.Warn(ThreatNotice.Passing(rec.ImagePath, info.RemoteAddress), "passage|" + rec.ImagePath, TimeSpan.FromHours(1));
+            }
         }
 
         if (RemoteControlPorts.Contains(info.RemotePort) && !Engine.Processes.IsProven(rec) &&

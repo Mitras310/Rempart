@@ -491,6 +491,7 @@ internal sealed class NetworkGuardian : IDisposable
                     ShieldId = ShieldIds.Network,
                     Action = ActionTaken.Logged
                 });
+                _engine.Network.Firewall.Warn(ThreatNotice.Observed(process.ImagePath), "gardien|" + process.ImagePath, TimeSpan.FromHours(24));
             }
 
             return;

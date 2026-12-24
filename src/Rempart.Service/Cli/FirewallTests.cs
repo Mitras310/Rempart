@@ -130,12 +130,60 @@ internal static class FirewallTests
     }
 
     /// <summary>Logique du gardien et de la riposte (sans droits).</summary>
+    /// <summary>Ce qui mérite une notification (une menace), et ce qui doit rester dans le journal (un réglage).</summary>
+    private static void RunNotices(Action<string, bool, string> truth)
+    {
+        const string remote = "203.0.113.66";
+        FirewallNotice? Say(PlannedFilter filter, TrustLevel trust = TrustLevel.Unsigned) => ThreatNotice.For(filter, !filter.Outgoing, App, remote, 443, trust);
+        PlannedFilter Outside(bool program, bool yours, bool outgoing = true) => ThreatNotice.Describe(program, outgoing, yours);
+        void Told(string name, FirewallNotice? notice, string expected) =>
+            truth($"Pare-feu : prévenir, {name}", notice is { Threat: true, Blocked: true } n && (n.Title + n.Text + n.Detail).Contains(expected) && n.Target.Length > 0,
+                notice is null ? "rien n'est annoncé" : $"{notice.Title} : {notice.Text}");
+        void Silent(string name, FirewallNotice? notice) => truth($"Pare-feu : ne pas déranger, {name}", notice is null, notice?.Title ?? "journal seulement");
+
+        Told("adresse connue pour servir à des virus", Say(Outside(program: false, yours: false)), remote + ":443");
+        Told("la même, en entrée", Say(Outside(program: false, yours: false, outgoing: false)), "entrer sur ce PC");
+        Told("un navigateur n'est pas accusé", Say(Outside(program: false, yours: false), TrustLevel.Signed), "un site, une publicité");
+        Told("programme privé d'Internet par Rempart", Say(Outside(program: true, yours: false)), "coupé le réseau");
+        Told("balayage de ports", ThreatNotice.Scan(remote, 24), "24 portes");
+        Silent("adresse bloquée par l'utilisateur", Say(Outside(program: false, yours: true)));
+        Silent("programme bloqué par l'utilisateur", Say(Outside(program: true, yours: true)));
+        Silent("entrée chez un programme déjà coupé", Say(Outside(program: true, yours: false, outgoing: false)));
+        truth("Pare-feu : prévenir, une connexion non bloquée n'est jamais dite bloquée",
+            ThreatNotice.Passing(App, remote) is { Threat: true, Blocked: false } && ThreatNotice.Observed(App) is { Threat: true, Blocked: false }, "annoncées comme non bloquées");
+
+        // Les vrais filtres du planificateur : canal de virus = annoncé, porte fermée ou mode choisi = journal.
+        FirewallNotice? Planned(FirewallConfig config, int port, string program = App)
+        {
+            var filter = FirewallPlanner.Evaluate(FirewallPlanner.Build(config, new PlanContext()), new PacketProbe(true, program, Tcp, remote, 50000, port));
+            return filter is { Action: NetAction.Block } ? ThreatNotice.For(filter, false, program, remote, port, TrustLevel.Unsigned) : null;
+        }
+
+        var all = new FirewallConfig { Protections = FirewallCatalog.Protections.Select(p => p.Id).ToList() };
+        Told("minage de cryptomonnaie", Planned(new FirewallConfig { Protections = { "mining" } }, MiningPort()), "cryptomonnaie");
+        Silent("partage de fichiers vers Internet", Planned(all, 445));
+        Silent("mode Hors ligne", Planned(new FirewallConfig { Mode = FirewallMode.Offline }, 443));
+
+        var old = System.Text.Json.JsonSerializer.Deserialize<FirewallConfig>("{}", Rempart.Core.Ipc.IpcProtocol.Json)!;
+        truth("Pare-feu : prévenir, allumé aussi après une mise à jour", old.NotifyThreats && !old.NotifyBlocked, "réglage absent du fichier = allumé");
+        truth("Pare-feu : prévenir, pas de rafale", ThreatNotice.Quiet(TrustLevel.Unsigned) >= TimeSpan.FromHours(1) && ThreatNotice.Quiet(TrustLevel.Signed) >= TimeSpan.FromHours(24),
+            "1 h par programme, 24 h s'il est signé");
+
+        static int MiningPort()
+        {
+            var rule = FirewallCatalog.Protections.First(p => p.Id == "mining").Rules.First(r => r.RemotePorts.Length > 0);
+            return NetPorts.Parse(rule.RemotePorts)[0].Low;
+        }
+    }
+
     public static void RunGuards(Action<string, bool, string> truth)
     {
         string defender = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\Windows Defender\Platform\4.18.1\MsMpEng.exe");
         truth("Pare-feu : gardien, antivirus de Windows protégé", SecurityTraffic.IsProtected(defender), "protégé");
         truth("Pare-feu : gardien, faux antivirus dans Téléchargements ignoré", !SecurityTraffic.IsProtected(@"C:\Users\x\Downloads\MsMpEng.exe"), "ignoré");
         truth("Pare-feu : gardien, programme ordinaire ignoré", !SecurityTraffic.IsProtected(@"C:\Program Files\App\app.exe"), "ignoré");
+
+        RunNotices(truth);
 
         var detector = new ScanDetector();
         var now = new DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc);
@@ -380,6 +428,8 @@ internal static class FirewallTests
                 Info($"· {Path.GetFileName(d.App)} → {d.Remote}:{d.RemotePort} (journal de sécurité, filtre {d.FilterId})");
             }
 
+            CheckDangerousAddress(session, gateway, Try, drops, startedUtc, Step);
+
             session.Dispose();
             Step("Session fermée : tout est rendu", Try() != SocketError.AccessDenied);
         }
@@ -399,6 +449,53 @@ internal static class FirewallTests
         Console.WriteLine();
         Console.WriteLine(failures == 0 ? "Pare-feu vérifié : tout fonctionne." : $"{failures} échec(s).");
         return failures > 0 ? 1 : 0;
+    }
+
+    /// <summary>
+    /// Adresse dangereuse : bloquée par une AUTRE session de Rempart que celle de la page « Pare-feu ». Le refus doit quand même
+    /// arriver jusqu'au journal, reconnu comme une menace (jusqu'au 24/12/2026, il n'était noté nulle part). La box joue le rôle
+    /// de l'adresse dangereuse, pendant une seconde.
+    /// </summary>
+    private static void CheckDangerousAddress(WfpSession session, IPAddress gateway, Func<SocketError> attempt, List<string> drops, DateTime sinceUtc, Action<string, bool, string> step)
+    {
+        const string name = "Adresse dangereuse : bloquée, notée et annoncée";
+        using var threats = new WfpFirewall();
+        try
+        {
+            if (!threats.Start())
+            {
+                step(name, false, threats.Status);
+                return;
+            }
+
+            session.Companion = id => threats.Find(id) is { } t ? ThreatNotice.Describe(t.Program, t.Outgoing, yours: false) : null;
+            string reason = ThreatNotice.Describe(program: false, outgoing: true, yours: false).Reason;
+            threats.BlockIp(gateway.ToString());
+            Thread.Sleep(200);
+            bool refused = attempt() == SocketError.AccessDenied;
+            int seen = 0, logged = 0;
+            for (int wait = 0; wait < 10 && seen + logged == 0; wait++)
+            {
+                Thread.Sleep(500);
+                lock (drops)
+                {
+                    seen = drops.Count(d => d.Contains(reason, StringComparison.Ordinal));
+                }
+
+                logged = SecurityLogDrops.Read(sinceUtc).Count(d => threats.Find(d.FilterId) is not null);
+            }
+
+            step(name, refused && seen + logged > 0, $"{(refused ? "refusée" : "passe")}, {seen} signalement(s) par le moteur, {logged} dans le journal de sécurité");
+            threats.UnblockIp(gateway.ToString());
+        }
+        catch (Exception ex)
+        {
+            step(name, false, ex.Message);
+        }
+        finally
+        {
+            session.Companion = null;
+        }
     }
 
     /// <summary>

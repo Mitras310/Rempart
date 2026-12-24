@@ -429,7 +429,8 @@ internal sealed class WfpSession : IDisposable
 
             // FWPM_NET_EVENT_CLASSIFY_DROP1 : filterId à 0, msFwpDirection à 24, isLoopback à 28.
             ulong filterId = unchecked((ulong)Marshal.ReadInt64(detail, 0));
-            bool ours = Volatile.Read(ref _filters).TryGetValue(filterId, out var filter);
+            var filter = FindFilter(filterId);
+            bool ours = filter is not null;
             bool incoming = ours ? !filter!.Outgoing : unchecked((uint)Marshal.ReadInt32(detail, 24)) == MS_FWP_DIRECTION_IN;
             if (!ours && (!incoming || ForeignDrop is null || Marshal.ReadInt32(detail, 28) != 0))
             {
@@ -629,7 +630,13 @@ internal sealed class WfpSession : IDisposable
     }
 
     /// <summary>Filtre de Rempart portant cet identifiant (refus lu dans le journal de sécurité).</summary>
-    public PlannedFilter? FindFilter(ulong id) => Volatile.Read(ref _filters).GetValueOrDefault(id);
+    public PlannedFilter? FindFilter(ulong id) => Volatile.Read(ref _filters).GetValueOrDefault(id) ?? Companion?.Invoke(id);
+
+    /// <summary>
+    /// Filtres de Rempart posés par une autre session (adresses dangereuses, programmes coupés) : leurs refus passaient pour ceux
+    /// d'un autre pare-feu et n'étaient notés nulle part. Appelé depuis un thread de Windows : rester bref.
+    /// </summary>
+    public Func<ulong, PlannedFilter?>? Companion { get; set; }
 
     /// <summary>Dernier refus signalé par les événements du moteur : s'ils se taisent, le service lit le journal de sécurité.</summary>
     public DateTime LastEngineDropUtc { get; private set; }

@@ -199,6 +199,7 @@ public sealed class FirewallViewModel : ObservableObject
     public bool AskIncoming { get => _config.AskIncoming; set => Toggle(c => c.AskIncoming = value); }
     public bool BlockIncomingInternet { get => _config.BlockIncomingInternet; set => Toggle(c => c.BlockIncomingInternet = value); }
     public bool BlockIncomingLan { get => _config.BlockIncomingLan; set => Toggle(c => c.BlockIncomingLan = value); }
+    public bool NotifyThreats { get => _config.NotifyThreats; set => Toggle(c => c.NotifyThreats = value); }
     public bool NotifyBlocked { get => _config.NotifyBlocked; set => Toggle(c => c.NotifyBlocked = value); }
     public bool NotifyNewApps { get => _config.NotifyNewApps; set => Toggle(c => c.NotifyNewApps = value); }
     public bool DetailedJournal { get => _config.DetailedJournal; set => Toggle(c => c.DetailedJournal = value); }
@@ -880,13 +881,15 @@ public sealed class FirewallViewModel : ObservableObject
         {
             var first = (BlockedConnection)items[0];
             var actions = new List<TableAction>();
-            if (first.Path.Length > 0)
+            // Une menace (adresse dangereuse, programme coupé) est bloquée à part : une règle « Autoriser » n'y changerait rien, on ne la propose pas.
+            bool threat = first.RuleId.StartsWith("menace:", StringComparison.Ordinal);
+            if (first.Path.Length > 0 && !threat)
             {
                 actions.Add(new TableAction { Text = $"Autoriser {first.Name}", Glyph = "", Run = () => SetPolicyAsync(new[] { first.Path }, AppNetPolicy.Allow) });
                 actions.Add(new TableAction { Text = $"Réseau de {first.Name}", Glyph = "", Children = PolicyActions(new[] { first.Path }) });
             }
 
-            if (first.RemoteAddress.Length > 0)
+            if (first.RemoteAddress.Length > 0 && !threat)
             {
                 actions.Add(new TableAction { Text = $"Autoriser seulement vers {first.RemoteAddress}", Glyph = "", Tip = "Crée une exception placée avant les autres règles.", Run = () => AllowAddressAsync(first) });
             }
@@ -1243,6 +1246,7 @@ public sealed class FirewallViewModel : ObservableObject
         to.AskIncoming = from.AskIncoming;
         to.BlockIncomingInternet = from.BlockIncomingInternet;
         to.BlockIncomingLan = from.BlockIncomingLan;
+        to.NotifyThreats = from.NotifyThreats;
         to.NotifyBlocked = from.NotifyBlocked;
         to.NotifyNewApps = from.NotifyNewApps;
         to.DetailedJournal = from.DetailedJournal;

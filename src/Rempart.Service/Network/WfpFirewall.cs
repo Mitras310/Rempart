@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using static Rempart.Service.Native.WfpNative;
@@ -17,9 +18,33 @@ public sealed class WfpFirewall : IDisposable
     private readonly object _lock = new();
     private readonly Dictionary<string, List<ulong>> _appFilters = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<ulong>> _ipFilters = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>À quoi sert chaque filtre posé : quand Windows signale un refus, il n'en donne que le numéro.</summary>
+    private readonly ConcurrentDictionary<ulong, BlockedTarget> _targets = new();
     private IntPtr _engine;
 
     public bool IsAvailable => _engine != IntPtr.Zero;
+
+    /// <summary>Filtre portant ce numéro, ou null s'il n'est pas à nous (appelé à chaque refus de Windows : sans verrou).</summary>
+    internal BlockedTarget? Find(ulong id) => _targets.TryGetValue(id, out var target) ? target : null;
+
+    /// <summary>Les filtres sont posés dans l'ordre : programme = 2 sortants puis 2 entrants, adresse = 1 sortant puis 1 entrant.</summary>
+    private void Remember(List<ulong> ids, string name, bool program)
+    {
+        for (int i = 0; i < ids.Count; i++)
+        {
+            _targets[ids[i]] = new BlockedTarget(name, program, Outgoing: i < ids.Count / 2);
+        }
+    }
+
+    private void Remove(List<ulong> ids)
+    {
+        foreach (ulong id in ids)
+        {
+            FwpmFilterDeleteById0(_engine, id);
+            _targets.TryRemove(id, out _);
+        }
+    }
 
     public string Status { get; private set; } = "Non démarré";
 
@@ -170,6 +195,7 @@ public sealed class WfpFirewall : IDisposable
             }
 
             _appFilters[path] = ids;
+            Remember(ids, path, program: true);
         }
     }
 
@@ -182,10 +208,7 @@ public sealed class WfpFirewall : IDisposable
                 return false;
             }
 
-            foreach (ulong id in ids)
-            {
-                FwpmFilterDeleteById0(_engine, id);
-            }
+            Remove(ids);
 
             return true;
         }
@@ -259,6 +282,7 @@ public sealed class WfpFirewall : IDisposable
             }
 
             _ipFilters[key] = ids;
+            Remember(ids, key, program: false);
         }
     }
 
@@ -272,10 +296,7 @@ public sealed class WfpFirewall : IDisposable
                 return false;
             }
 
-            foreach (ulong id in ids)
-            {
-                FwpmFilterDeleteById0(_engine, id);
-            }
+            Remove(ids);
 
             return true;
         }
@@ -339,7 +360,11 @@ public sealed class WfpFirewall : IDisposable
 
             _appFilters.Clear();
             _ipFilters.Clear();
+            _targets.Clear();
             Status = "Arrêté";
         }
     }
 }
+
+/// <summary>Ce que vise un filtre de <see cref="WfpFirewall"/> : un programme (son chemin) ou une adresse.</summary>
+internal readonly record struct BlockedTarget(string Name, bool Program, bool Outgoing);

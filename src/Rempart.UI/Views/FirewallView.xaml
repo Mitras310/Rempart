@@ -336,34 +336,41 @@
                                 </StackPanel>
                             </DockPanel>
                             <DockPanel Margin="0,8,24,8">
+                                <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyThreats, Mode=TwoWay}" VerticalAlignment="Center" />
+                                <StackPanel>
+                                    <TextBlock Text="Prévenir quand une menace est bloquée" FontWeight="SemiBold" />
+                                    <TextBlock Text="Adresse dangereuse, programme privé d'Internet, balayage de ports : une notification, sans vous noyer." Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,8">
                                 <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyNewApps, Mode=TwoWay}" VerticalAlignment="Center" />
                                 <StackPanel>
                                     <TextBlock Text="Signaler un nouveau programme sur le réseau" FontWeight="SemiBold" />
                                     <TextBlock Text="Une notification la première fois qu'un programme se connecte." Style="{StaticResource Caption}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </DockPanel>
-                            <DockPanel Margin="0,8,0,8">
+                            <DockPanel Margin="0,8,24,8">
                                 <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyBlocked, Mode=TwoWay}" VerticalAlignment="Center" />
                                 <StackPanel>
                                     <TextBlock Text="Signaler les connexions refusées" FontWeight="SemiBold" />
                                     <TextBlock Text="Au plus une notification par programme et par heure." Style="{StaticResource Caption}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </DockPanel>
-                            <DockPanel Margin="0,8,24,8">
+                            <DockPanel Margin="0,8,0,8">
                                 <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AutoBlockScanners, Mode=TwoWay}" VerticalAlignment="Center" />
                                 <StackPanel>
                                     <TextBlock Text="Bloquer les balayages de ports" FontWeight="SemiBold" />
                                     <TextBlock Text="Une adresse qui frappe à de nombreux ports en moins d'une minute est bloquée une heure." Style="{StaticResource Caption}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </DockPanel>
-                            <DockPanel Margin="0,8,0,8">
+                            <DockPanel Margin="0,8,24,8">
                                 <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding GuardSecurity, Mode=TwoWay}" VerticalAlignment="Center" />
                                 <StackPanel>
                                     <TextBlock Text="Protection anti-sabotage" FontWeight="SemiBold" />
                                     <TextBlock Text="Retire les règles qui coupent Internet à Rempart ou à l'antivirus de Windows." Style="{StaticResource Caption}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </DockPanel>
-                            <DockPanel Margin="0,8,24,8">
+                            <DockPanel Margin="0,8,0,8">
                                 <ToggleButton DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding DetailedJournal, Mode=TwoWay}" VerticalAlignment="Center" />
                                 <StackPanel>
                                     <TextBlock Text="Journal détaillé" FontWeight="SemiBold" />

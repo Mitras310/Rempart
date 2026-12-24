@@ -178,7 +178,13 @@ public sealed class FirewallConfig
     /// <summary>Refuser toute connexion entrante venant du réseau local.</summary>
     public bool BlockIncomingLan { get; set; }
 
-    /// <summary>Notification quand une connexion est bloquée (au plus une par programme et par heure).</summary>
+    /// <summary>
+    /// Notification quand le pare-feu arrête une menace : adresse connue pour servir à des virus, programme privé d'Internet par
+    /// Rempart, canal de virus, balayage de ports. Au plus une par programme et par heure (par jour s'il est signé).
+    /// </summary>
+    public bool NotifyThreats { get; set; } = true;
+
+    /// <summary>Notification quand une connexion est bloquée, quelle que soit la raison (au plus une par programme et par heure).</summary>
     public bool NotifyBlocked { get; set; }
 
     /// <summary>Notification quand un programme inconnu se connecte pour la première fois (mode Normal).</summary>
@@ -420,6 +426,15 @@ public sealed class FirewallNotice
     public string Text { get; set; } = "";
     public string Path { get; set; } = "";
     public bool Blocked { get; set; }
+
+    /// <summary>Menace (et non simple refus) : la notification est rouge si elle est bloquée, orange si elle ne l'est pas.</summary>
+    public bool Threat { get; set; }
+
+    /// <summary>Qui est en cause : programme ou adresse (vide : le nom du fichier).</summary>
+    public string Target { get; set; } = "";
+
+    /// <summary>Explication en une phrase (vide : l'emplacement du programme).</summary>
+    public string Detail { get; set; } = "";
 }
 
 /// <summary>Réponse à une demande. <c>Policy</c> : droits donnés ; <c>Minutes</c> : 0 = pour toujours ; <c>RemoteOnly</c> : cette adresse seulement.</summary>
@@ -664,6 +679,9 @@ public static class FirewallCatalog
 
     private static string[] Office(params string[] names) =>
         names.SelectMany(n => new[] { $@"%ProgramFiles%\Microsoft Office\root\Office16\{n}", $@"%ProgramFiles(x86)%\Microsoft Office\root\Office16\{n}" }).ToArray();
+
+    /// <summary>Protection qui ferme un canal de virus (prise de contrôle, minage, Tor…) : un refus y est une menace, pas un réglage.</summary>
+    public static bool IsThreatChannel(string id) => Protections.Any(p => p.Id == id && p.Group == GroupThreats);
 
     private static string[] DefaultProtections => Protections.Where(p => p.DefaultOn).Select(p => p.Id).ToArray();
 

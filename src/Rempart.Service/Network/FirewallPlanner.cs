@@ -17,7 +17,10 @@ internal enum FilterSource
     Essential,
     AutoAllowed,
     Incoming,
-    Default
+    Default,
+
+    /// <summary>Hors de la page « Pare-feu » : adresse dangereuse connue ou programme que Rempart a privé d'Internet.</summary>
+    Threat
 }
 
 /// <summary>Un filtre à poser dans Windows : une couche (sens + version d'IP), des conditions, une décision.</summary>

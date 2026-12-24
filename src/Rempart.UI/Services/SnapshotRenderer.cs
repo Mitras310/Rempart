@@ -305,6 +305,12 @@ public static class SnapshotRenderer
         if (Wanted("firewall"))
         {
             vm.CurrentPageKey = "firewall";
+            vm.Firewall.Tab = "overview";
+            Pump();
+            ScrollTo(window, fe => fe is System.Windows.Controls.Primitives.ToggleButton toggle &&
+                                   System.Windows.Data.BindingOperations.GetBinding(toggle, System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.Path?.Path == "NotifyThreats");
+            Pump();
+            Render(window, Path.Combine(directory, "firewall-options.png"));
             foreach (string tab in new[] { "apps", "protections", "rules", "connections", "journal", "lists", "sites", "usage", "test" })
             {
                 vm.Firewall.Tab = tab;
@@ -356,6 +362,12 @@ public static class SnapshotRenderer
                 "Rempart s'en occupe : tout est arrêté", Loc.F("Dernière : {0} — {1}", "powershell.exe", Loc.T("Vol de mots de passe")), 0, "threats")),
             ("notification-veille.png", new DesktopNotice(NoticeKind.Info, "Toujours en veille", "Rempart vous protège en arrière-plan",
                 Detail: "Double-cliquez sur l'icône près de l'horloge pour rouvrir Rempart.")),
+            ("notification-parefeu-menace.png", new DesktopNotice(NoticeKind.Blocked, "Connexion dangereuse bloquée", "convertisseur.exe", null,
+                "Il a voulu joindre 203.0.113.66:443, une adresse connue pour servir à des virus. Rien n'est passé.",
+                "Ce programme n'est pas signé : si vous ne le connaissez pas, analysez-le avec Rempart.", 0, "firewall")),
+            ("notification-parefeu-suspect.png", new DesktopNotice(NoticeKind.Suspect, "Programme suspect sur le réseau", "convertisseur.exe", null,
+                "Rempart n'a rien arrêté : vérifiez si vous connaissez ce programme.",
+                "Le gardien du réseau est encore en observation. Le détail est dans l'activité.", 0, "activity")),
             ("notification-pause.png", new DesktopNotice(NoticeKind.Decision, "Programme mis en pause", "powershell.exe", "Téléchargeur",
                     "En pause : rien ne s'exécute tant que vous n'avez pas décidé",
                     "Téléchargement puis exécution de code PowerShell en mémoire. Autorisez-le si vous lui faites confiance, sinon arrêtez-le.", 75)),

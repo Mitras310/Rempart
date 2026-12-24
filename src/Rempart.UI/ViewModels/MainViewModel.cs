@@ -312,7 +312,16 @@ public sealed class MainViewModel : ObservableObject
         private set => Set(ref _currentPage, value);
     }
 
-    public void Navigate(string key) => CurrentPageKey = key;
+    /// <summary>Ouvre une page ; « firewall:journal » l'ouvre sur l'onglet utile.</summary>
+    public void Navigate(string key)
+    {
+        string[] parts = key.Split(':', 2);
+        CurrentPageKey = parts[0];
+        if (parts.Length == 2 && parts[0] == "firewall")
+        {
+            Firewall.Tab = parts[1];
+        }
+    }
 
     private async Task OnPageActivatedAsync(string key)
     {
@@ -577,15 +586,21 @@ public sealed class MainViewModel : ObservableObject
                 case IpcCommands.EvtFirewallNotice:
                     if (IpcProtocol.FromElement<FirewallNotice>(data) is { } firewallNotice)
                     {
+                        if (firewallNotice.Threat)
+                        {
+                            AlertSounds.Play(firewallNotice.Blocked ? AlertSound.Blocked : AlertSound.Decision);
+                            ShowToast(firewallNotice.Title, Loc.F("{0} : {1}", Loc.T(firewallNotice.Target), Loc.T(firewallNotice.Text)), Severity.High);
+                        }
+
                         SystemNotification?.Invoke(new DesktopNotice(
-                            NoticeKind.Info,
+                            !firewallNotice.Threat ? NoticeKind.Info : firewallNotice.Blocked ? NoticeKind.Blocked : NoticeKind.Suspect,
                             firewallNotice.Title,
-                            System.IO.Path.GetFileName(firewallNotice.Path),
+                            firewallNotice.Target.Length > 0 ? firewallNotice.Target : System.IO.Path.GetFileName(firewallNotice.Path),
                             null,
                             firewallNotice.Text,
-                            firewallNotice.Path,
+                            firewallNotice.Detail.Length > 0 ? firewallNotice.Detail : firewallNotice.Path,
                             0,
-                            "firewall"));
+                            firewallNotice.Threat && !firewallNotice.Blocked ? "activity" : firewallNotice.Blocked ? "firewall:journal" : "firewall"));
                     }
 
                     break;
