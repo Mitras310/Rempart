@@ -129,10 +129,24 @@ public static partial class ToolAbuse
             return Ask("Disguised.Rcl{~}one", 75, $"« {name} » est en réalité rclone, un outil d'envoi de fichiers vers Internet : renommé, il sert à voler des documents");
         }
 
+        // « agent.exe -connect serveur:11601 -ignore-cert » : openssl a la même option, mais jamais celles qui l'accompagnent ici.
+        if (Value(c, "connect") is { } relay && RelayAddress().IsMatch(relay) && !name.Contains("openssl", StringComparison.OrdinalIgnoreCase) &&
+            (c.Opt("ignore-cert") || c.OptPrefix("accept-fingerprint") || relay.EndsWith(":11601", StringComparison.Ordinal)))
+        {
+            return Ask("Tunnel.Ligo{~}lo", 75, $"« {name} » laisse un ordinateur distant ({Short(relay)}) entrer dans ce réseau, comme l'outil d'intrusion {GoProgram.PivotTool}");
+        }
+
         return !name.Contains("cloudflared", StringComparison.OrdinalIgnoreCase) && c.Args.Count >= 2 && c.Word("tunnel") &&
                (c.Word("run") && c.Opt("token") || c.Opt("url") && c.Opt("no-autoupdate"))
             ? Ask("Disguised.Tunnel", 75, $"« {name} » est en réalité cloudflared : renommé, il ouvre une porte cachée vers cet ordinateur") : null;
     }
+
+    /// <summary>Valeur d'une option écrite « -nom valeur » ou « -nom=valeur ».</summary>
+    private static string? Value(Ctx c, string option) =>
+        (c.After(option) ?? c.Args.Select(StripOpt).FirstOrDefault(a => a is not null && a.StartsWith(option + "=", StringComparison.OrdinalIgnoreCase))?[(option.Length + 1)..])?.Trim('"', '\'', ' ');
+
+    [GeneratedRegex(@"^(?:wss?://|https?://)?[\w.\-\[\]:]{3,253}:\d{2,5}/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RelayAddress();
 
     [GeneratedRegex(@"\(D;[^)]*;(?:IU|SU|BA|SY|WD|AU)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HidesService();

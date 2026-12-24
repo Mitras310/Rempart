@@ -726,6 +726,12 @@ internal static class ToolTests
         truth("Sigma : reconnaissance lancée par un serveur web", loud is { Score: >= 20 and < 80 } && loud.Description.Contains("Sigma", StringComparison.Ordinal), loud?.Description ?? "rien");
         var quiet = sigma.Launch(Sys + "notepad.exe", @"notepad.exe C:\Users\a\Documents\liste.txt", explorer, explorer, _ => null);
         truth("Sigma : ouvrir un texte ne déclenche rien", quiet.Count == 0, string.Join(", ", quiet.Select(r => r.Title)));
+        // Labo du 24/12 : l'installateur de Windows Update qui remplace ses propres rappels passait pour un saboteur.
+        string wow = @"C:\Windows\SysWOW64\schtasks.exe", updates = S(@"Microsoft\Windows\Windows", @"Update\"), installer = Sys + "msiexec.exe";
+        int Erase(string task, string end = " -F") => sigma.Launch(wow, wow + " -delete -tn " + updates + task + end, installer, null, _ => null).Count(r => r.Technique.StartsWith("T1489", StringComparison.Ordinal));
+        truth("Sigma : Windows Update remplace ses rappels", Erase(@"RUXIM\RUXIMDisplay") == 0 && Erase(@"RUXIM\RUXIMSync") == 0, "aucune remarque");
+        truth("Contre-épreuve : les vraies tâches de Windows Update restent défendues", Erase("Scheduled Start") > 0 && Erase(@"RUXIM\..\Scheduled Start") > 0 &&
+              Erase(@"RUXIM\RUXIMSync", " -F & schtasks -delete -tn " + updates + "Scheduled") > 0, "effacement, chemin déguisé et commande ajoutée derrière : vus");
         var partial = sigma.Launch("notepad.exe", "", null, null, _ => null);
         truth("Sigma : sans chemin complet, aucune règle ne parle", partial.Count == 0, $"{partial.Count} règle(s)");
         var script = sigma.Script(S("$a = Invoke-Mimi", "katz -DumpCreds"));

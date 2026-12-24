@@ -289,6 +289,11 @@ public static class BuiltInRules
                 "metsrv{~}.dll", "meter{~}preter", "reflective{~}loader", "beacon{~}.dll", "beacon{~}.x64.dll",
                 "%w{~}indir%\\sysnative\\rundll32.exe"),
 
+            // Labo du 24/12 : trois copies recompilées, aucune reconnue. Leur phrase d'aide, elle, ne change pas.
+            AnyOf("HACKTOOL.PIVOT", GoProgram.PivotName, ThreatCategory.HackTool, GoProgram.PivotScore, PeOnly,
+                GoProgram.PivotText(GoProgram.PivotTool), 1, false,
+                "please, specify the target host user -con{~}nect host:port", "nico{~}cha30/ligo{~}lo-ng/"),
+
             // ------------------------------------------------------------------ Voleurs d'informations
             AnyOf("INFOSTEALER.BROWSER", "Rempart:Infostealer/BrowserCredentials", ThreatCategory.Infostealer, 75,
                 PeOnly | ScriptLike, "Ciblage des mots de passe / cookies de plusieurs navigateurs.", 4, false,

@@ -105,6 +105,17 @@ internal static class GuardianTests
         truth("Gardien : sites ordinaires", NetworkReasoning.Classify("www.exemple.fr") == SiteKind.Ordinary &&
               NetworkReasoning.Classify(S("monduck", "dns.org")) == SiteKind.Ordinary && NetworkReasoning.Classify(S("tele", "gram.org")) == SiteKind.Ordinary,
             "un nom qui se termine pareil n'est pas un sous-domaine");
+        // Labo du 24/12 : téléchargeur douteux, mais sous le seuil, qui va chercher sa suite dans un espace loué chez un grand hébergeur.
+        string[] rented = { "nom-libre.s3.ap-northeast-1.amazonaws.com", "s3-eu-west-1.amazonaws.com", "boite.oss-cn-hongkong.aliyuncs.com", "a-1.cos.ap-tokyo.myqcloud.com", "compte.blob.core.windows.net", "pub-1.r2.dev" };
+        string[] usual = { "dynamodb.eu-west-1.amazonaws.com", "s3.exemple.fr", "www.aliyun.com", "update.microsoft.com", "fakeamazonaws.com", "www.googleapis.com" };
+        truth("Gardien : espaces de stockage loués reconnus", rented.All(n => NetworkReasoning.Classify(n) == SiteKind.Storage) && usual.All(n => NetworkReasoning.Classify(n) == SiteKind.Ordinary),
+            $"{rented.Length} hébergeurs, {usual.Length} noms voisins laissés de côté");
+        var fetch = new NetworkDossier();
+        Name(fetch, rented[0], Web);
+        var doubtful = Downloaded().Add(Lens.Content, 25, "Le modèle de détection juge ce programme inhabituel");
+        truth("Gardien : programme douteux qui va chercher sa suite", Judge(doubtful, fetch).Ruling == Ruling.Pause && Judge(doubtful, new NetworkDossier()).Ruling < Ruling.Pause, $"{Judge(doubtful, fetch).Weight}/100");
+        truth("Contre-épreuve : logiciel inconnu mais ordinaire, même hébergeur", Judge(Downloaded(), fetch).Ruling < Ruling.Alert &&
+              Judge(Downloaded().Add(Lens.Content, 10, "détail sans importance"), fetch).Ruling < Ruling.Alert, "aucune alerte");
         var answer = NetworkReasoning.ParseAnswer("type:  5 alias.exemple.fr;::ffff:198.51.100.20;2001:db8::5;");
         truth("Gardien : réponse de Windows lue", answer.Count == 2 && answer[0].Equals(Web), string.Join(", ", answer));
 

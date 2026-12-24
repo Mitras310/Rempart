@@ -698,6 +698,13 @@ public sealed class ScanEngine
                 }
             }
 
+            // Programme Go : sa fiche de fabrication dit de quel projet il vient, même renommé et recompilé.
+            if ((kind & FileKind.PE) != 0 && yaraBuffer is not null && yaraFilled > 0 && !KnownPrograms.IsOfficial(result.Sha256) && YaraCanChangeVerdict(trust, location, options) &&
+                GoProgram.Examine(yaraBuffer.AsSpan(0, yaraFilled)) is { } made && findings.All(f => f.Name != made.Name))
+            {
+                findings.Add(made);
+            }
+
             // Copie compilée par Windows d'un programme signé (dossier NativeImages) : elle n'est jamais signée, mais elle contient les
             // mêmes textes que l'original. Seul ce que l'original ne contient pas est retenu.
             if (findings.Count > 0 && trust?.Level == TrustLevel.Unsigned && NativeImage.SignedSource(full, Trust) is { } original)
@@ -1232,6 +1239,11 @@ public sealed class ScanEngine
                 {
                     findings.Add(imposter);
                 }
+            }
+
+            if (!executed && !official && GoProgram.Examine(data) is { } made && findings.All(f => f.Name != made.Name))
+            {
+                findings.Add(made);
             }
 
             // Programme extrait d'une archive : avis du cerveau. (Pas pour un contenu en cours d'exécution vu par AMSI :

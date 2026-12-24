@@ -34,6 +34,9 @@ public enum SiteKind
 
     /// <summary>Passerelle vers le réseau Tor.</summary>
     TorGateway,
+
+    /// <summary>Espace de stockage loué chez un hébergeur, sous un nom choisi librement : un virus y range la suite de son code.</summary>
+    Storage,
 }
 
 /// <summary>Un indice du réseau : son poids, sa phrase, et le nom de menace qui le rattache au fil d'attaque.</summary>
@@ -277,7 +280,25 @@ public static class NetworkReasoning
             rest = rest[(rest.IndexOf('.') + 1)..];
         }
 
-        return SiteKind.Ordinary;
+        return IsRentedStorage(name.Trim().TrimEnd('.')) ? SiteKind.Storage : SiteKind.Ordinary;
+    }
+
+    private static readonly string[] StorageHosts =
+    {
+        ".blob.core.windows.net", ".web.core.windows.net", ".storage.googleapis.com", ".r2.dev", ".r2.cloudflarestorage.com", ".digitaloceanspaces.com",
+        ".backblazeb2.com", ".wasabisys.com", ".bcebos.com"
+    };
+
+    /// <summary>« nom-choisi.s3.région.amazonaws.com » et ses équivalents chez les autres hébergeurs.</summary>
+    private static bool IsRentedStorage(string name)
+    {
+        bool Host(string end) => name.EndsWith(end, StringComparison.OrdinalIgnoreCase);
+        bool Label(Func<string, bool> test) => name.Split('.').Any(l => test(l.ToLowerInvariant()));
+        return StorageHosts.Any(Host)
+            || (Host(".amazonaws.com") || Host(".amazonaws.com.cn")) && Label(l => l == "s3" || l.StartsWith("s3-", StringComparison.Ordinal))
+            || Host(".aliyuncs.com") && Label(l => l.StartsWith("oss-", StringComparison.Ordinal))
+            || Host(".myqcloud.com") && Label(l => l == "cos")
+            || Host(".myhuaweicloud.com") && Label(l => l == "obs");
     }
 
     /// <summary>Le nom d'un service partagé lui-même (et non celui d'un de ses clients, « nom.service.org »).</summary>
@@ -339,6 +360,7 @@ public static class NetworkReasoning
             SiteKind.Tunnel => New(dossier, "tunnel", 30, "Rempart:Network/Tunnel", $"passe par un tunnel vers le PC de quelqu'un ({site})"),
             SiteKind.DynamicName => New(dossier, "dynamic", 30, "Rempart:Network/DynamicName", $"contacte un nom gratuit qui change d'adresse ({site})"),
             SiteKind.Mining => New(dossier, "mining", 45, "Rempart:Network/Mining", $"se connecte à un groupe de minage de cryptomonnaie ({site})"),
+            SiteKind.Storage => New(dossier, StorageKey, StorageWeight, "Rempart:Network/Storage", $"va chercher des données dans un espace de stockage loué par un inconnu ({site})"),
             SiteKind.TorGateway => New(dossier, "tor", 40, "Rempart:Network/TorGateway", $"passe par une passerelle du réseau Tor ({site})"),
             _ => null
         };
@@ -546,11 +568,14 @@ public static class NetworkReasoning
     /// <summary>Dossier du détective augmenté de tout ce que le réseau a montré.</summary>
     public static CaseFile Join(CaseFile file, NetworkDossier dossier)
     {
+        // Un espace de stockage loué sert aussi à des logiciels honnêtes : il ne devient un témoin que si le contenu du programme est
+        // déjà douteux. C'est alors le portrait d'un téléchargeur, qui va chercher la suite de son code (labo du 24/12).
+        bool doubtful = file.Clues.Any(c => c.Lens == Lens.Content && c.Weight >= Detective.LineMinimum);
         foreach (var clue in dossier.Clues)
         {
             if (!file.Clues.Any(c => c.Lens == Lens.Network && c.Text == Detective.Clean(clue.Text)))
             {
-                file = file.With(Lens.Network, clue.Weight, clue.Text);
+                file = file.With(Lens.Network, clue.Key == StorageKey && doubtful ? Detective.LineMinimum : clue.Weight, clue.Text);
             }
         }
 
@@ -558,6 +583,9 @@ public static class NetworkReasoning
     }
 
     // ------------------------------------------------------------------ Aides
+
+    private const string StorageKey = "storage";
+    private const int StorageWeight = 15;
 
     private static NetworkClue? New(NetworkDossier dossier, string key, int weight, string threat, string text)
     {

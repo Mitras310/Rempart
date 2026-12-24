@@ -49,6 +49,34 @@ internal static class FalseAlertTests
             "un caractère changé : le modèle juge de nouveau");
         truth("Programmes officiels : liste livrée", KnownPrograms.PublishedCount > 4000, $"{KnownPrograms.PublishedCount} empreintes");
         Archives(engine, truth);
+        MadeInGo(engine, truth);
+    }
+
+    /// <summary>
+    /// Outils d'intrusion écrits en Go, reconnus à leur fiche de fabrication (labo du 24/12 : trois copies recompilées, aucune reconnue),
+    /// et programmes Go honnêtes laissés tranquilles. Les fiches d'essai sont inventées : aucun outil réel n'est utilisé.
+    /// </summary>
+    private static void MadeInGo(ScanEngine engine, Action<string, bool, string> truth)
+    {
+        static string S(params string[] parts) => string.Concat(parts);
+        byte[] open = Convert.FromHexString("3077af0c9274080241e1c107e6d618e6"), close = Convert.FromHexString("f932433186182072008242104116d8f2");
+        byte[] Card(string text) => new byte[64].Concat(open).Concat(Encoding.UTF8.GetBytes(text)).Concat(close).Concat(new byte[64]).ToArray();
+        ThreatFinding? Read(string program, string module, params string[] parts) =>
+            GoProgram.Examine(Card($"path\t{program}\nmod\t{module}\t(devel)\t\n" + string.Concat(parts.Select(p => $"dep\t{p}\tv1.0.0\th1:x=\n"))));
+
+        string hub = "github.com/", pivot = S("nico", "cha30/ligo", "lo-ng"), spy = S("Bishop", "Fox/sli", "ver"), hide = S("C-S", "to/Banana", "Phone"), tunnel = S("jpil", "lora/chi", "sel");
+        truth("Programme Go : outil d'intrusion reconnu", Read(hub + pivot + "/cmd/agent", hub + pivot) is { Score: >= 50 and < 80, RuleId: "GO.PIVOT" } &&
+              Read(hub + spy + "/implant", hub + spy) is { Score: >= 80 } && Read("command-line-arguments", "", hub + spy) is { Score: >= 50 }, "programme lui-même ou brique embarquée");
+        truth("Programme Go : camouflage et tunnel", Read("main", "outil", hub + "autre/chose", hub + hide) is { RuleId: "GO.EVASION" } && Read(hub + tunnel, hub + tunnel) is { Score: < 50 }, "question pour l'un, simple indice pour l'autre");
+        truth("Programme Go honnête", Read("github.com/cli/cli/v2/cmd/gh", "github.com/cli/cli/v2", "github.com/spf13/cobra", "golang.org/x/crypto") is null &&
+              Read("example.com/" + pivot, "example.com/x") is null && GoProgram.Examine(new byte[4096]) is null && GoProgram.Examine(open) is null && GoProgram.Examine(Card("n'importe quoi")) is null, "aucune remarque");
+
+        byte[] shell = File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "where.exe"));
+        List<ThreatFinding> Scan(byte[] extra) => engine.ScanBuffer(shell.Concat(extra).ToArray(), "agent.exe", new ScanOptions { UseCache = false }, null, 1).Findings;
+        var tool = Scan(Card($"path\t{hub}{pivot}/cmd/agent\nmod\t{hub}{pivot}\t(devel)\t\n"));
+        truth("Programme Go : reconnu dans une analyse complète", tool.Count(f => f.Name == GoProgram.PivotName) == 1, "compté une seule fois");
+        truth("Outil d'intrusion sans fiche : sa phrase d'aide suffit", Scan(Encoding.ASCII.GetBytes(S("\0please, specify the target host user -con", "nect host:port\0"))).Any(f => f.RuleId == "HACKTOOL.PIVOT") &&
+              Scan(Encoding.ASCII.GetBytes("\0please, specify the target host\0")).All(f => f.RuleId != "HACKTOOL.PIVOT"), "phrase entière seulement");
     }
 
     /// <summary>Archive officielle : son programme est reconnu une fois extrait, mais un virus glissé dedans reste vu.</summary>

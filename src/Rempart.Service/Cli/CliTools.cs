@@ -327,6 +327,7 @@ public static class CliTools
         }
 
         Rempart.Core.Engine.Scripts.ScriptEmulator.IsolatedRunner = sandbox;
+        ProgramCard.Print(path, head);
         var signature = engine.Trust.Verify(path);
         Console.WriteLine($"Signature : {signature.Level}{(signature.Signer is { Length: > 0 } by ? " · " + Short(by, 100) : "")} · {signature.Detail}");
         var r = engine.ScanFile(path, options);

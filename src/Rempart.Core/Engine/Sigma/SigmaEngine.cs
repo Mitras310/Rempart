@@ -73,7 +73,7 @@ public sealed record FileIdentity(string OriginalName, string Description, strin
 /// « scripts/regles-sigma.py », brouillé : il est plein de commandes d'attaque).
 /// Une information que Rempart n'a pas (« inconnue ») ne fait jamais parler une règle, ni directement ni par une exception.
 /// </summary>
-public sealed class SigmaEngine
+public sealed partial class SigmaEngine
 {
     private const string Resource = "Rempart.Sigma.Rules";
     private const int FieldCount = 32;
@@ -346,7 +346,7 @@ public sealed class SigmaEngine
         }
 
         var who = (identity ?? FileIdentity.Of)(image);
-        return Match(SigmaKind.Process, new Facts
+        var found = Match(SigmaKind.Process, new Facts
         {
             [SigmaField.Image] = image,
             [SigmaField.CommandLine] = commandLine,
@@ -357,7 +357,20 @@ public sealed class SigmaEngine
             [SigmaField.Product] = who?.Product,
             [SigmaField.Company] = who?.Company
         });
+
+        // Windows 10 remplace lui-même les rappels de Windows Update (RUXIM : de simples fenêtres d'information) : les effacer ne coupe
+        // aucune mise à jour. Les autres tâches de Windows Update restent défendues.
+        if (found.Count > 0 && commandLine is not null && UpdateReminder().IsMatch(commandLine))
+        {
+            found.RemoveAll(r => r.Technique.StartsWith("T1489", StringComparison.Ordinal));
+        }
+
+        return found;
     }
+
+    [GeneratedRegex(@"^\s*""?(?:[a-z]:\\Windows\\(?:System32|SysWOW64)\\)?schtasks(?:\.exe)?""?\s+[-/]delete\s+[-/]tn\s+""?\\?Microsoft\\Windows\\WindowsUpdate\\RUXIM\\\w{1,40}""?(?:\s+[-/]f)?\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UpdateReminder();
 
     /// <summary>
     /// Script PowerShell sur le point de s'exécuter. Seules les règles élevées ou critiques parlent : les autres décrivent aussi des
