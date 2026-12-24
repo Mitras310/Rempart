@@ -279,14 +279,14 @@ internal static class HardeningTests
         truth("Signatures : la pièce de Windows", Shields.PersistenceShield.SameModule("WINTRUST.DLL", "WINTRUST.DLL") && Shields.PersistenceShield.SameModule(@"%SystemRoot%\System32\MSISIP.DLL", "MSISIP.DLL") &&
             Shields.PersistenceShield.SameModule(Path.Combine(windows, "SysWOW64", "pwrshsip.dll"), "pwrshsip.dll"), "reconnue sous ses trois écritures");
         truth("Signatures : une bibliothèque du même nom rangée ailleurs", !Shields.PersistenceShield.SameModule(@"C:\ProgramData\Essai\WINTRUST.DLL", "WINTRUST.DLL") && !Shields.PersistenceShield.SameModule("ntdll.dll", "WINTRUST.DLL"), "refusée");
-        var hijack = Judge(PersistenceKind.SensitiveValue, "Vérification des signatures de Windows", "FuncName", "DbgUiContinue", "CryptSIPVerifyIndirectData", "CryptSIPVerifyIndirectData", 95);
+        var hijack = Judge(PersistenceKind.SensitiveValue, "Vérification des signatures de Windows", "FuncName", S("Dbg", "Ui", "Continue"), S("CryptSIP", "VerifyIndirectData"), S("CryptSIP", "VerifyIndirectData"), 95);
         truth($"Signatures : vérification remplacée par une fonction qui dit toujours oui ({hijack.Score})", hijack.Score >= options.MaliciousThreshold, "remise en place");
         var thief = Judge(PersistenceKind.LibraryEntry, "Module réseau à qui Windows confie le mot de passe à l'ouverture de session", "ProviderPath", typeof(HardeningTests).Assembly.Location, score: 75);
         truth($"Mot de passe d'ouverture de session confié à une bibliothèque non signée ({thief.Score})", thief.Score >= options.SuspiciousThreshold, "suspect ou bloqué");
         var official = Judge(PersistenceKind.LibraryEntry, "Module réseau à qui Windows confie le mot de passe à l'ouverture de session", "ProviderPath", @"%SystemRoot%\System32\ntlanman.dll", score: 75);
         truth($"Module réseau de Windows ({official.Score})", official.Score < options.SuspiciousThreshold, "aucune remarque");
         // Windows 10 range la bibliothèque de PowerShell à part (labo du 24/12 : prise pour un piratage, et le réglage de Windows réécrit).
-        string trial = @"Software\Rempart-essai-" + Guid.NewGuid().ToString("N");
+        string trial = @"Software\Rempart-essai-" + Guid.NewGuid().ToString("N"), module = S("pwr", "shsip.dll"), verify = S("PsVer", "ifyHash");
         List<(PersistenceChange Change, bool Certain)> Read(string library, string function)
         {
             using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(trial, writable: true, Microsoft.Win32.RegistryOptions.Volatile))
@@ -301,17 +301,18 @@ internal static class HardeningTests
         int Worst(List<(PersistenceChange Change, bool Certain)> read) => read.Max(r => PersistenceAnalyzer.Evaluate(r.Change, engine, options).Score);
         try
         {
-            var ten = Read(Path.Combine(windows, "System32", "WindowsPowerShell", "v1.0", "pwrshsip.dll"), "PsVerifyHash");
+            var ten = Read(Path.Combine(windows, "System32", S("Windows", "Power", "Shell"), "v1.0", module), verify);
             truth("Signatures : Windows 10", ten.Count == 2 && Worst(ten) == 0, "réglage d'origine, aucune remarque");
-            var other = Read(Path.Combine(windows, "System32", "NouvelleVersion", "pwrshsip.dll"), "PsVerifyHash");
+            var other = Read(Path.Combine(windows, "System32", "NouvelleVersion", module), verify);
             truth("Signatures : rangée ailleurs dans Windows (version inconnue)", Worst(other) >= options.MaliciousThreshold && other.All(r => !r.Certain), "signalé, jamais réécrit d'office");
-            var renamed = Read("pwrshsip.dll", "PsVerifyHash2");
+            var renamed = Read(module, verify + "2");
             truth("Signatures : seule la fonction est inconnue", Worst(renamed) >= options.MaliciousThreshold && renamed.All(r => !r.Certain), "signalé, jamais réécrit d'office");
-            string genuine = Shields.PersistenceShield.WindowsModule("pwrshsip.dll", wow: false) ?? "";
-            var swapped = new[] { @"C:\Windows\System32\ntdll.dll", @"C:\ProgramData\Essai\pwrshsip.dll", Path.Combine(windows, "Temp", "pwrshsip.dll") }.Select(l => Read(l, "DbgUiContinue")).ToList();
+            string genuine = Shields.PersistenceShield.WindowsModule(module, wow: false) ?? "";
+            string elsewhere = Path.Combine(Path.GetPathRoot(windows)!, "Essai", module), always = S("Dbg", "Ui", "Continue");
+            var swapped = new[] { Path.Combine(windows, "System32", S("nt", "dll.dll")), elsewhere, Path.Combine(windows, "Temp", module) }.Select(l => Read(l, always)).ToList();
             truth("Signatures : bibliothèque remplacée", File.Exists(genuine) && swapped.All(s => Worst(s) >= options.MaliciousThreshold && s.All(r => r.Certain) && s.Any(r => r.Change.Expected == genuine)),
                 "remise en place, avec le vrai chemin de ce PC");
-            truth("Signatures : le fichier jugé est le bon", PersistenceAnalyzer.Evaluate(swapped[1].First(r => r.Change.Name == "Dll").Change, engine, options).Target == @"C:\ProgramData\Essai\pwrshsip.dll", "chemin complet");
+            truth("Signatures : le fichier jugé est le bon", PersistenceAnalyzer.Evaluate(swapped[1].First(r => r.Change.Name == "Dll").Change, engine, options).Target == elsewhere, "chemin complet");
         }
         finally
         {
