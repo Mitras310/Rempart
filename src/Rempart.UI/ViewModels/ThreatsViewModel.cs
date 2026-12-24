@@ -405,7 +405,8 @@ public sealed class ThreatsViewModel : ObservableObject
     private void SyncDecisions()
     {
         var alerts = _shell.Alerts.ToList();
-        foreach (var gone in Rows.Where(r => r.Decision is { } d && alerts.All(a => a.Id != d.Alert.Id)).ToList())
+        string? chosen = _shell.CurrentPageKey == "threats" ? Selected?.Decision?.Alert.Id : null; // question complétée sous les yeux : elle reste choisie
+        foreach (var gone in Rows.Where(r => r.Decision is { } d && !alerts.Contains(d.Alert)).ToList()) // tranchée, ou complétée
         {
             Rows.Remove(gone);
         }
@@ -415,7 +416,7 @@ public sealed class ThreatsViewModel : ObservableObject
             Rows.Add(new ThreatItem(alert, _shell));
         }
 
-        KeepSelection(null);
+        KeepSelection(chosen is null ? null : Rows.FirstOrDefault(r => r.Decision?.Alert.Id == chosen)?.Record.Id);
         RaiseCounts();
     }
 

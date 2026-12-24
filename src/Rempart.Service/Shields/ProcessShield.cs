@@ -1144,6 +1144,12 @@ public sealed partial class ProcessShield : ShieldBase
                 return; // ce PID appartient déjà à un autre programme
             }
 
+            if (Engine.Processes.GetRecent(launch.Pid) is { Announced: true, EndUtc: null } known &&
+                ProcessTracker.IsSameProcess(known, image, known.StartUtc, ProcessNative.GetStartTime(launch.Pid)))
+            {
+                return; // même programme, déjà étudié
+            }
+
             _backupStarts[launch.Pid] = DateTime.UtcNow;
             long missed = Interlocked.Increment(ref _missedByMain);
             if (missed <= 20 || missed % 100 == 0)
@@ -1228,6 +1234,7 @@ public sealed partial class ProcessShield : ShieldBase
     private void OnProcessStarted(int pid, int ppid, string image, bool fromEtw, int creator = 0)
     {
         var rec = Engine.Processes.OnStart(pid, ppid, image, DateTime.UtcNow, creator);
+        rec.Announced = true;
         ppid = rec.ParentPid > 0 ? rec.ParentPid : ppid;
         _judge?.OnProcessStarted(rec);
         Engine.Stories.OnLaunch(pid, ppid, image, rec.StartUtc);
@@ -1405,12 +1412,15 @@ public sealed partial class ProcessShield : ShieldBase
     private void HoldAndAnalyze(ProcessRecord rec, bool suspend, bool interpreter, bool systemImage, bool knownClean)
     {
         int pid = rec.Pid;
-        if (suspend && ProcessNative.Suspend(pid))
+        lock (rec.PauseLock)
         {
-            rec.Suspended = true;
-            rec.LaunchHoldUtc = DateTime.UtcNow;
-            rec.LaunchHold = true;
-            _holds[pid] = rec;
+            if (suspend && !rec.Suspended && ProcessNative.Suspend(pid)) // déjà en pause pour une menace : pas de seconde pause, une seule reprise la lève
+            {
+                rec.Suspended = true;
+                rec.LaunchHoldUtc = DateTime.UtcNow;
+                rec.LaunchHold = true;
+                _holds[pid] = rec;
+            }
         }
 
         // Outil de Windows sain et connu : avec le pilote, sa ligne de commande a déjà été jugée avant son démarrage. Sans
@@ -1588,6 +1598,18 @@ public sealed partial class ProcessShield : ShieldBase
                 Log.LogDebug(ex, "Enquête impossible : {Image}", rec.ImagePath);
             }
 
+            if (file is not null)
+            {
+                // Gestes vus avant la fin de l'étude (un virus agit dès son premier instant) : ils ont leur place au dossier.
+                lock (rec.Sync)
+                {
+                    foreach (var (weight, text) in rec.Gestures)
+                    {
+                        file.Add(Lens.Behaviour, weight, text);
+                    }
+                }
+            }
+
             var conclusion = file is null ? Conclusion.Nothing : Detective.Judge(file, malicious, suspicious);
             rec.Case = file is { Clues.Count: > 0 } ? file : null; // rouvert si un comportement s'ajoute
 
@@ -1657,14 +1679,19 @@ public sealed partial class ProcessShield : ShieldBase
         {
             rec.LaunchHold = false;
             _holds.TryRemove(rec.Pid, out _);
-            if (rec.Suspended && !keepSuspended && !rec.Handled)
+            lock (rec.PauseLock)
             {
-                ProcessNative.Resume(rec.Pid);
-                rec.Suspended = false;
-            }
-            else if (rec.Suspended && rec.Handled && !keepSuspended)
-            {
-                rec.Suspended = false;
+                // Un autre cerveau l'a mis en pause pendant l'étude : ce lancement jugé sain ne le laisse pas repartir.
+                keepSuspended |= !rec.Handled && Engine.Alerts.HasPendingForPid(rec.Pid);
+                if (rec.Suspended && !keepSuspended && !rec.Handled)
+                {
+                    ProcessNative.Resume(rec.Pid);
+                    rec.Suspended = false;
+                }
+                else if (rec.Suspended && rec.Handled && !keepSuspended)
+                {
+                    rec.Suspended = false;
+                }
             }
         }
     }
@@ -1790,11 +1817,14 @@ public sealed partial class ProcessShield : ShieldBase
         }
 
         rec.LaunchHold = false;
-        if (rec.Suspended && !rec.Handled && !Engine.Alerts.HasPendingForPid(pid))
+        lock (rec.PauseLock)
         {
-            ProcessNative.Resume(pid);
-            rec.Suspended = false;
-            Log.LogInformation("Pause de lancement levée ({Why}) : {Name} (PID {Pid}), analyse poursuivie en arrière-plan", why, rec.Name, pid);
+            if (rec.Suspended && !rec.Handled && !Engine.Alerts.HasPendingForPid(pid))
+            {
+                ProcessNative.Resume(pid);
+                rec.Suspended = false;
+                Log.LogInformation("Pause de lancement levée ({Why}) : {Name} (PID {Pid}), analyse poursuivie en arrière-plan", why, rec.Name, pid);
+            }
         }
     }
 

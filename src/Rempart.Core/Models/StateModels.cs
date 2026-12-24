@@ -151,6 +151,10 @@ public sealed class PendingAlert
     public string? ThreatName { get; set; }
     public int Score { get; set; }
     public string? ShieldId { get; set; }
+
+    /// <summary>Précisions ajoutées depuis que la question est posée.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int Additions { get; set; }
 }
 
 public sealed class ScanProgress

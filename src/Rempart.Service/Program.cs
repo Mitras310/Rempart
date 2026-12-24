@@ -170,6 +170,11 @@ if (args.Any(a => a.Equals("--guardian-check", StringComparison.OrdinalIgnoreCas
     return GuardianTests.Check();
 }
 
+if (args.Any(a => a.Equals("--family-check", StringComparison.OrdinalIgnoreCase)))
+{
+    return FamilyPauseTests.Check();
+}
+
 if (args.Any(a => a.Equals("--firewall-check", StringComparison.OrdinalIgnoreCase)))
 {
     return FirewallTests.Check();

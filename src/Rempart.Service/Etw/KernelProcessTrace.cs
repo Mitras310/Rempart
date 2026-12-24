@@ -297,6 +297,13 @@ public sealed class KernelProcessTrace : IDisposable
                launch.ImageName.StartsWith(name, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Heure d'un événement sur l'horloge de Windows. Le noyau date ses événements avec une horloge à lui : quand celle de Windows est remise
+    /// à l'heure (veille, machine virtuelle), les deux s'écartent, et chaque lancement paraissait manqué, donc étudié une seconde fois. Les
+    /// événements arrivent en une fraction de seconde : au-delà de quelques secondes d'écart, l'heure de réception est la bonne.
+    /// </summary>
+    internal static DateTime EventUtc(DateTime stamped, DateTime received) => (received - stamped).Duration() > TimeSpan.FromSeconds(3) ? received : stamped;
+
     private void OnProcessStart(ProcessTraceData data)
     {
         try
@@ -330,7 +337,7 @@ public sealed class KernelProcessTrace : IDisposable
                 path = ""; // chemin du noyau non converti : inutilisable tel quel
             }
 
-            var launch = new Launch(pid, data.ParentID, image, path, data.CommandLine ?? "", data.TimeStamp.ToUniversalTime());
+            var launch = new Launch(pid, data.ParentID, image, path, data.CommandLine ?? "", EventUtc(data.TimeStamp.ToUniversalTime(), DateTime.UtcNow));
             _launches[pid] = launch;
             Interlocked.Increment(ref _count);
             lock (_arrived)

@@ -1743,6 +1743,7 @@ public static class CliTools
         AdaptationTests.Run(engine, Truth);
         FalseAlertTests.Run(engine, Truth);
         FirewallTests.Run(Truth);
+        FamilyPauseTests.Run(Truth);
         FirewallTests.RunGuards(Truth);
         LaunchTests.RunOffline(Truth);
 

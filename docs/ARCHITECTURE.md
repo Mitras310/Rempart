@@ -387,6 +387,18 @@ détection n'en dépend jamais.
 * **Seuils** : Standard 80 / 50, Élevée 70 / 40, Maximale 60 / 30 (malveillant / suspect).
 * **Réponse** : malveillant → arrêt + quarantaine + coupure réseau ; suspect (comportement) → mise en pause et décision
   de l'utilisateur ; suspect (fichier) → alerte. Mode « surveillance seule » : tout est journalisé, rien n'est bloqué.
+* **Pause de toute la famille** (`Core/FamilyPause.cs`) : un suspect est gelé avec ce qu'il a lancé et avec les autres
+  programmes de la même attaque (fil d'attaque), pour que ses complices n'agissent pas pendant que la question attend. Restent
+  libres : les programmes de Windows, ceux d'un éditeur reconnu, ceux que l'utilisateur a approuvés ou lance souvent, la fenêtre
+  de console ; un terminal ouvert à la main n'entraîne pas ce qu'il avait lancé. Une seule question, pour le programme en cause :
+  sa réponse vaut pour tous. Un complice jugé suspect entre-temps garde la sienne, posée quand le premier est autorisé. Si le
+  suspect se ferme, la question passe au plus ancien des programmes gelés : aucun ne reste figé sans qu'elle soit posée.
+* **Un indice compte une fois, un programme n'a qu'une question** : le fil d'attaque ne transmet au détective que ce que le
+  dossier du programme ne sait pas déjà (`StoryJudge.Beyond`) ; sinon un lancement suspect comptait comme deux témoins. Un second
+  avis sur un programme en pause complète la question (trois ajouts au plus) au lieu d'en poser une autre. L'étude d'un lancement
+  ne lève jamais une pause décidée par un autre cerveau. Heure des événements du noyau : si elle s'écarte de plus de 3 secondes de
+  celle de Windows, l'heure de réception est retenue (`KernelProcessTrace.EventUtc`) ; l'écart, 13 secondes en machine virtuelle,
+  faisait étudier presque chaque lancement deux fois. Essais sur de vraies commandes inoffensives : `--family-check`.
 * **Marge des fichiers sains** (`scripts\marge-sains.ps1`) : « zéro fausse alerte » ne suffit pas, un fichier sain noté
   45 passera le seuil à la prochaine règle qui lui ajoute 5 points. Le script analyse ~55 000 fichiers sains (Program Files,
   Program Files (x86), System32, `%LOCALAPPDATA%\Programs`) en sensibilité maximale et note pour chacun le score final et

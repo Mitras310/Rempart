@@ -21,7 +21,11 @@ public sealed class ResponseManager
     {
         _engine = engine;
         _log = engine.LoggerFactory.CreateLogger<ResponseManager>();
+        Family = new FamilyPause(engine, _log);
     }
+
+    /// <summary>Les programmes gelés avec celui qui est en pause.</summary>
+    internal FamilyPause Family { get; }
 
     private bool AuditOnly => _engine.Settings.ResponseMode == ResponseMode.AuditOnly;
 
@@ -318,20 +322,23 @@ public sealed class ResponseManager
     /// <param name="lens">Angle de l'enquête auquel appartient l'indice : comportement, ou réseau (gardien du réseau).</param>
     /// <param name="subjectPath">Fichier en cause désigné par l'enquête quand ce n'est pas l'image (bibliothèque lancée par
     /// rundll32, script lu par un interpréteur) : mis en quarantaine avec l'arrêt.</param>
+    /// <param name="news">Fil d'attaque : ce qu'il apprend de plus que le dossier du programme (null : tout est nouveau).</param>
+    /// <param name="accomplices">Fil d'attaque : autres programmes de la même attaque, gelés avec celui-ci s'il est mis en pause.</param>
     public ActionTaken HandleProcessThreat(ProcessRecord proc, int score, string threatName, ThreatCategory category, string reason,
         ShieldBase shield, bool quarantineImage, bool suspendOnSuspicious, bool blockNetwork = false, bool storyFact = true,
-        string? subjectPath = null, Lens lens = Lens.Behaviour)
+        string? subjectPath = null, Lens lens = Lens.Behaviour, int? news = null, IReadOnlyCollection<ProcessRecord>? accomplices = null)
     {
+        int fresh = Math.Min(score, news ?? score);
         if (storyFact)
         {
             _engine.Stories.OnThreat(proc, score, threatName, category, reason);
-            if (lens == Lens.Behaviour && score > 0)
+            if (lens == Lens.Behaviour && fresh > 0)
             {
                 lock (proc.Sync)
                 {
-                    if (proc.Gestures.Count < 8 && !proc.Gestures.Contains((score, reason)))
+                    if (proc.Gestures.Count < 8 && !proc.Gestures.Contains((fresh, reason)))
                     {
-                        proc.Gestures.Add((score, reason));
+                        proc.Gestures.Add((fresh, reason));
                     }
                 }
             }
@@ -358,11 +365,11 @@ public sealed class ResponseManager
         // Le détective rouvre le dossier ouvert au lancement : un comportement observé ensuite est un témoin de plus, d'un
         // autre angle. Un fichier déjà soupçonné (contenu, provenance) qui passe aux actes est arrêté ; jamais si l'utilisateur
         // a déjà laissé ce programme continuer (sa décision est respectée, le comportement reste jugé seul).
-        if (storyFact && !allowedBefore && proc.Case is { } opened && score >= Detective.LineMinimum && score < malicious)
+        if (storyFact && !allowedBefore && proc.Case is { } opened && fresh >= Detective.LineMinimum && score < malicious)
         {
             // Les faits s'accumulent dans le dossier (deux comportements différents se renforcent un peu), dans une limite.
             // Le gardien du réseau, lui, a déjà rangé ses indices dans le dossier qu'il partage.
-            var augmented = lens == Lens.Network ? opened : opened.With(lens, score, reason);
+            var augmented = lens == Lens.Network ? opened : opened.With(lens, fresh, reason);
             if (augmented.Clues.Count <= 40)
             {
                 proc.Case = augmented;
@@ -421,6 +428,7 @@ public sealed class ResponseManager
             {
                 ProcessNative.Resume(proc.Pid);
                 proc.Suspended = false;
+                Family.Release(proc, threatName);
             }
 
             Publish(ActivityKind.Detection, score >= malicious ? Severity.High : Severity.Medium,
@@ -536,12 +544,83 @@ public sealed class ResponseManager
                 ProcessNative.WaitUntilCreated(proc.Pid, 500);
             }
 
-            if (!proc.Suspended && ProcessNative.Suspend(proc.Pid))
+            var question = new PendingAlert
             {
-                proc.Suspended = true;
+                Kind = AlertKind.SuspendedProcess,
+                Severity = Severity.High,
+                Title = $"{proc.Name} a été mis en pause",
+                Detail = $"{reason} ({threatName}, score {score}/100). Autorisez-le si vous lui faites confiance, sinon arrêtez-le.",
+                Pid = proc.Pid,
+                ProcessName = proc.Name,
+                Path = proc.ImagePath,
+                ThreatName = threatName,
+                Score = score,
+                ShieldId = shield.Id
+            };
+
+            // Déjà gelé avec le programme qui l'a lancé, dont la question est posée : la sienne attend cette réponse.
+            if (proc.FrozenWith is { } head && Family.Hold(proc, question))
+            {
+                Publish(ActivityKind.Detection, Severity.Medium, $"Complice déjà en pause avec {head.Name} : {proc.Name}", reason,
+                    proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Suspended, threatName, score);
+                return ActionTaken.Logged;
             }
 
-            if (!proc.Suspended && !ProcessNative.IsAlive(proc.Pid))
+            // Pause et question d'un seul tenant : l'étude du lancement, qui finit peut-être au même instant, ne le laisse pas repartir.
+            PendingAlert? asked = null;
+            bool firstTime = false;
+            lock (proc.PauseLock)
+            {
+                if (!proc.Suspended && ProcessNative.Suspend(proc.Pid))
+                {
+                    proc.Suspended = true;
+                }
+
+                if (proc.Suspended)
+                {
+                    firstTime = proc.Asked.Add(threatName);
+                    proc.AskedScore = Math.Max(proc.AskedScore, score);
+                    asked = _engine.Alerts.Raise(question);
+                }
+            }
+
+            if (asked is not null)
+            {
+                if (!ReferenceEquals(asked, question))
+                {
+                    // Un autre cerveau l'a déjà mis en pause : même question, un indice de plus.
+                    if (firstTime)
+                    {
+                        if (!_engine.Alerts.Complete(asked, score, $" Autre indice : {reason}"))
+                        {
+                            lock (proc.PauseLock)
+                            {
+                                proc.Asked.Remove(threatName); // plus de place dans la question : l'autoriser ne vaudra pas pour cet indice
+                            }
+                        }
+
+                        Publish(ActivityKind.Detection, Severity.Medium, $"Indice de plus sur un programme déjà en pause : {proc.Name}", reason,
+                            proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Suspended, threatName, score);
+                    }
+
+                    Family.Freeze(proc, accomplices);
+                    return ActionTaken.Suspended;
+                }
+
+                var frozen = Family.Freeze(proc, accomplices);
+                string together = frozen.Count == 0 ? "" : $" En pause avec lui : {string.Join(", ", frozen.Take(5))}{(frozen.Count > 5 ? "…" : "")}.";
+                if (frozen.Count > 0)
+                {
+                    _engine.Alerts.Complete(asked, score, together);
+                }
+
+                Publish(ActivityKind.Detection, Severity.High, $"Processus suspect mis en pause : {proc.Name}", reason + together,
+                    proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Suspended, threatName, score);
+                _engine.BroadcastDetection(threatName, proc.Name, "Mis en pause — votre décision est requise");
+                return ActionTaken.Suspended;
+            }
+
+            if (!ProcessNative.IsAlive(proc.Pid))
             {
                 // Le programme a déjà pris fin : plus rien à mettre en pause. Si l'enquête concluait à la pause (pistes
                 // concordantes sur un fichier fraîchement arrivé), c'est son FICHIER qui est mis de côté à la place, en
@@ -574,32 +653,7 @@ public sealed class ResponseManager
                 return ended;
             }
 
-            if (!proc.Suspended)
-            {
-                suspendOnSuspicious = false; // pause refusée par Windows : alerte honnête ci-dessous, sans prétendre l'avoir mis en pause
-                reason += " Windows a refusé la mise en pause.";
-            }
-        }
-
-        if (suspendOnSuspicious)
-        {
-            _engine.Alerts.Raise(new PendingAlert
-            {
-                Kind = AlertKind.SuspendedProcess,
-                Severity = Severity.High,
-                Title = $"{proc.Name} a été mis en pause",
-                Detail = $"{reason} ({threatName}, score {score}/100). Autorisez-le si vous lui faites confiance, sinon arrêtez-le.",
-                Pid = proc.Pid,
-                ProcessName = proc.Name,
-                Path = proc.ImagePath,
-                ThreatName = threatName,
-                Score = score,
-                ShieldId = shield.Id
-            });
-            Publish(ActivityKind.Detection, Severity.High, $"Processus suspect mis en pause : {proc.Name}", reason,
-                proc.ImagePath, proc.Name, proc.Pid, shield.Id, ActionTaken.Suspended, threatName, score);
-            _engine.BroadcastDetection(threatName, proc.Name, "Mis en pause — votre décision est requise");
-            return ActionTaken.Suspended;
+            reason += " Windows a refusé la mise en pause."; // alerte honnête ci-dessous, sans prétendre l'avoir mis en pause
         }
 
         _engine.Alerts.Raise(new PendingAlert
@@ -681,6 +735,17 @@ public sealed class ResponseManager
         }
 
         root.Suspended = !ok; // pas arrêté : il reste figé, et la réponse de l'utilisateur pourra le laisser repartir
+        if (ok)
+        {
+            string? threat;
+            lock (root.PauseLock)
+            {
+                threat = root.Asked.FirstOrDefault();
+            }
+
+            Family.PassOn(root.Pid, threat, root.AskedScore, null); // complices d'un autre lanceur, encore gelés avec lui
+        }
+
         return ok;
     }
 
@@ -707,6 +772,7 @@ public sealed class ResponseManager
                 if (proc is not null)
                 {
                     proc.Handled = true;
+                    StopCompanions(proc);
                     if (!TerminateTree(proc, "Décision de l'utilisateur"))
                     {
                         _engine.Alerts.Raise(alert); // rien n'est réglé : la question reste posée
@@ -724,16 +790,23 @@ public sealed class ResponseManager
                 if (proc is not null)
                 {
                     // Seul CE comportement est autorisé : si le programme fait autre chose de dangereux, il sera de nouveau jugé.
-                    if (!string.IsNullOrEmpty(alert.ThreatName))
+                    lock (proc.PauseLock)
                     {
                         lock (proc.Sync)
                         {
-                            proc.AllowedThreats.Add(alert.ThreatName);
+                            proc.AllowedThreats.UnionWith(proc.Asked); // les indices montrés dans la question, et eux seuls
+                            if (!string.IsNullOrEmpty(alert.ThreatName))
+                            {
+                                proc.AllowedThreats.Add(alert.ThreatName);
+                            }
                         }
+
+                        proc.Asked.Clear();
+                        ProcessNative.Resume(proc.Pid);
+                        proc.Suspended = false;
                     }
 
-                    ProcessNative.Resume(proc.Pid);
-                    proc.Suspended = false;
+                    Family.Release(proc, alert.ThreatName);
                     _engine.Network.UnblockTemporary(proc.ImagePath);
                     _engine.Network.Guardian.OnAllowed(proc);
                 }
@@ -765,6 +838,7 @@ public sealed class ResponseManager
                     if (proc is not null)
                     {
                         proc.Handled = true;
+                        StopCompanions(proc);
                         TerminateTree(proc, "Mise en quarantaine demandée");
                     }
 
@@ -774,6 +848,7 @@ public sealed class ResponseManager
                 if (proc is not null)
                 {
                     proc.Handled = true;
+                    StopCompanions(proc);
                     TerminateTree(proc, "Mise en quarantaine demandée");
                     Thread.Sleep(300);
                 }
@@ -810,9 +885,25 @@ public sealed class ResponseManager
             return;
         }
 
-        ProcessNative.Resume(proc.Pid);
-        proc.Suspended = false;
+        lock (proc.PauseLock)
+        {
+            proc.Asked.Clear();
+            ProcessNative.Resume(proc.Pid);
+            proc.Suspended = false;
+        }
+
         _engine.Network.UnblockTemporary(proc.ImagePath);
+        Family.Release(proc, null);
+    }
+
+    /// <summary>L'utilisateur arrête le programme en pause : ceux qui étaient gelés avec lui le sont aussi.</summary>
+    private void StopCompanions(ProcessRecord proc)
+    {
+        foreach (var companion in Family.Take(proc))
+        {
+            companion.Handled = true;
+            TerminateTree(companion, "en pause avec un programme que l'utilisateur a arrêté");
+        }
     }
 
     public void Publish(ActivityKind kind, Severity severity, string title, string? detail, string? path, string? processName,

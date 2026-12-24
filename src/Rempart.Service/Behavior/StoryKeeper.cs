@@ -96,7 +96,7 @@ public sealed class StoryKeeper : IDisposable
             return;
         }
 
-        AddFact(proc, StoryStages.Of(threatName, category), score, threatName, reason);
+        AddFact(proc, StoryStages.Of(threatName, category), score, threatName, reason, filed: true);
     }
 
     /// <summary>Indice faible noté « sous surveillance » (transfert de fichiers par un script…).</summary>
@@ -142,7 +142,8 @@ public sealed class StoryKeeper : IDisposable
         }
     }
 
-    private void AddFact(ProcessRecord proc, AttackStage stage, int weight, string key, string text)
+    /// <param name="filed">Geste que le dossier d'enquête du programme a déjà noté.</param>
+    private void AddFact(ProcessRecord proc, AttackStage stage, int weight, string key, string text, bool filed = false)
     {
         if (proc.Pid <= 4 || _engine.Exclusions.IsProcessExcluded(proc.ImagePath))
         {
@@ -159,7 +160,7 @@ public sealed class StoryKeeper : IDisposable
                 Judge(_book.Launch(proc.Pid, proc.ParentPid, proc.ImagePath, proc.StartUtc, commandLine));
             }
 
-            Judge(_book.Add(new StoryFact(now, proc.Pid, proc.Name, stage, weight, key, text)));
+            Judge(_book.Add(new StoryFact(now, proc.Pid, proc.Name, stage, weight, key, text) { Filed = filed }));
         });
     }
 
@@ -208,7 +209,8 @@ public sealed class StoryKeeper : IDisposable
             {
                 bool known = _engine.Processes.GetTrust(proc).Level is TrustLevel.Microsoft or TrustLevel.Signed;
                 _engine.Response.HandleProcessThreat(proc, score, Threat, category, verdict.Narrative, shield,
-                    quarantineImage: !known && !ProcessTracker.IsAbusable(proc.ImagePath), suspendOnSuspicious: true);
+                    quarantineImage: !known && !ProcessTracker.IsAbusable(proc.ImagePath), suspendOnSuspicious: true,
+                    news: StoryJudge.Beyond(story, proc.Pid));
             }
 
             return;
@@ -221,7 +223,7 @@ public sealed class StoryKeeper : IDisposable
         if (latest is not null)
         {
             _engine.Response.HandleProcessThreat(latest, score, Threat, category, verdict.Narrative, shield, quarantineImage: false,
-                suspendOnSuspicious: true);
+                suspendOnSuspicious: true, news: StoryJudge.Beyond(story, latest.Pid), accomplices: family);
         }
     }
 

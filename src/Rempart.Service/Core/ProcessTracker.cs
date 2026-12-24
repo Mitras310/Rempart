@@ -30,6 +30,27 @@ public sealed class ProcessRecord
     /// </summary>
     public volatile bool LaunchHold;
     public DateTime LaunchHoldUtc { get; set; } = DateTime.MinValue;
+
+    /// <summary>Lancement déjà reçu et étudié : un second avis du même lancement ne le fait pas juger deux fois.</summary>
+    public volatile bool Announced;
+
+    /// <summary>Pause et reprise de ce programme : une seule à la fois.</summary>
+    public object PauseLock { get; } = new();
+
+    /// <summary>Menaces déjà réunies dans la question posée à l'utilisateur : sa réponse vaut pour toutes. Protégé par <see cref="PauseLock"/>.</summary>
+    public HashSet<string> Asked { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Score le plus haut de cette question.</summary>
+    public int AskedScore { get; set; }
+
+    /// <summary>Programmes gelés avec celui-ci, qui repartiront ou s'arrêteront avec lui : voir <see cref="FamilyPause"/>.</summary>
+    internal List<ProcessRecord> Companions { get; } = new();
+
+    /// <summary>Programme en pause avec lequel celui-ci est gelé (null : aucun).</summary>
+    internal volatile ProcessRecord? FrozenWith;
+
+    /// <summary>Question à poser sur ce programme si celui avec lequel il est gelé est autorisé.</summary>
+    internal PendingAlert? Question { get; set; }
     public DateTime LastRemoteThreadAlertUtc { get; set; } = DateTime.MinValue;
     public HashSet<string> SensitiveStores { get; } = new(StringComparer.OrdinalIgnoreCase);
     public object Sync { get; } = new();

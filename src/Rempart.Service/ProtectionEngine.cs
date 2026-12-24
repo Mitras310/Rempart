@@ -795,6 +795,7 @@ public sealed class ProtectionEngine : IDisposable
         // D'abord le pilote : il suspend ses protections (fichiers, autodéfense) avant que le service ne disparaisse.
         Driver?.Dispose();
         Stories.Dispose();
+        Response.Family.ReleaseAll();
         Adaptation.Dispose();
         Sentinels.Dispose();
         Immune.Dispose();
@@ -893,13 +894,17 @@ public sealed class ProtectionEngine : IDisposable
     /// Sans ce message, l'alerte disparaît sans explication et l'utilisateur croit le processus « débloqué »
     /// (ex. Atomic Red Team qui ferme son test resté en pause au bout de 2 minutes).
     /// </summary>
-    private void ReportClosedWhilePaused(PendingAlert a)
+    internal void ReportClosedWhilePaused(PendingAlert a)
     {
         string name = a.ProcessName ?? "Le processus";
         Response.Publish(ActivityKind.System, Severity.Low, $"Processus en pause fermé : {name}",
             $"{name} (PID {a.Pid}), mis en pause par Rempart, a été fermé avant votre décision (par le programme qui l'avait lancé, " +
             "par vous ou par Windows). Il est resté figé jusqu'à sa fermeture : il n'a pas pu poursuivre. Aucune action nécessaire.",
             a.Path, a.ProcessName, a.Pid, a.ShieldId, ActionTaken.None, a.ThreatName, a.Score);
+        if (a.Pid is int pid)
+        {
+            Response.Family.PassOn(pid, a.ThreatName, a.Score, a.ShieldId);
+        }
     }
 
     private void WarmUpTrust()

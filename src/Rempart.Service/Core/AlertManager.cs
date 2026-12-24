@@ -18,7 +18,7 @@ public sealed class AlertManager
             var duplicate = _alerts.Values.FirstOrDefault(a =>
                 a.Kind == alert.Kind && a.Pid == alert.Pid &&
                 string.Equals(a.Path, alert.Path, StringComparison.OrdinalIgnoreCase) &&
-                (DateTime.UtcNow - a.CreatedUtc).TotalMinutes < 10);
+                (a.Kind == AlertKind.SuspendedProcess || (DateTime.UtcNow - a.CreatedUtc).TotalMinutes < 10)); // en pause : une seule question, tant qu'elle attend
             if (duplicate is not null)
             {
                 return duplicate;
@@ -36,6 +36,36 @@ public sealed class AlertManager
         Raised?.Invoke(alert);
         Changed?.Invoke();
         return alert;
+    }
+
+    /// <summary>
+    /// Précise une question qui attend déjà, sans la reposer : un indice de plus, les programmes gelés avec celui en cause. Trois ajouts au
+    /// plus : elle doit rester lisible. Vrai si la question montre cette précision.
+    /// </summary>
+    public bool Complete(PendingAlert asked, int score, string addition)
+    {
+        bool shown;
+        lock (_lock)
+        {
+            if (!_alerts.TryGetValue(asked.Id, out var known))
+            {
+                return false; // tranchée entre-temps
+            }
+
+            string detail = known.Detail ?? "";
+            bool there = detail.Contains(addition, StringComparison.Ordinal), room = !there && known.Additions < 3;
+            shown = there || room;
+            _alerts[known.Id] = new PendingAlert
+            {
+                Id = known.Id, CreatedUtc = known.CreatedUtc, Kind = known.Kind, Severity = known.Severity, Title = known.Title,
+                Detail = room ? detail + addition : detail, Additions = known.Additions + (room ? 1 : 0),
+                Pid = known.Pid, ProcessName = known.ProcessName, Path = known.Path, ThreatName = known.ThreatName,
+                Score = Math.Max(known.Score, score), ShieldId = known.ShieldId
+            };
+        }
+
+        Changed?.Invoke();
+        return shown;
     }
 
     public PendingAlert? Take(string id)

@@ -674,9 +674,14 @@ public sealed class MainViewModel : ObservableObject
 
         foreach (var alert in status.Alerts.OrderBy(a => a.CreatedUtc))
         {
-            if (Alerts.All(a => a.Id != alert.Id))
+            var shown = Alerts.FirstOrDefault(a => a.Id == alert.Id);
+            if (shown is null)
             {
                 Alerts.Insert(0, alert);
+            }
+            else if (shown.Detail != alert.Detail || shown.Score != alert.Score)
+            {
+                Alerts[Alerts.IndexOf(shown)] = alert; // un indice de plus sur la même question
             }
         }
 

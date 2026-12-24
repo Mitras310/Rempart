@@ -23,7 +23,11 @@ public enum AttackStage
 }
 
 /// <summary>Un indice rattaché à un processus : étape, poids (0-100), clé (un même indice répété ne compte qu'une fois).</summary>
-public sealed record StoryFact(DateTime Utc, int Pid, string Process, AttackStage Stage, int Weight, string Key, string Text);
+public sealed record StoryFact(DateTime Utc, int Pid, string Process, AttackStage Stage, int Weight, string Key, string Text)
+{
+    /// <summary>Indice déjà rangé dans le dossier d'enquête de ce programme (son lancement, un geste signalé par un bouclier).</summary>
+    public bool Filed { get; init; }
+}
 
 /// <summary>Verdict sur une famille de processus (un programme, ses enfants, leurs enfants…).</summary>
 /// <param name="Score">Score de l'enchaînement (0-100).</param>
@@ -656,11 +660,20 @@ public static class StoryJudge
         return stages;
     }
 
+    /// <summary>L'étape la plus forte, plus la moitié de chacune des autres.</summary>
+    private static int Total(List<(AttackStage Stage, int Strength)> stages) =>
+        stages.Count == 0 ? 0 : Math.Min(100, stages[0].Strength + stages.Skip(1).Sum(s => (s.Strength + 1) / 2));
+
+    /// <summary>
+    /// Ce que l'histoire apprend de plus sur un programme que son propre dossier : les indices de sa famille, et ceux de lui que
+    /// l'enquête n'a pas encore. Sans ce tri, un même indice comptait deux fois : au lancement, puis dans le récit.
+    /// </summary>
+    public static int Beyond(Story story, int pid) => Total(StagesOf(story.Facts.Where(f => !(f.Filed && f.Pid == pid)), story.Interactive));
+
     public static StoryVerdict Judge(Story story)
     {
         var stages = StagesOf(story.Facts, story.Interactive);
-        int score = stages.Count == 0 ? 0 : stages[0].Strength + stages.Skip(1).Sum(s => (s.Strength + 1) / 2);
-        score = Math.Min(100, score);
+        int score = Total(stages);
         bool decisive = stages.Any(s => Decisive.Contains(s.Stage) && s.Strength >= 30);
         bool canQuarantine = stages.Count >= 2 && (decisive || stages.Count >= 4);
         int strongest = story.Facts.Count == 0 ? 0 : story.Facts.Where(f => f.Stage != AttackStage.Discovery).Select(f => f.Weight).DefaultIfEmpty(0).Max();
@@ -836,7 +849,7 @@ public static class StoryStages
             foreach (var f in cmd.Findings.Where(f => f.Score >= 10))
             {
                 var stage = Of(f.RuleId + " " + f.Name, f.Category);
-                facts.Add(new StoryFact(utc, pid, name, stage, f.Score, f.RuleId, $"{name} : {f.Description}"));
+                facts.Add(new StoryFact(utc, pid, name, stage, f.Score, f.RuleId, $"{name} : {f.Description}") { Filed = true });
             }
         }
 
@@ -856,7 +869,7 @@ public static class StoryStages
             {
                 // Première phrase seulement (l'avis du modèle, sans sa liste de raisons) : le récit reste court.
                 string why = top.Description.Split(" · ")[0];
-                facts.Add(new StoryFact(utc, pid, name, AttackStage.Origin, content, "ORIGIN", $"{name} : {why}"));
+                facts.Add(new StoryFact(utc, pid, name, AttackStage.Origin, content, "ORIGIN", $"{name} : {why}") { Filed = true });
             }
         }
 

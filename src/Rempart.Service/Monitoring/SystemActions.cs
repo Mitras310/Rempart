@@ -81,6 +81,11 @@ internal sealed class SystemActions
                     throw new InvalidOperationException($"Rempart a mis {name} en pause : décidez dans le tableau de bord (Autoriser ou Arrêter).");
                 }
 
+                if (rec?.FrozenWith is { } head)
+                {
+                    throw new InvalidOperationException($"{name} est en pause avec {head.Name} : décidez dans le tableau de bord (Autoriser ou Arrêter).");
+                }
+
                 if (!ProcessNative.Resume(r.Pid))
                 {
                     throw new InvalidOperationException($"Windows refuse de reprendre {name}.");
