@@ -26,7 +26,8 @@ public sealed partial class PersistenceShield : ShieldBase
 
     /// <summary>Emplacement de registre surveillé (relatif à HKLM, à la ruche d'un utilisateur ou à ses classes).</summary>
     private sealed record RegLocation(Scope Scope, string SubKey, PersistenceKind Kind, string Label, int BaseScore,
-        string[]? Values = null, string? Expected = null, bool Recursive = false, string? SubKeyValue = null);
+        string[]? Values = null, string? Expected = null, bool Recursive = false, string? SubKeyValue = null,
+        bool Certain = true); // faux : cette différence peut venir d'une autre version de Windows, on demande sans rien changer
 
     private enum Scope { Machine, User, UserClasses, MachineClasses }
 
@@ -815,6 +816,12 @@ public sealed partial class PersistenceShield : ShieldBase
         if (writer is not null && !serviceProxy && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky && !selfInstalled && relay is null && delivery is null)
         {
             verdict = verdict with { Score = Math.Min(verdict.Score, suspicious - 1) };
+        }
+
+        if (verdict.Score >= malicious && previous is null && entry.Location is { Certain: false })
+        {
+            AskUnknownSetting(entry);
+            return false;
         }
 
         if (verdict.Score >= malicious)

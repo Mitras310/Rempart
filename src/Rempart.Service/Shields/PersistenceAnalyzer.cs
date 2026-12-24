@@ -133,7 +133,7 @@ public static class PersistenceAnalyzer
         {
             // Userinit « …userinit.exe,C:\x.exe » : on juge la partie AJOUTÉE à la valeur attendue.
             string extra = command.Replace(change.Expected!, "", StringComparison.OrdinalIgnoreCase).Trim(' ', ',', ';', '\0');
-            if (extra.Length > 0)
+            if (extra.Length > 0 && !extra.EndsWith('\\')) // « C:\ailleurs\WINTRUST.DLL » : le même nom dans un autre dossier, pas un ajout
             {
                 command = extra;
             }

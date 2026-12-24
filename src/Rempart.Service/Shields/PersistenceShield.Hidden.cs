@@ -1,4 +1,6 @@
 ﻿using Microsoft.Win32;
+using Rempart.Core.Ipc;
+using Rempart.Core.Models;
 using Rempart.Core.Util;
 
 namespace Rempart.Service.Shields;
@@ -103,7 +105,8 @@ public sealed partial class PersistenceShield
             using var key = hklm.OpenSubKey(location.SubKey);
             if (key is not null)
             {
-                AddValue(map, "HKLM", key, location, location.SubKey, location.Values![0]);
+                string value = location.Values![0];
+                AddValue(map, "HKLM", key, location with { Certain = OutsideWindows(key.GetValue(value) as string) }, location.SubKey, value);
             }
         }
 
@@ -162,15 +165,69 @@ public sealed partial class PersistenceShield
             return;
         }
 
+        // Remis d'office seulement si la bibliothèque inscrite n'est sûrement pas celle de Windows, et si la vraie est bien là pour la remplacer.
+        string? genuine = WindowsModule(library, subKey.Contains("WOW6432Node", StringComparison.OrdinalIgnoreCase));
+        bool certain = genuine is not null && key.GetValue(libraryValue) is string loaded && ForeignModule(loaded, library);
         foreach (var (name, expected) in new[] { (libraryValue, library), (functionValue, function) })
         {
             if (key.GetValue(name) is string data)
             {
-                AddValue(map, "HKLM", key, new RegLocation(Scope.Machine, subKey, PersistenceKind.SensitiveValue, SignatureLabel, 95, new[] { name },
-                    SameModule(data, expected) ? data : expected), subKey, name);
+                string normal = SameModule(data, expected) ? data : name == libraryValue ? genuine ?? expected : expected;
+                AddValue(map, "HKLM", key, new RegLocation(Scope.Machine, subKey, PersistenceKind.SensitiveValue, SignatureLabel, 95, new[] { name }, normal, Certain: certain), subKey, name);
             }
         }
     }
+
+    /// <summary>Même lecture sur une clé d'essai : ce que Rempart en pense, et s'il se permettrait d'y toucher.</summary>
+    internal static List<(PersistenceChange Change, bool Certain)> SignatureEntries(RegistryKey root, string subKey)
+    {
+        var map = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        CaptureSignature(map, root, subKey, "Dll", "FuncName", "pwrshsip.dll", "PsVerifyHash");
+        return map.Values.Select(e => (ToChangeStatic(e, null)!, e.Location!.Certain)).ToList();
+    }
+
+    /// <summary>Dossiers où Windows range ces bibliothèques : celle de PowerShell est à part dans Windows 10.</summary>
+    private static readonly string[] ModuleFolders = { "", @"WindowsPowerShell\v1.0" };
+
+    /// <summary>Chemin de la bibliothèque de Windows sur ce PC (null : introuvable).</summary>
+    internal static string? WindowsModule(string library, bool wow)
+    {
+        string system = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), wow ? "SysWOW64" : "System32");
+        return ModuleFolders.Select(folder => Path.Combine(system, folder, library)).FirstOrDefault(File.Exists);
+    }
+
+    /// <summary>Sûrement pas la bibliothèque de Windows : un autre nom, ou un dossier hors de Windows (ou ouvert à tous).</summary>
+    internal static bool ForeignModule(string data, string expected)
+    {
+        string path = Environment.ExpandEnvironmentVariables(data).Trim().Trim('"');
+        return !Path.GetFileName(path).Equals(expected, StringComparison.OrdinalIgnoreCase) || OutsideWindows(path);
+    }
+
+    private static bool OutsideWindows(string? data)
+    {
+        string path = Environment.ExpandEnvironmentVariables(data ?? "").Trim().Trim('"');
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+        return path.Contains('\\') && (!path.StartsWith(windows, StringComparison.OrdinalIgnoreCase) || path.Contains("..", StringComparison.Ordinal) || PersistenceAnalyzer.IsRiskyLocation(path));
+    }
+
+    /// <summary>
+    /// Réglage profond de Windows inconnu dès la première lecture (labo du 24/12 : Windows 10 range une bibliothèque ailleurs que Windows 11, et
+    /// Rempart avait « réparé » un réglage sain). Sans l'avoir vu changer, il pose la question et ne touche à rien.
+    /// </summary>
+    private void AskUnknownSetting(Entry entry)
+    {
+        const string title = "Réglage de Windows inhabituel";
+        string detail = $"{entry.Location!.Label} : « {entry.ValueName} » = {Truncate(entry.Data, 200)}. Ce réglage était déjà là à l'arrivée de Rempart : il peut venir de votre version " +
+                        "de Windows, ou d'un virus déjà installé. Rempart n'a rien changé. Lancez une analyse complète pour vérifier.";
+        string where = $@"{entry.Root}\{entry.SubKey}";
+        Engine.Alerts.Raise(new PendingAlert
+        {
+            Kind = AlertKind.SuspiciousActivity, Severity = Severity.High, Title = title, Detail = detail, Path = where, ThreatName = UnknownSettingThreat, Score = 75, ShieldId = Id
+        });
+        PublishSetting(ActivityKind.Detection, Severity.High, title, detail, where, null, ActionTaken.Logged, UnknownSettingThreat, 75);
+    }
+
+    private const string UnknownSettingThreat = "Rempart:Evasion/UnknownWindowsSetting";
 
     /// <summary>« WINTRUST.DLL » ou « C:\Windows\System32\WINTRUST.DLL » : la même pièce de Windows. Rangée ailleurs, ce n'est plus elle.</summary>
     internal static bool SameModule(string data, string expected)
@@ -182,6 +239,6 @@ public sealed partial class PersistenceShield
         }
 
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        return new[] { "System32", "SysWOW64" }.Any(folder => path.Equals(Path.Combine(windows, folder, expected), StringComparison.OrdinalIgnoreCase));
+        return new[] { "System32", "SysWOW64" }.Any(system => ModuleFolders.Any(folder => path.Equals(Path.Combine(windows, system, folder, expected), StringComparison.OrdinalIgnoreCase)));
     }
 }
