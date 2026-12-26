@@ -186,7 +186,7 @@ public sealed partial class ProcessShield
     /// Code caché trouvé dans la mémoire d'un programme en marche : trop courant pour agir seul, il est rapproché de ce que l'on sait déjà
     /// du fichier. Au plus une pause et une question.
     /// </summary>
-    internal void OnHiddenCode(ProcessRecord rec, string text)
+    internal void OnMemoryExam(ProcessRecord rec, string text)
     {
         if (rec.Handled || rec.Suspended || rec.Case is not { } file)
         {
@@ -202,7 +202,7 @@ public sealed partial class ProcessShield
         }
 
         var (malicious, suspicious) = Engine.Settings.Thresholds;
-        var conclusion = Detective.JudgeHiddenCode(file, text, malicious, suspicious);
+        var conclusion = Detective.JudgeWithMemory(file, text, malicious, suspicious);
         if (conclusion.Ruling == Ruling.Pause)
         {
             ApplyConclusion(rec, file, conclusion, conclusion.Weight, null);

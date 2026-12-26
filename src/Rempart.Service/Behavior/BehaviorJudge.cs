@@ -449,7 +449,7 @@ public sealed class BehaviorJudge : IDisposable
     }
 
     /// <summary>Taille à partir de laquelle du code hors fichier ressemble à un programme déplié, pas à un simple relais posé par un autre logiciel.</summary>
-    private const ulong HiddenProgramBytes = 16 * 1024;
+    private const ulong NotableBytes = 16 * 1024;
 
     /// <summary>Premier échange réseau d'un programme surveillé : moment clé. Appelé du fil des événements : rien n'y est retenu.</summary>
     public void OnFirstContact(int pid)
@@ -492,9 +492,9 @@ public sealed class BehaviorJudge : IDisposable
             }
 
             CompareWithKnownThreats(d, report);
-            if (report.CodeOutsideFilesBytes >= HiddenProgramBytes && _engine.Processes.Get(d.Pid) is { } running)
+            if (report.CodeOutsideFilesBytes >= NotableBytes && _engine.Processes.Get(d.Pid) is { } running)
             {
-                _engine.ProcessShield.OnHiddenCode(running, hidden);
+                _engine.ProcessShield.OnMemoryExam(running, hidden);
             }
         }
 

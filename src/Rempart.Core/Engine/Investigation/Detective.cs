@@ -212,7 +212,7 @@ public static class Detective
     /// porte déjà un vrai défaut, c'est un second témoin : la question est posée, jamais plus. Labo du 26/12 : un voleur de données signé d'un
     /// certificat de trois jours gardait 200 Ko de code caché ; les deux faits étaient vus, chacun de son côté.
     /// </summary>
-    public static Conclusion JudgeHiddenCode(CaseFile file, string text, int maliciousThreshold, int suspiciousThreshold) =>
+    public static Conclusion JudgeWithMemory(CaseFile file, string text, int maliciousThreshold, int suspiciousThreshold) =>
         file is { Running: true, Flawed: true, Alibis.Count: 0 } && file.Clues.Any(c => c.Lens == Lens.Origin && c.Weight >= DecisiveOrigin)
             ? Weigh(new CaseFile(file, running: true).Add(Lens.Behaviour, LineMinimum, text), maliciousThreshold, suspiciousThreshold, Ruling.Pause)
             : Conclusion.Nothing;
