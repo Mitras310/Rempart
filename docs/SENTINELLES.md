@@ -90,4 +90,5 @@ des boucliers. Réactivez-les ensuite.
 - Réglages : `C:\ProgramData\Rempart\sentinels.json` ; mémoire : `sentinels.mem` ; à examiner : `sentinels-suspects.json`.
 - Code : `src/Rempart.Service/Sentinels/` (instincts, colonie, lien avec le service).
 - Mesurer l'impact sans aucune action : `Rempart.Service.exe --sentinel-bench --mode meute --seconds 60`.
-- Vérifier : `Rempart.Service.exe --selftest` (instincts, mémoire, vraie colonie dans un dossier temporaire).
+- Vérifier : `Rempart.Service.exe --selftest` (instincts, mémoire, vraie colonie dans un dossier temporaire). Ces deux options
+  demandent `Rempart.SelfTests.dll` (projet `src/Rempart.SelfTests`), absent de la version publiée.

@@ -59,6 +59,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Echec de publication : $proj" }
     }
 
+    # Essais internes (--launch-check, --firewall-check...) : dans le paquet du labo seulement, jamais dans la version livree.
+    dotnet build src\Rempart.SelfTests\Rempart.SelfTests.csproj -c Release -nologo -v minimal
+    if ($LASTEXITCODE -ne 0) { throw "Echec de compilation : Rempart.SelfTests" }
+    Copy-Item (Join-Path $env:LOCALAPPDATA 'Rempart\artifacts\bin\Rempart.SelfTests\release\Rempart.SelfTests.dll') "$Out\Rempart" -Force
+
     Write-Host "==> Publication du banc d'essai" -ForegroundColor Cyan
     dotnet publish 'tools\Rempart.LabSim\Rempart.LabSim.csproj' -c Release -r win-x64 --self-contained true `
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$Out\LabSim" -nologo -v minimal

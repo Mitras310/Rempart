@@ -39,7 +39,9 @@ try {
 
     if ($SelfTest) {
         Write-Host "==> Auto-test du moteur" -ForegroundColor Cyan
-        dotnet run --project "src\Rempart.Service\Rempart.Service.csproj" -c $Configuration --no-build -- --selftest
+        dotnet build "src\Rempart.SelfTests\Rempart.SelfTests.csproj" -c $Configuration -nologo -v minimal
+        if ($LASTEXITCODE -ne 0) { throw "Echec de compilation de l'auto-test" }
+        & (Join-Path $work "artifacts\bin\Rempart.Service\$($Configuration.ToLowerInvariant())\Rempart.Service.exe") --selftest
         if ($LASTEXITCODE -ne 0) { throw "Auto-test en echec" }
     }
 

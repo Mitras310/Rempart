@@ -298,14 +298,17 @@ quarantine too).
 | Command | Effect |
 |---|---|
 | `Rempart.exe --demo` | Interface with demo data. |
-| `Rempart.Service.exe --selftest` | Engine self-test on harmless samples generated in memory. |
+| `Rempart.Service.exe --selftest` | (1) Engine self-test on harmless samples generated in memory. |
 | `Rempart.Service.exe --scan <file\|folder> [--all]` | Command-line scan. |
-| `Rempart.Service.exe --command-audit` | Judges every real command on this PC (programs, startup entries, services) to check for false alarms; read-only. |
+| `Rempart.Service.exe --command-audit` | (1) Judges every real command on this PC (programs, startup entries, services) to check for false alarms; read-only. |
 | `Rempart.Service.exe --safe-dev` | Service in console mode (not elevated: kernel shields degraded, no decoys). |
 | `Rempart.Service.exe --update-signatures [--out <folder>] [--abusech-key <key>]` | Downloads signature-base and Feodo (and MalwareBazaar with a key). Default: `C:\ProgramData\Rempart\Signatures` (admin) or `%LOCALAPPDATA%\Rempart\signatures`. |
-| `Rempart.Service.exe --firewall-check` | (administrator) Sets real firewall filters for the duration of the test and checks their effect. |
-| `Rempart.Service.exe --monitor-check` | Task-manager measurements on this PC (read-only). |
-| `Rempart.Service.exe --yara-stats [--sigdir <folder>]` | YARA loading statistics (active, skipped and why, by category). |
+| `Rempart.Service.exe --firewall-check` | (1) (administrator) Sets real firewall filters for the duration of the test and checks their effect. |
+| `Rempart.Service.exe --monitor-check` | (1) Task-manager measurements on this PC (read-only). |
+| `Rempart.Service.exe --yara-stats [--sigdir <folder>]` | (1) YARA loading statistics (active, skipped and why, by category). |
+
+(1) Developer tools: they live in `Rempart.SelfTests.dll`, which is not part of the released version. Build
+`src/Rempart.SelfTests` to use them (same for `--behavior-audit` and `--memsig-check`).
 
 To test real-time protection: **Settings → Test the protection**. A harmless test file is dropped in Downloads, then
 neutralized in under a second.
@@ -374,6 +377,7 @@ activity log, kept 14 and 30 days), `Signatures\` and `Rules\`.
 ```
 src/Rempart.Core      scan engine, rules, quarantine, exclusions, IPC protocol (no external dependency)
 src/Rempart.Service   Windows service: shields, ETW, WFP, threat response, control channel
+src/Rempart.SelfTests self-tests and measurements for developers (never shipped)
 src/Rempart.UI        WPF interface (Rempart.exe)
 src/Rempart.Setup     installer and uninstaller (.NET Framework 4.8, shipped with Windows)
 scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, package-release.ps1 + zip-release.ps1

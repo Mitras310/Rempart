@@ -29,4 +29,9 @@
     <ProjectReference Include="..\Rempart.Core\Rempart.Core.csproj" />
   </ItemGroup>
 
+  <!-- Auto-test : projet à part, jamais livré. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rempart.SelfTests" />
+  </ItemGroup>
+
 </Project>

@@ -250,14 +250,17 @@ pour supprimer aussi la quarantaine).
 | Commande | Effet |
 |---|---|
 | `Rempart.exe --demo` | Interface avec des données de démonstration. |
-| `Rempart.Service.exe --selftest` | Auto-test du moteur sur des échantillons inoffensifs générés en mémoire. |
+| `Rempart.Service.exe --selftest` | (1) Auto-test du moteur sur des échantillons inoffensifs générés en mémoire. |
 | `Rempart.Service.exe --scan <fichier\|dossier> [--all]` | Analyse en ligne de commande. |
-| `Rempart.Service.exe --command-audit` | Juge toutes les commandes réelles de ce PC (programmes, démarrages, services) : contrôle des fausses alertes, lecture seule. |
+| `Rempart.Service.exe --command-audit` | (1) Juge toutes les commandes réelles de ce PC (programmes, démarrages, services) : contrôle des fausses alertes, lecture seule. |
 | `Rempart.Service.exe --safe-dev` | Service en mode console (non élevé : boucliers noyau en mode dégradé, sans leurres). |
 | `Rempart.Service.exe --update-signatures [--out <dossier>] [--abusech-key <clé>]` | Télécharge signature-base + Feodo (+ MalwareBazaar avec une clé). Par défaut : `C:\ProgramData\Rempart\Signatures` (admin) ou `%LOCALAPPDATA%\Rempart\signatures`. |
-| `Rempart.Service.exe --firewall-check` | (administrateur) Pose de vrais filtres de pare-feu le temps de l'essai et vérifie leur effet. |
-| `Rempart.Service.exe --monitor-check` | Mesures du gestionnaire des tâches sur ce PC (lecture seule). |
-| `Rempart.Service.exe --yara-stats [--sigdir <dossier>]` | Statistiques de chargement des règles YARA (actives, ignorées et pourquoi, par catégorie). |
+| `Rempart.Service.exe --firewall-check` | (1) (administrateur) Pose de vrais filtres de pare-feu le temps de l'essai et vérifie leur effet. |
+| `Rempart.Service.exe --monitor-check` | (1) Mesures du gestionnaire des tâches sur ce PC (lecture seule). |
+| `Rempart.Service.exe --yara-stats [--sigdir <dossier>]` | (1) Statistiques de chargement des règles YARA (actives, ignorées et pourquoi, par catégorie). |
+
+(1) Outils pour développeurs : ils sont dans `Rempart.SelfTests.dll`, absent de la version publiée. Compiler
+`src/Rempart.SelfTests` pour s'en servir (de même pour `--behavior-audit` et `--memsig-check`).
 
 Pour tester la protection temps réel : **Paramètres → Tester la protection**. Un fichier de test inoffensif est déposé dans
 Téléchargements, puis neutralisé en moins d'une seconde.
@@ -325,6 +328,7 @@ journal d'activité JSONL, 14 et 30 jours), `Signatures\` et `Rules\`.
 ```
 src/Rempart.Core      moteur d'analyse, règles, quarantaine, exclusions, protocole IPC (aucune dépendance externe)
 src/Rempart.Service   service Windows : boucliers, ETW, WFP, réponse aux menaces, canal de contrôle
+src/Rempart.SelfTests auto-tests et mesures pour les développeurs (jamais livrés)
 src/Rempart.UI        interface WPF (Rempart.exe)
 src/Rempart.Setup     installateur et programme de désinstallation (.NET Framework 4.8, fourni avec Windows)
 scripts/              build.ps1, install.ps1, uninstall.ps1, dev-build.ps1, package-release.ps1 + zip-release.ps1 (zip téléchargeable)

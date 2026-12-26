@@ -84,20 +84,31 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Echec de compilation : Rempart.Setup" }
     Copy-Item (Join-Path $setupLite 'Rempart.Setup.exe') $out -Force
     Remove-Item -Recurse -Force $setupLite
+
+    if ($SelfTest) {
+        dotnet build src\Rempart.SelfTests\Rempart.SelfTests.csproj -c Release -nologo -v minimal "-p:Version=$Version"
+        if ($LASTEXITCODE -ne 0) { throw "Echec de compilation : Rempart.SelfTests" }
+    }
 }
 finally { Pop-Location }
 
 $service = Join-Path $out 'Rempart.Service.exe'
 if ($SelfTest) {
-    Write-Host "==> Auto-test du moteur" -ForegroundColor Cyan
-    & $service --selftest
-    if ($LASTEXITCODE -ne 0) { throw "Auto-test en echec" }
-    if (Test-Path (Join-Path $sigCache 'signature-base.rybin')) {
-        # Deuxieme passage sans les regles publiques, comme sur une machine neuve (GitHub) : un test ne doit pas dependre d'elles.
-        Write-Host "==> Auto-test du moteur, sans les regles publiques" -ForegroundColor Cyan
-        & $service --selftest --no-yara
-        if ($LASTEXITCODE -ne 0) { throw "Auto-test en echec sans les regles publiques" }
+    # Essais a cote du programme livre le temps du controle, puis retires : ils ne partent jamais chez les gens.
+    $selfTests = Join-Path $out 'Rempart.SelfTests.dll'
+    Copy-Item (Join-Path $work 'artifacts\bin\Rempart.SelfTests\release\Rempart.SelfTests.dll') $selfTests -Force
+    try {
+        Write-Host "==> Auto-test du moteur" -ForegroundColor Cyan
+        & $service --selftest
+        if ($LASTEXITCODE -ne 0) { throw "Auto-test en echec" }
+        if (Test-Path (Join-Path $sigCache 'signature-base.rybin')) {
+            # Deuxieme passage sans les regles publiques, comme sur une machine neuve (GitHub) : un test ne doit pas dependre d'elles.
+            Write-Host "==> Auto-test du moteur, sans les regles publiques" -ForegroundColor Cyan
+            & $service --selftest --no-yara
+            if ($LASTEXITCODE -ne 0) { throw "Auto-test en echec sans les regles publiques" }
+        }
     }
+    finally { Remove-Item -Force $selfTests }
     $code = Invoke-RempartTool (Join-Path $out 'Rempart.Setup.exe') @('--selftest') 120
     if ($code -ne 0) { throw "Auto-test de Rempart.Setup.exe en echec (rapport : $env:TEMP\Rempart-Setup-selftest.txt)" }
 }
@@ -118,6 +129,7 @@ if ($UpdateSignatures) {
 }
 
 Get-ChildItem $out -Filter *.pdb | Remove-Item -Force
+if (Get-ChildItem $out -Recurse -Filter 'Rempart.SelfTests*') { throw "Les essais internes ne doivent pas etre livres : $out" }
 Copy-Item (Join-Path $root 'scripts\install.ps1'), (Join-Path $root 'scripts\uninstall.ps1'), (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD-PARTY-NOTICES.txt') $out -Force
 Copy-Item (Join-Path $root 'scripts\release\*') $out -Force
 

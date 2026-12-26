@@ -4,6 +4,7 @@
   </Configurations>
   <Folder Name="/src/">
     <Project Path="src/Rempart.Core/Rempart.Core.csproj" />
+    <Project Path="src/Rempart.SelfTests/Rempart.SelfTests.csproj" />
     <Project Path="src/Rempart.Service/Rempart.Service.csproj" />
     <Project Path="src/Rempart.Setup/Rempart.Setup.csproj" />
     <Project Path="src/Rempart.UI/Rempart.UI.csproj" />
