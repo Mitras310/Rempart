@@ -1,0 +1,53 @@
+using System;
+using System.IO;
+using System.Linq;
+using Microsoft.Win32;
+
+namespace Rempart.UI.Services;
+
+/// <summary>
+/// Pourquoi le service ne répond plus. Le 24/12/2026, un autre antivirus a retiré Rempart.Service.dll : le service a tenu jusqu'à
+/// l'extinction du PC, puis n'a plus démarré, sans que rien ne le dise. Une protection absente doit se voir.
+/// </summary>
+internal static class ServiceHealth
+{
+    public const string DownloadPage = "https://github.com/Mitras310/Rempart/releases";
+
+    /// <summary>Temps laissé au service pour répondre : Windows lui accorde déjà deux minutes au démarrage du PC.</summary>
+    public static readonly TimeSpan Patience = TimeSpan.FromMinutes(3);
+
+    private static readonly string[] Essential = { "Rempart.Service.exe", "Rempart.Service.dll", "Rempart.Core.dll" };
+
+    /// <summary>Un fichier indispensable manque dans le dossier du service installé (faux aussi quand on ne peut pas le savoir).</summary>
+    public static bool FilesRemoved() => InstalledFolder() is { } folder && MissingFrom(folder);
+
+    internal static bool MissingFrom(string folder) => Directory.Exists(folder) && Essential.Any(f => !File.Exists(Path.Combine(folder, f)));
+
+    public static DesktopNotice Notice(bool filesRemoved) => filesRemoved
+        ? new DesktopNotice(NoticeKind.Suspect, "Rempart ne protège plus ce PC", "Un de ses fichiers a disparu", null,
+            "Relancez l'installateur de Rempart et choisissez Réparer.",
+            "Un autre antivirus a pu le prendre pour un virus. Vos réglages et la quarantaine sont gardés.")
+        : new DesktopNotice(NoticeKind.Suspect, "Rempart ne protège plus ce PC", "Son service est arrêté", null,
+            "Ouvrez Rempart, puis cliquez sur « Démarrer le service ».");
+
+    private static string? InstalledFolder()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Rempart");
+            string? image = key?.GetValue("ImagePath") as string;
+            if (string.IsNullOrWhiteSpace(image))
+            {
+                return null;
+            }
+
+            image = image.Trim();
+            string exe = image[0] == '"' ? image[1..].Split('"')[0] : image;
+            return Path.GetDirectoryName(Environment.ExpandEnvironmentVariables(exe));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}

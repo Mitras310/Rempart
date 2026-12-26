@@ -43,7 +43,7 @@ dépliés dès leur arrivée — texte découpé, Base64, codes de caractères, 
 feraient, avec les commandes cachées montrées dans l'alerte), archives ZIP et documents Office (macros, modèles distants, Follina), heuristiques de nom (double
 extension, RTLO), marque du Web, et vérification Authenticode hors-ligne (signature intégrée et catalogues Windows).
 
-### Les cerveaux : sept façons d'arriver à une décision
+### Les cerveaux : huit façons d'arriver à une décision
 
 Chacun tourne sur votre PC, sans Internet, et a son interrupteur dans les *Paramètres*. Ils alimentent un seul centre de
 décision, qui ouvre un dossier par lancement, regroupe les indices qui disent la même chose, vérifie les alibis, puis
@@ -57,6 +57,7 @@ autorise, met en pause ou arrête.
 | **Discernement** | Juge ce que les programmes se font entre eux pendant qu'ils tournent (ci-dessous). |
 | **Mémoire du PC** | Retient les programmes que vous utilisez tous les jours et ce qui les lance, sur ce PC seulement. Le jamais vu pèse un peu plus, jamais assez pour agir seul. |
 | **Vigilance** | Redouble d'attention aux moments à risque (archive téléchargée qu'on ouvre, installateur ou script téléchargé qu'on lance) et garde 7 jours l'origine de chaque fichier déposé. |
+| **Gardien du réseau** | Regarde quels programmes inconnus vont sur Internet, à quel rythme ils rappellent et quels serveurs ils joignent. Dans cette version, il observe seulement : il note ce qu'il aurait fait et ne bloque rien de lui-même. |
 | **Adaptation** | Règle l'effort de Rempart sur le PC : les sentinelles et les analyses complètes ralentissent pendant un jeu ou un film en plein écran, sur batterie ou quand la mémoire manque. La protection en temps réel et la détection ne changent pas. |
 
 ### Discernement : un jugement d'analyste
@@ -181,10 +182,16 @@ l'événement, programme, famille de menace, certitude, action effectuée et bou
 **Zéro faux positif gênant** : un logiciel signé par un éditeur de confiance n'est jamais mis en quarantaine sur simple
 soupçon ; quarantaine chiffrée et restaurable en un clic (avec ajout automatique aux fichiers de confiance) ; exclusions par
 dossier, fichier, processus ou empreinte ; mode « surveillance seule » pour valider avant de bloquer.
-Version 0.7.0, avec toutes les règles et la sensibilité maximale, sur notre PC de développement : **0 fausse alerte** sur
-24 486 fichiers de `C:\Program Files`, 12 178 de `C:\Program Files (x86)`, 11 846 de `AppData\Local\Programs` (VS Code,
+Version 0.8.0, avec toutes les règles et la sensibilité normale, sur notre PC de développement : **0 fausse alerte** sur
+24 484 fichiers de `C:\Program Files`, 12 179 de `C:\Program Files (x86)`, 11 846 de `AppData\Local\Programs` (VS Code,
 Cursor…) et 8 544 de `C:\Windows\System32`, après correction des cas trouvés sur ce même PC. La seule alerte était justifiée :
-un pilote noyau vulnérable connu (liste LOLDrivers), livré avec un outil de carte graphique.
+un pilote noyau vulnérable connu (liste LOLDrivers), livré avec un outil de carte graphique. En sensibilité maximale, 30 de ces
+fichiers sont notés suspects.
+
+Des programmes absents de notre PC sont une épreuve plus dure : sur 998 programmes récents du catalogue winget, examinés sans
+les lancer, chacun avec un modèle qui ne l'avait jamais vu, Rempart en signale encore **66**, dont 18 assez fort pour une quarantaine.
+Beaucoup font ce que font aussi des virus, comme changer les réglages de Defender. Attendez-vous à quelques questions inutiles
+avec des outils peu connus.
 
 Architecture détaillée : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -332,11 +339,12 @@ Aucun laboratoire indépendant n'a testé Rempart. Ce sont nos propres tests, su
 MalwareBazaar choisis par une règle fixée avant chaque test, dans notre propre machine virtuelle sans réseau. Ils sont petits :
 ce n'est pas un taux de détection général.
 
-### Version 0.7.0 (22 décembre 2026)
+### Version d'essai de la 0.8.0 (26 décembre 2026)
 
-Rempart a affronté 60 échantillons, avec Defender coupé. Il en a arrêté **55** : 48 bloqués ou mis en quarantaine, 7 mis en
-pause en attendant la décision de l'utilisateur. Deux avaient déjà fini de s'exécuter. Il n'a donné aucune alerte pour les
-5 autres.
+Rempart a affronté 60 échantillons, avec Defender coupé. Il en a arrêté **57** : 41 bloqués ou mis en quarantaine, 16 mis en
+pause en attendant la décision de l'utilisateur. Trois avaient déjà fini de s'exécuter. Un n'a donné qu'une alerte, un a
+seulement été surveillé, et un n'a pas pu être testé, la machine virtuelle s'étant figée. La version publiée ajoute des
+corrections faites après ce test.
 
 ### Rempart et Microsoft Defender sur les mêmes 60 fichiers (17 décembre 2026)
 
@@ -358,7 +366,7 @@ Avant de citer ces chiffres :
   il faut s'attendre à ce qu'il fasse mieux ;
 * « arrêtés » compte trois programmes que Rempart a mis en pause en attendant la décision de l'utilisateur ;
 * la dernière ligne additionne deux passages séparés : les deux antivirus ne tournaient pas ensemble ;
-* les 55 de la version 0.7.0 viennent d'un autre lot : on ne peut pas les comparer aux 30 de Defender.
+* les 57 de la version 0.8.0 viennent d'un autre lot : on ne peut pas les comparer aux 30 de Defender.
 
 ## Limites actuelles
 
@@ -369,6 +377,8 @@ Voir la section « Limites connues » de [docs/ARCHITECTURE.md](docs/ARCHITECTUR
 * les règles YARA proviennent de la recherche de menaces (THOR) : elles sont pondérées et ne déclenchent seules une quarantaine
   que sur des fichiers non signés ;
 * Rempart fonctionne en complément de Windows Defender (le remplacer officiellement exige une certification Microsoft) ;
+* Microsoft Defender peut prendre Rempart, non signé et peu connu, pour un virus : il a retiré un fichier d'une de nos versions
+  d'essai. Rempart prévient désormais quand cela arrive : relancez l'installateur et choisissez *Réparer* ;
 * aucun laboratoire indépendant n'a testé Rempart : nous le testons nous-mêmes, voir [Résultats des tests](#résultats-des-tests).
 
 ## Signature du code

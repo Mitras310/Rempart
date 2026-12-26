@@ -96,7 +96,7 @@ arrive — text split into pieces, Base64, character codes, variable fragments �
 hidden commands shown in the alert), ZIP and CAB archives, disk images (ISO, IMG), MSI installers, shortcuts and Office documents (macros, remote templates, Follina), name heuristics (double extension,
 RTLO), Mark of the Web, and offline Authenticode verification (embedded signatures and Windows catalogs).
 
-### The brains: seven ways to reach a decision
+### The brains: eight ways to reach a decision
 
 Each one runs on your PC, without Internet, and has its own switch in *Settings*. They feed a single decision center, which
 opens one case file per launch, groups clues that say the same thing, checks alibis, and then allows, pauses or stops.
@@ -109,6 +109,7 @@ opens one case file per launch, groups clues that say the same thing, checks ali
 | **Discernment** | Judges what programs do to each other while they run (below). |
 | **PC memory** | Remembers which programs you use every day and what launches them, on this PC only. Something never seen here weighs a little more, never enough to act alone. |
 | **Vigilance** | Pays extra attention at risky moments (opening a downloaded archive, running a downloaded installer or script) and keeps the origin of every file they drop for 7 days. |
+| **Network guardian** | Watches which unknown programs go online, how they call back and which servers they reach. In this version it only observes: it notes what it would have done and blocks nothing on its own. |
 | **Adaptation** | Matches Rempart's effort to the PC: sentinels and full scans step back during a full-screen game or movie, on battery or when memory runs low. Real-time protection and detection do not change. |
 
 ### Discernment: an analyst's judgment
@@ -234,11 +235,15 @@ in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 
 **Built to avoid false alarms:** software signed by a trusted publisher is never quarantined on suspicion alone;
 quarantine is encrypted and restorable in one click (the file is then trusted automatically); exclusions by folder, file,
-process or hash; a "monitor only" mode to validate before blocking. Version 0.7.0, with every rule and maximum
-sensitivity, on our development PC: **0 false alarms** across 24,486 files in `C:\Program Files`, 12,178 in
+process or hash; a "monitor only" mode to validate before blocking. Version 0.8.0, with every rule and the default
+sensitivity, on our development PC: **0 false alarms** across 24,484 files in `C:\Program Files`, 12,179 in
 `C:\Program Files (x86)`, 11,846 in `AppData\Local\Programs` (VS Code, Cursor…) and 8,544 in `C:\Windows\System32`, after
 fixing the cases we found on this same PC. The only alert was a real finding: a known-vulnerable kernel driver from the
-LOLDrivers list, shipped with a graphics card tool.
+LOLDrivers list, shipped with a graphics card tool. At maximum sensitivity, 30 of these files are rated suspicious.
+
+Programs that are not on our PC are a harder test: out of 998 recent programs from the winget catalog, examined without
+running them, each with a model that had never seen it, Rempart still flags **66**, 18 of them strongly enough for quarantine. Many do
+things malware also does, such as changing Defender's settings. Expect a few unnecessary questions with little-known tools.
 
 Detailed architecture (in French): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -382,10 +387,11 @@ tools/make-icon.ps1   icon generation (no binary in the repository)
 No independent lab has tested Rempart. These are our own tests, on recent Windows samples from MalwareBazaar picked by a rule
 set before each test, in our own offline virtual machine. They are small: not a general detection rate.
 
-### Version 0.7.0 (December 22, 2026)
+### Test build of version 0.8.0 (December 26, 2026)
 
-Rempart faced 60 samples with Defender turned off. It stopped **55**: 48 blocked or quarantined, 7 paused until the user
-decides. Two of them had already finished running. It raised no alert for the other 5.
+Rempart faced 60 samples with Defender turned off. It stopped **57**: 41 blocked or quarantined, 16 paused until the user
+decides. Three of them had already finished running. One raised only an alert, one was only watched, and one could not be
+tested because the virtual machine froze. The release adds fixes made after this test.
 
 ### Rempart and Microsoft Defender on the same 60 files (December 17, 2026)
 
@@ -407,7 +413,7 @@ Before you quote these numbers:
   expect it to do better than this;
 * "stopped" includes three programs that Rempart paused until the user decides;
 * the last row adds up two separate runs: the two antiviruses were not running together;
-* the 55 of version 0.7.0 come from a different batch, so they cannot be compared with Defender's 30.
+* the 57 of version 0.8.0 come from a different batch, so they cannot be compared with Defender's 30.
 
 ## Known limitations
 
@@ -418,6 +424,8 @@ See "Limites connues" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French
 * the hash database stays small without an abuse.ch key (detection relies mostly on YARA, heuristics and behavior);
 * the YARA rules come from threat hunting (THOR): they are weighted, and on their own they only quarantine unsigned files;
 * Rempart runs alongside Windows Defender (officially replacing it requires Microsoft certification);
+* Microsoft Defender may mistake Rempart, which is unsigned and little known, for malware: it removed a file from one of our test
+  builds. Rempart now warns you when that happens; run the installer again and choose *Repair*;
 * no independent lab has tested Rempart: we test it ourselves, see [Test results](#test-results).
 
 ## Code signing

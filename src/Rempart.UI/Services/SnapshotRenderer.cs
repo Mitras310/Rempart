@@ -365,6 +365,8 @@ public static class SnapshotRenderer
             ("notification-parefeu-menace.png", new DesktopNotice(NoticeKind.Blocked, "Connexion dangereuse bloquée", "convertisseur.exe", null,
                 "Il a voulu joindre 203.0.113.66:443, une adresse connue pour servir à des virus. Rien n'est passé.",
                 "Ce programme n'est pas signé : si vous ne le connaissez pas, analysez-le avec Rempart.", 0, "firewall")),
+            ("notification-fichier-disparu.png", ServiceHealth.Notice(filesRemoved: true)),
+            ("notification-service-arrete.png", ServiceHealth.Notice(filesRemoved: false)),
             ("notification-parefeu-suspect.png", new DesktopNotice(NoticeKind.Suspect, "Programme suspect sur le réseau", "convertisseur.exe", null,
                 "Rempart n'a rien arrêté : vérifiez si vous connaissez ce programme.",
                 "Le gardien du réseau est encore en observation. Le détail est dans l'activité.", 0, "activity")),
@@ -817,6 +819,22 @@ public static class SnapshotRenderer
             MeasureMemory(window, vm, directory);
             Views.CitadelLife.AlwaysLive = false;
             MainWindow.DisableAnimations = true;
+        }
+
+        // Service absent (état réel de ce PC, lu sans rien toucher), puis les deux bandeaux possibles.
+        if (Wanted("coupure"))
+        {
+            var offline = new MainViewModel(demoMode: false) { CurrentPageKey = "dashboard" };
+            window.DataContext = offline;
+            File.WriteAllText(Path.Combine(directory, "coupure.txt"), $"service installé : {offline.ServiceInstalled} ; fichier disparu : {offline.ServiceBroken}");
+            foreach (bool broken in new[] { true, false })
+            {
+                offline.ServiceBroken = broken;
+                Pump();
+                Render(window, Path.Combine(directory, broken ? "coupure-fichier.png" : "coupure-arret.png"));
+            }
+
+            window.DataContext = vm;
         }
 
         if (Loc.MissingLog is { Count: > 0 } missing)

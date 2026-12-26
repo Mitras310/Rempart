@@ -80,11 +80,13 @@
                             <Button Style="{StaticResource PrimaryButton}" Content="Installer le service" Command="{Binding InstallServiceCommand}"
                                     Visibility="{Binding ServiceInstalled, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
                             <Button Style="{StaticResource PrimaryButton}" Content="Démarrer le service" Command="{Binding StartServiceCommand}"
-                                    Visibility="{Binding ServiceInstalled, Converter={StaticResource BoolToVis}}" />
+                                    Visibility="{Binding ServiceStartable, Converter={StaticResource BoolToVis}}" />
+                            <Button Style="{StaticResource PrimaryButton}" Content="Télécharger l'installateur" Command="{Binding RepairServiceCommand}"
+                                    Visibility="{Binding ServiceBroken, Converter={StaticResource BoolToVis}}" />
                         </StackPanel>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="Le service de protection n'est pas démarré" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBlock Text="Rempart ne protège pas votre PC tant que son service n'est pas actif. L'installation demande une autorisation administrateur."
+                            <TextBlock Text="{Binding OfflineTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding OfflineText}"
                                        Style="{StaticResource Body}" Margin="0,2,0,0" />
                         </StackPanel>
                     </DockPanel>

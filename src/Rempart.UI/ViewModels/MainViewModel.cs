@@ -96,6 +96,7 @@ public sealed class MainViewModel : ObservableObject
         InstallServiceCommand = new RelayCommand(InstallService);
         StartServiceCommand = new RelayCommand(StartService);
         RefreshServiceStateCommand = new RelayCommand(RefreshServiceInstalled);
+        RepairServiceCommand = new RelayCommand(OpenDownloadPage);
         RefreshServiceInstalled();
     }
 
@@ -134,6 +135,7 @@ public sealed class MainViewModel : ObservableObject
     public ICommand InstallServiceCommand { get; }
     public ICommand StartServiceCommand { get; }
     public ICommand RefreshServiceStateCommand { get; }
+    public ICommand RepairServiceCommand { get; }
 
     /// <summary>Notification de bureau (fenêtre Rempart en bas à droite de l'écran).</summary>
     public event Action<DesktopNotice>? SystemNotification;
@@ -162,6 +164,32 @@ public sealed class MainViewModel : ObservableObject
         get => _serviceInstalled;
         private set => Set(ref _serviceInstalled, value);
     }
+
+    /// <summary>Le service est installé, mais un de ses fichiers a disparu (souvent retiré par un autre antivirus) : il ne démarrera plus seul.</summary>
+    public bool ServiceBroken
+    {
+        get => _serviceBroken;
+        internal set
+        {
+            if (Set(ref _serviceBroken, value))
+            {
+                OnPropertyChanged(nameof(ServiceStartable));
+                OnPropertyChanged(nameof(OfflineTitle));
+                OnPropertyChanged(nameof(OfflineText));
+            }
+        }
+    }
+
+    public bool ServiceStartable => ServiceInstalled && !ServiceBroken;
+
+    public string OfflineTitle => Loc.T(ServiceBroken ? "Un fichier de Rempart a disparu" : "Le service de protection n'est pas démarré");
+
+    public string OfflineText => Loc.T(ServiceBroken
+        ? "Rempart ne protège plus votre PC. Un autre antivirus a pu prendre ce fichier pour un virus. Téléchargez l'installateur et choisissez Réparer : vos réglages et la quarantaine sont gardés."
+        : "Rempart ne protège pas votre PC tant que son service n'est pas actif. L'installation demande une autorisation administrateur.");
+
+    private bool _serviceBroken;
+    private DispatcherTimer? _silence;
 
     public string ConnectionText => Loc.T(DemoMode ? "Mode démonstration" : IsConnected ? "Service connecté" : "Service arrêté");
 
@@ -436,6 +464,35 @@ public sealed class MainViewModel : ObservableObject
             }
         };
         presence.Start();
+        WatchSilence();
+    }
+
+    /// <summary>Le service ne répond pas : au bout de quelques minutes, le dire à l'écran, même si la fenêtre est fermée. Une fois par coupure.</summary>
+    private void WatchSilence()
+    {
+        _silence ??= NewSilenceTimer();
+        _silence.Stop();
+        _silence.Start();
+    }
+
+    private DispatcherTimer NewSilenceTimer()
+    {
+        var timer = new DispatcherTimer { Interval = ServiceHealth.Patience };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (IsConnected)
+            {
+                return;
+            }
+
+            RefreshServiceInstalled();
+            if (ServiceInstalled)
+            {
+                SystemNotification?.Invoke(ServiceHealth.Notice(ServiceBroken));
+            }
+        };
+        return timer;
     }
 
     private bool _fullScreen;
@@ -446,8 +503,12 @@ public sealed class MainViewModel : ObservableObject
         if (!connected)
         {
             RefreshServiceInstalled();
+            WatchSilence();
             return;
         }
+
+        _silence?.Stop();
+        ServiceBroken = false;
 
         try
         {
@@ -1138,6 +1199,21 @@ public sealed class MainViewModel : ObservableObject
         catch
         {
             ServiceInstalled = false;
+        }
+
+        ServiceBroken = !IsConnected && ServiceInstalled && ServiceHealth.FilesRemoved();
+        OnPropertyChanged(nameof(ServiceStartable));
+    }
+
+    private void OpenDownloadPage()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(ServiceHealth.DownloadPage) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ShowToast("Page impossible à ouvrir", ex.Message, Severity.Medium);
         }
     }
 
