@@ -51,6 +51,22 @@ internal static class DetectiveTests
             $"{question.Ruling} ({question.Weight})");
         truth("Détective : doute, puis un comportement → pause", Judge(Doubted(0).With(Lens.Behaviour, 40, "injecte du code dans un autre programme")).Ruling == Ruling.Pause, "le doute suit le dossier rouvert");
 
+        // 1 ter. Code caché en mémoire : rien seul, une question dans un programme d'Internet dont le fichier a déjà un vrai défaut, jamais un arrêt.
+        const string Hidden = "garde en mémoire 1 zone(s) de code qui n'appartiennent à aucun fichier (200 Ko)";
+        CaseFile Homemade(int content, bool flawed) => FromInternet(new CaseFile("outil.exe", @"C:\Users\u\Downloads\outil.exe", running: true) { Flawed = flawed }
+            .Add(Lens.Content, content, "Signé avec un certificat que son auteur s'est fabriqué lui-même quelques jours plus tôt : aucune autorité ne dit qui il est."));
+        Conclusion Memory(CaseFile f) => Detective.JudgeHiddenCode(f, Hidden, 80, 50);
+        truth("Détective : certificat fait maison seul → pas de question", Judge(Homemade(25, true)).Ruling < Ruling.Pause, "un indice de 25 points ne suffit pas");
+        var secondWitness = Memory(Homemade(25, true));
+        truth("Détective : certificat fait maison + code caché en mémoire → pause", secondWitness.Ruling == Ruling.Pause && secondWitness.Report.Contains("Comportement : ", StringComparison.Ordinal), $"{secondWitness.Ruling} ({secondWitness.Weight})");
+        truth("Détective : défaut plus lourd + code caché → toujours une pause, jamais un arrêt", Memory(Homemade(45, true)).Ruling == Ruling.Pause, "la question, pas la quarantaine");
+        truth("Détective : petites bizarreries additionnées + code caché → rien", Memory(Homemade(35, false)).Ruling == Ruling.None, "114 programmes sains sur 998 sont dans ce cas");
+        truth("Détective : programme ancien, ou d'un éditeur reconnu, + code caché → rien",
+            Memory(Homemade(25, true).Excuse(AlibiStrength.Weak, "présent sur ce PC depuis 60 jours")).Ruling == Ruling.None &&
+            Memory(Homemade(25, true).Excuse(AlibiStrength.Strong, "signé par un éditeur reconnu (Exemple SARL)")).Ruling == Ruling.None, "l'alibi compte");
+        truth("Détective : programme qui ne vient pas d'Internet + code caché → rien",
+            Memory(new CaseFile("outil.exe", @"D:\projets\outil.exe", running: true) { Flawed = true }.Add(Lens.Content, 25, "défaut")).Ruling == Ruling.None, "outil fabriqué sur ce PC");
+
         // 2. Même dossier à l'arrivée (rien ne s'exécute) : le détective n'en fait pas plus que l'alerte.
         truth("Détective : même dossier à l'arrivée → alerte seulement", Judge(Brain(running: false)).Ruling == Ruling.Alert,
             "un fichier qui dort n'est pas mis en pause");

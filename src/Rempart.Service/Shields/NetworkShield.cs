@@ -430,6 +430,11 @@ public sealed class NetworkShield : ShieldBase
     {
         if (!IPAddress.IsLoopback(flow.Remote) && IsPublic(flow.Remote) && flow.Pid > 4 && !(flow.Udp && flow.RemotePort is 53 or 123))
         {
+            if (!flow.Incoming)
+            {
+                Engine.ProcessShield.OnFirstContact(flow.Pid);
+            }
+
             Task.Run(() =>
             {
                 try

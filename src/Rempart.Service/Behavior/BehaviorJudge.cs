@@ -55,6 +55,7 @@ public sealed class BehaviorJudge : IDisposable
         public int LastActionLevel;
         public int LocalChecks;
         public bool FirstThreadSeen;
+        public int Contacts;
         public DateTime VictimSinceUtc = DateTime.MinValue;
         public int VictimOfPid;
         public DateTime LastMemoryScanUtc = DateTime.MinValue;
@@ -447,6 +448,19 @@ public sealed class BehaviorJudge : IDisposable
         }
     }
 
+    /// <summary>Taille à partir de laquelle du code hors fichier ressemble à un programme déplié, pas à un simple relais posé par un autre logiciel.</summary>
+    private const ulong HiddenProgramBytes = 16 * 1024;
+
+    /// <summary>Premier échange réseau d'un programme surveillé : moment clé. Appelé du fil des événements : rien n'y est retenu.</summary>
+    public void OnFirstContact(int pid)
+    {
+        if (_dossiers.TryGetValue(pid, out var d) && d is { Reputation: Reputation.Watched, Abusable: false } && Interlocked.Increment(ref d.Contacts) == 1 &&
+            DateTime.UtcNow - d.LastMemoryScanUtc > TimeSpan.FromSeconds(1))
+        {
+            Enqueue(() => ScanMemory(d, "au premier échange réseau"));
+        }
+    }
+
     private void ScanMemory(Dossier d, string occasion)
     {
         if (d.Reputation != Reputation.Watched || d.Abusable || d.ExitedUtc != DateTime.MinValue)
@@ -465,18 +479,23 @@ public sealed class BehaviorJudge : IDisposable
         if (!report.HasJitRuntime && report.CodeOutsideFiles.Count > 0)
         {
             ulong kb = Math.Max(1, report.CodeOutsideFilesBytes / 1024);
+            string hidden = report.HasWritableCodeOutsideFiles
+                ? $"garde en mémoire {report.CodeOutsideFiles.Count} zone(s) de code modifiable(s) qui n'appartiennent à aucun fichier ({kb} Ko)"
+                : $"garde en mémoire {report.CodeOutsideFiles.Count} zone(s) de code qui n'appartiennent à aucun fichier ({kb} Ko)";
             if (report.HasWritableCodeOutsideFiles)
             {
-                AddEvidence(d, "MEMORY_WRITABLE_CODE", 35,
-                    $"garde en mémoire {report.CodeOutsideFiles.Count} zone(s) de code modifiable(s) qui n'appartiennent à aucun fichier ({kb} Ko)");
+                AddEvidence(d, "MEMORY_WRITABLE_CODE", 35, hidden);
             }
             else
             {
-                AddEvidence(d, "MEMORY_HIDDEN_CODE", 20,
-                    $"garde en mémoire {report.CodeOutsideFiles.Count} zone(s) de code qui n'appartiennent à aucun fichier ({kb} Ko)");
+                AddEvidence(d, "MEMORY_HIDDEN_CODE", 20, hidden);
             }
 
             CompareWithKnownThreats(d, report);
+            if (report.CodeOutsideFilesBytes >= HiddenProgramBytes && _engine.Processes.Get(d.Pid) is { } running)
+            {
+                _engine.ProcessShield.OnHiddenCode(running, hidden);
+            }
         }
 
         var writableModules = report.WritableModuleCode

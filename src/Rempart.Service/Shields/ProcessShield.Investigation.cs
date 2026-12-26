@@ -100,6 +100,7 @@ public sealed partial class ProcessShield
             var strongest = subject.Findings.Where(f => f.Score > 0 && !DecisionCenter.IsContext(f)).MaxBy(f => f.Score);
             int content = Math.Min(subject.Score, subject.Findings.Where(f => !DecisionCenter.IsContext(f)).Sum(f => f.Score));
             file.Add(Lens.Content, content, strongest?.Description);
+            file.Flawed = strongest is { Score: >= Detective.LineMinimum } && !strongest.RuleId.StartsWith("ARCHIVE.", StringComparison.Ordinal);
             if (subject.BrainDissent is { } dissent && Engine.Scanner.Brain.ToFinding(dissent) is { } doubt)
             {
                 file.Doubt = doubt.Description;
@@ -180,6 +181,39 @@ public sealed partial class ProcessShield
 
         return file;
     }
+
+    /// <summary>
+    /// Code caché trouvé dans la mémoire d'un programme en marche : trop courant pour agir seul, il est rapproché de ce que l'on sait déjà
+    /// du fichier. Au plus une pause et une question.
+    /// </summary>
+    internal void OnHiddenCode(ProcessRecord rec, string text)
+    {
+        if (rec.Handled || rec.Suspended || rec.Case is not { } file)
+        {
+            return;
+        }
+
+        lock (rec.Sync)
+        {
+            if (rec.AllowedThreats.Count > 0)
+            {
+                return; // l'utilisateur a déjà laissé ce programme continuer
+            }
+        }
+
+        var (malicious, suspicious) = Engine.Settings.Thresholds;
+        var conclusion = Detective.JudgeHiddenCode(file, text, malicious, suspicious);
+        if (conclusion.Ruling == Ruling.Pause)
+        {
+            ApplyConclusion(rec, file, conclusion, conclusion.Weight, null);
+        }
+    }
+
+    /// <summary>
+    /// Premier échange avec Internet d'un programme inconnu : son vrai code est alors déplié. Sa mémoire est examinée tout de suite, sans
+    /// attendre l'examen de routine (jusqu'à 14 secondes plus tard).
+    /// </summary>
+    internal void OnFirstContact(int pid) => _judge?.OnFirstContact(pid);
 
     /// <summary>Alibis du fichier en cause ; faux si l'un d'eux est absolu (signé Microsoft, approuvé par l'utilisateur).</summary>
     private bool Excuse(CaseFile file, string path, ScanResult? subject, ScanResult? image)

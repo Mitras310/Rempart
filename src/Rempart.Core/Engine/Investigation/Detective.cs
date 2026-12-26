@@ -78,6 +78,7 @@ public sealed class CaseFile
     {
         ThreatName = other.ThreatName;
         Doubt = other.Doubt;
+        Flawed = other.Flawed;
         _clues.AddRange(other._clues);
         _alibis.AddRange(other._alibis);
     }
@@ -99,6 +100,13 @@ public sealed class CaseFile
     /// comportement, réseau), il redevient un indice sur le contenu.
     /// </summary>
     public string? Doubt { get; set; }
+
+    /// <summary>
+    /// Le fichier porte à lui seul un indice d'au moins <see cref="Detective.LineMinimum"/> points (certificat fabriqué la veille, signature
+    /// cassée…), et non une somme de petites bizarreries. Examen du 26/12 : 1 programme sain sur 998 est dans ce cas sans être déjà signalé,
+    /// contre 114 si la somme suffisait.
+    /// </summary>
+    public bool Flawed { get; set; }
 
     public IReadOnlyList<Clue> Clues => _clues;
 
@@ -123,7 +131,7 @@ public sealed class CaseFile
     /// <summary>Copie du dossier augmentée d'un fait nouveau (comportement observé après le lancement).</summary>
     public CaseFile With(Lens lens, int weight, string text)
     {
-        var copy = new CaseFile(Subject, SubjectPath, running: true) { ThreatName = ThreatName, Doubt = Doubt };
+        var copy = new CaseFile(Subject, SubjectPath, running: true) { ThreatName = ThreatName, Doubt = Doubt, Flawed = Flawed };
         copy._clues.AddRange(_clues);
         copy._alibis.AddRange(_alibis);
         return copy.Add(lens, weight, text);
@@ -197,6 +205,17 @@ public static class Detective
         return Weigh(new CaseFile(file, file.Running).Add(Lens.Content, LineMinimum, doubt), maliciousThreshold, suspiciousThreshold,
             file.Running ? Ruling.Pause : Ruling.Alert);
     }
+
+    /// <summary>
+    /// Code caché en mémoire (qui n'appartient à aucun fichier) trouvé dans un programme en marche. Des logiciels honnêtes en ont aussi
+    /// (incrustations, protections de jeux) : seul, il est noté sans plus. Mais dans un programme venu d'Internet, sans alibi, dont le fichier
+    /// porte déjà un vrai défaut, c'est un second témoin : la question est posée, jamais plus. Labo du 26/12 : un voleur de données signé d'un
+    /// certificat de trois jours gardait 200 Ko de code caché ; les deux faits étaient vus, chacun de son côté.
+    /// </summary>
+    public static Conclusion JudgeHiddenCode(CaseFile file, string text, int maliciousThreshold, int suspiciousThreshold) =>
+        file is { Running: true, Flawed: true, Alibis.Count: 0 } && file.Clues.Any(c => c.Lens == Lens.Origin && c.Weight >= DecisiveOrigin)
+            ? Weigh(new CaseFile(file, running: true).Add(Lens.Behaviour, LineMinimum, text), maliciousThreshold, suspiciousThreshold, Ruling.Pause)
+            : Conclusion.Nothing;
 
     private static Conclusion Weigh(CaseFile file, int maliciousThreshold, int suspiciousThreshold, Ruling limit)
     {

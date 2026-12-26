@@ -345,6 +345,11 @@ détection n'en dépend jamais.
   * *Certificat fait maison, tout neuf* (26/12) : programme venu d'Internet, signé avec un certificat que son auteur s'est délivré à
     lui-même moins de cinq jours plus tôt (25 points). Sur 998 programmes sains récents, 9 ont un certificat fait maison, tous d'au moins
     une semaine : l'indice ne suffit pas seul à faire une alerte.
+  * *Code caché en mémoire, dans un fichier qui a déjà un vrai défaut* (26/12, `Detective.JudgeHiddenCode`) : du code qui n'appartient à
+    aucun fichier (16 Ko au moins) est trop courant chez les logiciels honnêtes pour agir seul ; il n'était que noté. Dans un programme
+    venu d'Internet, sans alibi, dont le fichier porte à lui seul un indice d'au moins 25 points, il devient un second témoin : pause et
+    question, jamais plus. 1 programme sain sur 998 porte un tel indice sans être déjà signalé (114 si une somme de petites bizarreries
+    suffisait, d'où cette condition). La mémoire est aussi examinée au premier échange avec Internet, quand le vrai code est déplié.
   * *Outil de prise de contrôle inconnu, installé en silence* (26/12, `ToolAbuse.UnknownRemoteAgent`) : programme inconnu lancé avec un
     serveur à appeler, une clé d'inscription, un mode silencieux et un ordre d'installation, les quatre à la fois (40 points). S'il vient
     aussi d'être téléchargé par un autre programme, il est mis en pause.

@@ -492,7 +492,13 @@ function Get-LinkName([string]$Path) {
 # déposé ailleurs que dans le dossier des échantillons (le virus qui dépose un autre fichier), ou son nom cité. Puis, de
 # proche en proche, ceux qui citent un fichier déjà relié à lui : un programme arrêté en moins de deux secondes n'est pas vu
 # par la liste des processus, mais l'événement qui l'arrête nomme le fichier que le virus venait de déposer.
+# Événements déjà attribués à un virus précédent : la seconde de marge avant chaque lancement ne doit pas les redonner au suivant (lot du
+# 26/12, 15 h 32 : la fausse bibliothèque du n° 3 avait été comptée aussi pour le n° 4).
+$script:DejaAttribues = New-Object 'System.Collections.Generic.HashSet[string]'
+function Get-EventKey($e) { return '{0:o}|{1}|{2}' -f $e.WhenUtc, $e.title, $e.path }
+
 function Select-SampleEvents($Events, $Sample, $Pids) {
+    $Events = @($Events | Where-Object { $_ -and -not $script:DejaAttribues.Contains((Get-EventKey $_)) })
     $own = [string]$Sample.Chemin
     $dropPrefix = $DropDir.TrimEnd('\') + '\'
     $mine = New-Object System.Collections.Generic.List[object]
@@ -1310,6 +1316,7 @@ if ($script:State.Phase -eq 'lancement') {
 
         $all = @(Get-ProtectionEvents $startUtc.AddSeconds(-1) $endUtc.AddSeconds(2))
         $mine = @(Select-SampleEvents $all $s $pids)
+        foreach ($e in $mine) { $null = $script:DejaAttribues.Add((Get-EventKey $e)) }
         $other = @($all | Where-Object { $mine -notcontains $_ })
         $reaction = Get-Reaction $mine
         if ($startError) {
