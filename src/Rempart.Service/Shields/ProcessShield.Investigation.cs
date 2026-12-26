@@ -77,7 +77,7 @@ public sealed partial class ProcessShield
             hosted = true;
             subject = Engine.Scanner.ScanFile(neighbour.Path, Engine.CurrentScanOptions());
         }
-        else if ((image?.Score ?? 0) <= 0 && cmd.Score <= 0 && LineageOf(rec.ImagePath) is null)
+        else if ((image?.Score ?? 0) <= 0 && cmd.Score <= 0 && image?.BrainDissent is null && LineageOf(rec.ImagePath) is null)
         {
             return null; // sauf un programme né d'un moment à risque : son dossier reste ouvert, un comportement s'y ajoutera
         }
@@ -100,6 +100,10 @@ public sealed partial class ProcessShield
             var strongest = subject.Findings.Where(f => f.Score > 0 && !DecisionCenter.IsContext(f)).MaxBy(f => f.Score);
             int content = Math.Min(subject.Score, subject.Findings.Where(f => !DecisionCenter.IsContext(f)).Sum(f => f.Score));
             file.Add(Lens.Content, content, strongest?.Description);
+            if (subject.BrainDissent is { } dissent && Engine.Scanner.Brain.ToFinding(dissent) is { } doubt)
+            {
+                file.Doubt = doubt.Description;
+            }
         }
 
         if (companion is not null)

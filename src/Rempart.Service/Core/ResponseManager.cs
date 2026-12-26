@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Models;
+using Rempart.Core.Services;
 using Rempart.Core.Native;
 using Rempart.Core.Util;
 using Rempart.Service.Native;
@@ -200,6 +201,8 @@ public sealed class ResponseManager
     /// <summary>Fichiers suspects déjà notés dans l'activité (chemin, contenu et score → date).</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _noticed = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly RemovalGate _removals = new();
+
     private bool FirstNotice(ScanResult result)
     {
         var now = DateTime.UtcNow;
@@ -281,8 +284,14 @@ public sealed class ResponseManager
 
         try
         {
-            var item = _engine.Quarantine.Quarantine(result.Path, result.ThreatName ?? "Rempart:Unknown", result.Category,
-                result.Score, source, result.Sha256, Rempart.Core.Engine.Immune.ImmuneLearner.RestsOnOneRule(result.Findings));
+            QuarantineItem item = null!;
+            if (!_removals.Once(result.Path, () => item = _engine.Quarantine.Quarantine(result.Path, result.ThreatName ?? "Rempart:Unknown", result.Category,
+                    result.Score, source, result.Sha256, Rempart.Core.Engine.Immune.ImmuneLearner.RestsOnOneRule(result.Findings))))
+            {
+                result.Action = ActionTaken.Quarantined;
+                return ActionTaken.Quarantined;
+            }
+
             shield?.CountThreat();
             _engine.RecordThreat();
             result.Action = ActionTaken.Quarantined;

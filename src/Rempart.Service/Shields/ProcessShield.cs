@@ -560,6 +560,13 @@ public sealed partial class ProcessShield : ShieldBase
             changed = true;
         }
 
+        // Outil de prise de contrôle à distance installé en silence. La signature d'un éditeur dont on ne sait rien ne l'excuse pas.
+        if ((unknown || EstablishedPublishers.IsUnproven(scan!.Trust, scan.Signer, image, false)) && ToolAbuse.UnknownRemoteAgent(commandLine) is { } agent)
+        {
+            cmd.Findings.Add(new ThreatFinding("CMD.REMOTEAGENT", agent.ThreatName, agent.Category, agent.Score, agent.Description));
+            changed = true;
+        }
+
         // Nom d'un outil Sysinternals (tous signés par Microsoft) porté par un programme sans cette signature : déguisement.
         if (scan is { Skipped: false } && (scan.Kind & FileKind.PE) != 0 && ToolAbuse.IsSysinternalsName(image) &&
             scan.Trust is TrustLevel.Unknown or TrustLevel.Unsigned or TrustLevel.UntrustedSignature)

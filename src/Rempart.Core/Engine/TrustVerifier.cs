@@ -18,6 +18,12 @@ public sealed record TrustInfo(TrustLevel Level, string? Signer, string? Detail)
     public bool Forged { get; init; }
 
     /// <summary>
+    /// Date de fabrication d'un certificat que l'auteur s'est délivré à lui-même : aucune autorité ne dit qui il est. Un développeur honnête
+    /// garde le sien des mois ; un voleur en fabrique un par virus, la veille (labo du 26/12). Null : délivré par une autorité, ou pas signé.
+    /// </summary>
+    public DateTime? SelfMade { get; init; }
+
+    /// <summary>
     /// Vraie signature d'un grand éditeur, posée sur un contenu qu'il n'a pas signé : recopiée d'un autre fichier pour faire honnête (labo
     /// des 22 et 23/12, quatre virus avec celle de Microsoft), ou programme modifié après coup.
     /// </summary>
@@ -181,13 +187,13 @@ public sealed class TrustVerifier
     public const int BadDigest = TRUST_E_BAD_DIGEST;
 
     /// <summary>Résultat brut de Windows, et ce que Rempart lit lui-même dans la chaîne de certificats.</summary>
-    private readonly record struct Checked(int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing, bool AddedRoot);
+    private readonly record struct Checked(int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing, bool AddedRoot, DateTime? SelfMade = null);
 
     private const string LocalAuthority = "Autorité ajoutée sur ce PC, inconnue de Windows";
 
     private TrustInfo VerifyUncached(string path)
     {
-        var (result, signer, isMsRoot, chain, standing, added) = VerifyEmbedded(path);
+        var (result, signer, isMsRoot, chain, standing, added, selfMade) = VerifyEmbedded(path);
         if (result == 0)
         {
             TrustLevel level = Classify(signer, isMsRoot);
@@ -218,7 +224,7 @@ public sealed class TrustVerifier
 
         if (result is TRUST_E_NOSIGNATURE or TRUST_E_SUBJECT_FORM_UNKNOWN or TRUST_E_PROVIDER_UNKNOWN)
         {
-            var (catResult, catSigner, catMsRoot, _, _, catAdded) = VerifyCatalog(path);
+            var (catResult, catSigner, catMsRoot, _, _, catAdded, _) = VerifyCatalog(path);
             if (catResult == 0)
             {
                 if (catAdded)
@@ -239,7 +245,7 @@ public sealed class TrustVerifier
             TRUST_E_EXPLICIT_DISTRUST => new TrustInfo(TrustLevel.InvalidSignature, signer, "Certificat explicitement non approuvé"),
             CERT_E_EXPIRED => new TrustInfo(TrustLevel.UntrustedSignature, signer, "Certificat expiré (sans horodatage)"),
             CERT_E_UNTRUSTEDROOT or CERT_E_CHAINING or CERT_E_UNTRUSTEDTESTROOT
-                => new TrustInfo(TrustLevel.UntrustedSignature, signer, "Autorité racine non approuvée (auto-signé ?)") { Forged = IsForged(result, signer, chain) },
+                => new TrustInfo(TrustLevel.UntrustedSignature, signer, "Autorité racine non approuvée (auto-signé ?)") { Forged = IsForged(result, signer, chain), SelfMade = selfMade },
             CRYPT_E_FILE_ERROR => new TrustInfo(TrustLevel.Unknown, null, "Fichier illisible"),
             _ => new TrustInfo(TrustLevel.UntrustedSignature, signer, $"Signature non approuvée (0x{result:X8})")
         };
@@ -443,6 +449,7 @@ public sealed class TrustVerifier
         int result = WinVerifyTrust(noUi, ref action, ref data);
         string? signer = null;
         bool microsoftRoot = false, added = false;
+        DateTime? selfMade = null;
         int chain = 0;
         var standing = CertificateStanding.Good;
         try
@@ -451,6 +458,12 @@ public sealed class TrustVerifier
             {
                 (signer, microsoftRoot, chain, byte[]? root) = ReadSigner(data.hWVTStateData);
                 added = result == 0 && !microsoftRoot && root is not null && SystemRoots.IsAddedHere(root);
+                if (result == CERT_E_UNTRUSTEDROOT && chain == 1 && root is not null)
+                {
+                    using var own = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificate(root);
+                    selfMade = own.SubjectName.RawData.AsSpan().SequenceEqual(own.IssuerName.RawData) ? own.NotBefore.ToUniversalTime() : null;
+                }
+
                 if (result == 0 && !microsoftRoot)
                 {
                     standing = StandingOf(data.hWVTStateData);
@@ -473,7 +486,7 @@ public sealed class TrustVerifier
             WinVerifyTrust(noUi, ref action, ref data);
         }
 
-        return new Checked(result, signer, microsoftRoot, chain, standing, added);
+        return new Checked(result, signer, microsoftRoot, chain, standing, added, selfMade);
     }
 
     /// <summary>Cherche le certificat du signataire dans le carnet des certificats retirés ou détournés.</summary>

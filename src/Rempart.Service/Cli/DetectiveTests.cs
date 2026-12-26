@@ -38,6 +38,19 @@ internal static class DetectiveTests
             paused.Report.Contains(Detective.NoAlibi, StringComparison.Ordinal) && paused.Report.Contains("mis en pause", StringComparison.Ordinal),
             "phrases courtes séparées par « · », raisons détaillées laissées à l'alerte d'origine");
 
+        // 1 bis. Doute du modèle d'avant, que le nouveau n'a pas confirmé : muet seul, il compte à côté d'une autre piste, sans jamais condamner.
+        CaseFile Doubted(int execution)
+        {
+            var file = FromInternet(new CaseFile("outil.exe", @"C:\Users\u\Downloads\outil.exe", running: true) { Doubt = "Le modèle de détection juge ce programme suspect (confiance 99 %)" });
+            return file.Add(Lens.Execution, execution, "programme non reconnu, téléchargé à l'instant, puis lancé");
+        }
+
+        truth("Détective : doute seul, venu d'Internet → rien de plus", Judge(Doubted(0)).Ruling < Ruling.Alert, "la correction du modèle garde son effet");
+        var question = Judge(Doubted(35));
+        truth("Détective : doute + lancement suspect → pause, jamais un arrêt", question.Ruling == Ruling.Pause && question.Report.Contains("Contenu : Le modèle", StringComparison.Ordinal),
+            $"{question.Ruling} ({question.Weight})");
+        truth("Détective : doute, puis un comportement → pause", Judge(Doubted(0).With(Lens.Behaviour, 40, "injecte du code dans un autre programme")).Ruling == Ruling.Pause, "le doute suit le dossier rouvert");
+
         // 2. Même dossier à l'arrivée (rien ne s'exécute) : le détective n'en fait pas plus que l'alerte.
         truth("Détective : même dossier à l'arrivée → alerte seulement", Judge(Brain(running: false)).Ruling == Ruling.Alert,
             "un fichier qui dort n'est pas mis en pause");

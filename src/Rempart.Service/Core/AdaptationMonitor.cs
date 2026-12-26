@@ -87,7 +87,7 @@ internal sealed class AdaptationMonitor : IDisposable
                 Environment.TickCount64 < Interlocked.Read(ref _fullScreenUntil), now - _lastRiskUtc() < Adaptation.RiskWindow, _plan.Tight));
             if (plan.Rhythm != _plan.Rhythm && _enabled())
             {
-                _log.LogInformation("Adaptation : {Reason}", plan.Reason);
+                _log.LogInformation("Adaptation : {Reason} ({Detail})", plan.Reason, MemoryDetail());
             }
 
             _plan = plan;
@@ -147,6 +147,37 @@ internal sealed class AdaptationMonitor : IDisposable
     }
 
     private static int FreeMemoryMB() => (int)(SystemInfoNative.Memory().AvailPhys >> 20);
+
+    /// <summary>Mémoire libre, part de Rempart et plus gros programme du moment : sans cela, le journal dit que le PC est plein, pas par qui.</summary>
+    private static string MemoryDetail()
+    {
+        long own = 0, top = 0;
+        string biggest = "";
+        foreach (var process in System.Diagnostics.Process.GetProcesses())
+        {
+            using (process)
+            {
+                try
+                {
+                    long size = process.WorkingSet64;
+                    if (process.ProcessName.StartsWith("Rempart", StringComparison.OrdinalIgnoreCase))
+                    {
+                        own += size;
+                    }
+                    else if (size > top)
+                    {
+                        (top, biggest) = (size, process.ProcessName);
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    // terminé entre-temps
+                }
+            }
+        }
+
+        return $"{FreeMemoryMB()} Mo libres, Rempart {own >> 20} Mo, {biggest} {top >> 20} Mo";
+    }
 
     // ------------------------------------------------------------------ Type de disque
 

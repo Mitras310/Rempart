@@ -1008,6 +1008,53 @@ public static partial class ToolAbuse
             : null;
     }
 
+    private static readonly string[] AgentServers = { U("ser{~}ver"), "url", "host", U("re{~}lay"), "hub", U("endp{~}oint"), U("managem{~}ent-url"), U("serve{~}r-url"), U("contr{~}oller"), U("gat{~}eway"), U("bac{~}kend"), U("ap{~}i-url"), U("con{~}nect") };
+    private static readonly string[] AgentKeys =
+    {
+        U("to{~}ken"), "key", "auth", U("aut{~}hkey"), U("aut{~}h-key"), U("auth{~}-token"), U("sec{~}ret"), U("enrol{~}l-token"), U("enrollme{~}nt-token"), U("enrollm{~}ent-key"), U("instal{~}l-token"), U("insta{~}ll-key"),
+        U("acces{~}s-key"), U("acces{~}s-token"), U("agen{~}t-key"), U("sit{~}e-key"), U("or{~}g-key"), U("inv{~}ite"), U("pairin{~}g-code"), U("registrat{~}ion-token")
+    };
+    private static readonly string[] AgentSilence = { U("sil{~}ent"), U("qu{~}iet"), U("verys{~}ilent"), U("unatt{~}ended"), U("hid{~}den"), U("n{~}o-ui"), "noui", U("non-int{~}eractive"), U("noninte{~}ractive"), "s", "q", "qn" };
+    private static readonly string[] AgentVerbs = { U("ins{~}tall"), U("ser{~}vice"), U("regi{~}ster"), U("enr{~}oll"), U("se{~}tup"), U("dae{~}mon"), U("instal{~}l-service") };
+
+    /// <summary>
+    /// Programme inconnu que l'on installe sans rien montrer, en lui donnant un serveur à appeler et une clé d'inscription : c'est ainsi que se
+    /// pose un outil de prise de contrôle à distance, quel que soit son nom (labo du 26/12 : un outil inconnu de toutes les listes). Un
+    /// administrateur fait le même geste, mais il le tape lui-même : seul, l'indice ne met rien en pause.
+    /// </summary>
+    public static ToolHit? UnknownRemoteAgent(string? commandLine)
+    {
+        string? server = null;
+        bool key = false, silent = false, installs = false;
+        var args = Split(commandLine ?? "");
+        for (int i = 1; i < args.Count && i < 60; i++)
+        {
+            string arg = args[i];
+            if (!arg.StartsWith('-') && !arg.StartsWith('/'))
+            {
+                installs |= AgentVerbs.Contains(arg, StringComparer.OrdinalIgnoreCase);
+                continue;
+            }
+
+            string name = arg.TrimStart('-', '/');
+            int cut = name.IndexOfAny(['=', ':']);
+            string value = cut > 0 ? name[(cut + 1)..] : i + 1 < args.Count && !args[i + 1].StartsWith('-') ? args[i + 1] : "";
+            name = cut > 0 ? name[..cut] : name;
+            installs |= AgentVerbs.Contains(name, StringComparer.OrdinalIgnoreCase);
+            silent |= AgentSilence.Contains(name, StringComparer.OrdinalIgnoreCase);
+            key |= value.Length >= 8 && AgentKeys.Contains(name, StringComparer.OrdinalIgnoreCase);
+            if (server is null && value.Contains('.') && AgentServers.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                server = value.Length > 120 ? value[..120] + "…" : value;
+            }
+        }
+
+        return server is not null && key && silent && installs
+            ? new ToolHit(U("Unknown.Remote{~}Agent"), ThreatCategory.Backdoor, 40,
+                $"programme inconnu installé en silence avec un serveur à appeler et une clé d'inscription, comme un outil de prise de contrôle à distance ({server})", null)
+            : null;
+    }
+
     // ------------------------------------------------------------------ Terminaux : ce qu'ils font eux-mêmes
 
     private static void AnalyzeShell(string shell, string commandLine, List<ToolHit> hits)

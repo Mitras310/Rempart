@@ -6,7 +6,14 @@ using Rempart.Core.Models;
 namespace Rempart.Core.Engine.Ml;
 
 /// <summary>Avis du cerveau sur un programme : probabilité d'être malveillant, palier atteint et raisons en clair.</summary>
-public sealed record BrainVerdict(double Probability, double Raw, BrainLevel Level, IReadOnlyList<BrainReason> Reasons);
+public sealed record BrainVerdict(double Probability, double Raw, BrainLevel Level, IReadOnlyList<BrainReason> Reasons)
+{
+    /// <summary>
+    /// Avis plus sévère du modèle d'avant, que la correction apprise sur les programmes récents a effacé. Il redevient l'avis du cerveau dès
+    /// qu'un second indice, indépendant du modèle, le confirme : voir <see cref="DecisionCenter.Settle"/>. Null : les deux sont d'accord.
+    /// </summary>
+    public BrainVerdict? Dissent { get; init; }
+}
 
 public enum BrainLevel
 {
@@ -144,17 +151,41 @@ public sealed class ProgramBrain
             return null; // pas un PE lisible
         }
 
-        double raw = _model.PredictRaw(vector);
+        double raw = _model.PredictRaw(vector, _settings.Before?.Trees ?? 0, out double first);
         double probability = _model.Sigmoid(raw);
         BrainLevel level = LevelOf(probability);
-        if (level == BrainLevel.Clean || !explain)
+        BrainVerdict Opinion(double p, double score, BrainLevel reached, int trees)
         {
-            return new BrainVerdict(probability, raw, level, []);
+            if (reached == BrainLevel.Clean || !explain)
+            {
+                return new BrainVerdict(p, score, reached, []);
+            }
+
+            var contributions = new double[vector.Length];
+            _model.Explain(vector, contributions, trees);
+            return new BrainVerdict(p, score, reached, EmberExplainer.Explain(data, vector, contributions, max: 3));
         }
 
-        var contributions = new double[vector.Length];
-        _model.Explain(vector, contributions);
-        return new BrainVerdict(probability, raw, level, EmberExplainer.Explain(data, vector, contributions, max: 3));
+        // La correction apprise sur les programmes récents fait taire des doutes, jamais une quasi-certitude ; et quand les deux versions
+        // trouvent le programme suspect, la plus sévère l'emporte. Sinon le désaccord est gardé, en attente d'un second indice. (Lot du
+        // 26/12 : un virus noté 99 % par l'ancien modèle, 16 % par le nouveau. Garder d'office tout avis « malveillant » de l'ancien
+        // aurait fait passer les programmes sains récents signalés de 31 à 46 sur 517.)
+        if (_settings.Before is { Trees: > 0 } before)
+        {
+            double earlier = _model.Sigmoid(first);
+            BrainLevel reached = before.LevelOf(earlier);
+            if (reached > level && (reached == BrainLevel.Certain || level >= BrainLevel.Suspicious))
+            {
+                return Opinion(earlier, first, reached, before.Trees);
+            }
+
+            if (reached > level && reached >= BrainLevel.Suspicious)
+            {
+                return Opinion(probability, raw, level, int.MaxValue) with { Dissent = Opinion(earlier, first, reached, before.Trees) };
+            }
+        }
+
+        return Opinion(probability, raw, level, int.MaxValue);
     }
 
     /// <summary>
@@ -172,8 +203,7 @@ public sealed class ProgramBrain
         {
             float[] vector = EmberFeatures.Extract(data);
             double p = _model.Sigmoid(_model.PredictRaw(vector, before.Trees));
-            return vector[2] == 0 ? null : (before.Version, p, p >= before.Certain ? BrainLevel.Certain : p >= before.Malicious ? BrainLevel.Malicious
-                : p >= before.Suspicious ? BrainLevel.Suspicious : p >= before.Notice ? BrainLevel.Notice : BrainLevel.Clean);
+            return vector[2] == 0 ? null : (before.Version, p, before.LevelOf(p));
         }
         catch (Exception)
         {
@@ -239,6 +269,9 @@ public sealed class ProgramBrain
 
     /// <summary>Phrase ajoutée à un avis retenu faute d'un second indice (traduite à part par l'interface).</summary>
     public const string WitnessNote = "Seul indice : Rempart vous demande votre avis au lieu de le mettre en quarantaine";
+
+    /// <summary>Phrase ajoutée quand les deux versions du modèle ne sont pas d'accord et qu'un autre indice a tranché.</summary>
+    public const string SplitNote = "Avis partagé : Rempart vous demande de décider au lieu de le mettre en quarantaine";
 }
 
 /// <summary>Paliers du cerveau (réglés sur des programmes sains) et limites d'analyse.</summary>
@@ -278,6 +311,13 @@ public sealed class BrainBefore
     public double Malicious { get; set; } = 2;
 
     public double Certain { get; set; } = 2;
+
+    public BrainLevel LevelOf(double probability) =>
+        probability >= Certain ? BrainLevel.Certain
+        : probability >= Malicious ? BrainLevel.Malicious
+        : probability >= Suspicious ? BrainLevel.Suspicious
+        : probability >= Notice ? BrainLevel.Notice
+        : BrainLevel.Clean;
 }
 
 public sealed class BrainStep

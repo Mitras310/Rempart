@@ -639,6 +639,11 @@ public sealed class ScanEngine
             {
                 findings.Add(withdrawn);
             }
+            else if (trust is { SelfMade: { } homemade } && IsFreshlyMade(homemade, Util.Arrival.Utc(full)) && (HasInternetZone(full) || InheritedOrigin(full) is not null))
+            {
+                findings.Add(new ThreatFinding("TRUST.SELFMADE", "Rempart:Heur/HomemadeSignature", ThreatCategory.Trojan, 25,
+                    "Signé avec un certificat que son auteur s'est fabriqué lui-même quelques jours plus tôt : aucune autorité ne dit qui il est."));
+            }
 
             if (trust?.Level == TrustLevel.Signed && UnwantedPublishers.Find(trust.Signer) is { } unwanted)
             {
@@ -737,10 +742,13 @@ public sealed class ScanEngine
                 (YaraCanChangeVerdict(trust, location, options) || newcomer && trust?.Level is TrustLevel.Unsigned or TrustLevel.UntrustedSignature) && trust is not { Doubted: true } && AskBrain(brain) is { } opinion)
             {
                 result.BrainProbability = opinion.Probability;
-                if (brain.ToFinding(opinion) is { } finding && !(opinion.Level < Ml.BrainLevel.Certain && ContainerReader.IsKnownInstallerEngine(fs)))
+                bool wrapper = opinion.Level < Ml.BrainLevel.Certain && (opinion.Level > Ml.BrainLevel.Clean || opinion.Dissent is not null) && ContainerReader.IsKnownInstallerEngine(fs);
+                if (!wrapper && brain.ToFinding(opinion) is { } finding)
                 {
                     findings.Add(finding);
                 }
+
+                result.BrainDissent = wrapper ? null : opinion.Dissent;
 
                 ForgetWrapperOpinion(findings, result);
             }
@@ -777,7 +785,7 @@ public sealed class ScanEngine
                 }
             }
 
-            int preliminary = findings.Sum(f => f.Score);
+            int preliminary = findings.Sum(f => f.Score) + (IsBroken(trust) ? BrokenSignature : 0);
             if (preliminary >= 20 && trust?.Level is not (TrustLevel.Signed or TrustLevel.Microsoft))
             {
                 if (IsHighRiskLocation(full))
@@ -1317,6 +1325,7 @@ public sealed class ScanEngine
                 if (trust is not { Doubted: true } && Brain.IsLoaded && Brain.Evaluate(data) is { } opinion)
                 {
                     result.BrainProbability = opinion.Probability;
+                    result.BrainDissent = opinion.Dissent;
                     if (Brain.ToFinding(opinion) is { } finding)
                     {
                         findings.Add(finding);
@@ -1809,9 +1818,11 @@ public sealed class ScanEngine
     /// </summary>
     private void ForgetWrapperOpinion(List<ThreatFinding> findings, ScanResult result)
     {
-        if (result.ContentJudged && result.BrainProbability is { } p && Brain.LevelOf(p) < Ml.BrainLevel.Certain)
+        // Quasi certain (pour l'une ou l'autre version du modèle) : le seul avis qui n'attend pas de second indice.
+        if (result.ContentJudged && !findings.Any(f => f.RuleId == Ml.ProgramBrain.RuleId && !f.NeedsWitness))
         {
             findings.RemoveAll(f => f.RuleId == Ml.ProgramBrain.RuleId);
+            result.BrainDissent = null;
         }
     }
 
@@ -1867,6 +1878,17 @@ public sealed class ScanEngine
     }
 
     private const int HeuristicCap = 45;
+
+    /// <summary>
+    /// Certificat fait maison, fabriqué juste avant que le programme n'arrive ici. Examen du 24/12 : 9 programmes sains sur 998 ont un
+    /// certificat fait maison, tous d'au moins une semaine, la plupart de plusieurs mois.
+    /// </summary>
+    public static bool IsFreshlyMade(DateTime made, DateTime arrived) => arrived - made < TimeSpan.FromDays(5) && made - arrived < TimeSpan.FromDays(2);
+
+    /// <summary>Programme modifié après avoir été signé (hors certificat volé, qui a son propre constat).</summary>
+    private const int BrokenSignature = 30;
+
+    private static bool IsBroken(TrustInfo? trust) => trust is { Level: TrustLevel.InvalidSignature, Stolen: false };
 
     /// <summary>Durée pendant laquelle un programme de Program Files est encore considéré comme un nouveau venu.</summary>
     private static readonly TimeSpan Newcomer = TimeSpan.FromDays(3);
@@ -1924,10 +1946,10 @@ public sealed class ScanEngine
         result.Trust = trust?.Level ?? TrustLevel.Unknown;
         result.Signer = trust?.Signer;
 
-        if (trust is { Level: TrustLevel.InvalidSignature, Stolen: false })
+        if (IsBroken(trust))
         {
-            findings.Add(new ThreatFinding("TRUST.INVALID", "Rempart:Heur/InvalidSignature", ThreatCategory.Trojan, 30,
-                "Signature numérique invalide : " + (trust.Detail ?? "fichier altéré")));
+            findings.Add(new ThreatFinding("TRUST.INVALID", "Rempart:Heur/InvalidSignature", ThreatCategory.Trojan, BrokenSignature,
+                "Signature numérique invalide : " + (trust!.Detail ?? "fichier altéré")));
         }
 
         // Contrôle local des règles téléchargées : une règle à laquelle l'utilisateur a fait confiance pour CE fichier ne compte
@@ -1936,6 +1958,15 @@ public sealed class ScanEngine
         if (!hold.IsEmpty && result.Sha256 is { Length: > 0 } sha)
         {
             findings.RemoveAll(f => RuleHold.IsYaraRule(f.RuleId) && hold.IsTrusted(sha, f.RuleId));
+        }
+
+        // Avis sévère du modèle d'avant, effacé par la correction : un second indice indépendant le rétablit.
+        bool split = false;
+        if (result.BrainDissent is { } dissent && DecisionCenter.Settle(findings, Brain, dissent))
+        {
+            result.BrainProbability = dissent.Probability;
+            result.BrainDissent = null;
+            split = true;
         }
 
         // Centre de décision : un témoin unique (avis du modèle de détection…) alerte, mais ne fait pas mettre en quarantaine
@@ -1973,6 +2004,17 @@ public sealed class ScanEngine
             }
 
             heuristic = kept;
+        }
+
+        // Les deux versions du modèle ne sont pas d'accord : si la quarantaine ne tient qu'à cet avis, la question est posée.
+        if (split && definitive + heuristic >= options.MaliciousThreshold &&
+            definitive + HeuristicOf(findings.Where(f => f.RuleId != Ml.ProgramBrain.RuleId)) < options.MaliciousThreshold)
+        {
+            heuristic = DecisionCenter.CapBelowQuarantine(definitive, heuristic, options.MaliciousThreshold);
+            result.AwaitsWitness = true;
+            int at = findings.FindIndex(f => f.RuleId == Ml.ProgramBrain.RuleId);
+            findings[at] = new ThreatFinding(findings[at].RuleId, findings[at].Name, findings[at].Category, findings[at].Score,
+                findings[at].Description + " · " + Ml.ProgramBrain.SplitNote) { NeedsWitness = true };
         }
 
         if (trust is { Doubted: true } && !findings.Any(IsNamedThreat))

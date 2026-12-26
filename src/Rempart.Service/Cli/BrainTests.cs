@@ -46,6 +46,22 @@ internal static class BrainTests
           "certain": { "probability": 0.999, "score": 80 } }
         """;
 
+    /// <summary>Second arbre du mini-modèle : la correction, qui rassure sur tous les programmes. Le premier est alors « le modèle d'avant ».</summary>
+    private const string TinyCorrection = """
+        Tree=1
+        num_leaves=2
+        num_cat=0
+        split_feature=0
+        threshold=1000
+        decision_type=2
+        left_child=-1
+        right_child=-2
+        leaf_value=-5 -8
+        internal_value=0
+
+        end of trees
+        """;
+
     /// <summary>Cabinet Microsoft minimal, sans compression : un dossier, un fichier, blocs de 32 Ko.</summary>
     private static byte[] StoredCab(string name, byte[] content)
     {
@@ -171,6 +187,36 @@ internal static class BrainTests
             var certain = sureEngine.ScanBuffer(program, "outil.exe", options);
             Truth("Avis « quasi certain » : quarantaine possible seul", certain.Verdict == Verdict.Malicious && !certain.AwaitsWitness,
                 $"{certain.Verdict} ({certain.Score}), probabilité {certain.BrainProbability:F5}");
+
+            // Modèle corrigé : la correction fait taire un doute, jamais une certitude (lot du 26/12, n° 19).
+            ScanEngine Corrected(string name, string first)
+            {
+                string model = Path.Combine(dir, name + ".txt");
+                File.WriteAllText(model, TinyModel.Replace("{0}", first).Replace("end of trees", TinyCorrection));
+                File.WriteAllText(Path.ChangeExtension(model, ".json"), TinySettings.TrimEnd()[..^1] +
+                    ", \"before\": { \"version\": \"avant\", \"trees\": 1, \"notice\": 0.5, \"suspicious\": 0.9, \"malicious\": 0.99, \"certain\": 0.999 } }");
+                return new ScanEngine(new SignatureDatabase(), RuleEngine.LoadDefault(RempartPaths.Rules), new TrustVerifier(),
+                    new ExclusionManager(storePath: null)) { Brain = ProgramBrain.LoadFile(model) };
+            }
+
+            var kept = Corrected("garde", "8").ScanBuffer(program, "outil.exe", options);
+            Truth("« Quasi certain » pour le modèle d'avant : la correction ne l'efface pas",
+                kept.Verdict == Verdict.Malicious && kept.BrainDissent is null, $"{kept.Verdict} ({kept.Score}), probabilité {kept.BrainProbability:F4}");
+            var severe = Corrected("severe", "5").ScanBuffer(program, "outil.exe", options);
+            Truth("« Malveillant » pour le modèle d'avant seulement : gardé en attente", severe.BrainDissent is { Level: BrainLevel.Malicious } && severe.Verdict == Verdict.Clean,
+                $"{severe.Verdict} ({severe.Score})");
+            var hushed = Corrected("doute", "3");
+            var doubted = hushed.ScanBuffer(program, "outil.exe", options);
+            Truth("« Suspect » pour le modèle d'avant seulement : gardé en attente, sans alerte",
+                doubted.BrainDissent is { Level: BrainLevel.Suspicious } && doubted.Findings.All(f => f.RuleId != ProgramBrain.RuleId), $"score {doubted.Score}");
+            if (doubted.BrainDissent is { } dissent)
+            {
+                var alone = Clues(("PE.OVERLAY", 10, false), ("ARCHIVE.CONTENT", 20, false), ("CTX.MOTW", 10, false));
+                var broken = Clues(("PE.OVERLAY", 10, false), ("TRUST.INVALID", 30, false), ("ML.PE", 15, true));
+                Truth("Avis en attente sans vrai second indice : pas rétabli", !DecisionCenter.Settle(alone, hushed.Brain, dissent) && alone.Count == 3, "le contexte ne confirme rien");
+                Truth("Avis en attente + signature cassée : rétabli", DecisionCenter.Settle(broken, hushed.Brain, dissent) &&
+                    broken.Count(f => f.RuleId == ProgramBrain.RuleId) == 1 && broken.Single(f => f.RuleId == ProgramBrain.RuleId).Score == 50, "l'avis sévère remplace le plus doux");
+            }
 
             var off = engine.ScanBuffer(program, "outil.exe", new ScanOptions { UseCache = false, UseBrain = false });
             Truth("Interrupteur coupé : aucun avis", off.BrainProbability is null && off.Findings.All(f => f.RuleId != ProgramBrain.RuleId),

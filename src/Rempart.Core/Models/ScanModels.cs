@@ -80,6 +80,10 @@ public sealed class ScanResult
     /// <summary>Probabilité « malveillant » donnée par le cerveau (programmes seulement ; null s'il n'a pas jugé le fichier).</summary>
     public double? BrainProbability { get; set; }
 
+    /// <summary>Avis plus sévère du modèle d'avant, en attente d'un second indice (voir <see cref="Engine.DecisionCenter.Settle"/>).</summary>
+    [JsonIgnore]
+    public Engine.Ml.BrainVerdict? BrainDissent { get; set; }
+
     /// <summary>
     /// Installateur dont l'emballage est authentique, lu en entier et jugé sur son contenu : l'avis du modèle sur l'emballage n'a plus d'objet
     /// (il est le même pour tous les logiciels qui l'utilisent).

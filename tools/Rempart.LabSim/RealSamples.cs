@@ -220,6 +220,21 @@ internal static partial class RealSamples
             // fichier déjà retiré ou verrouillé
         }
 
+        // Retiré entre l'écriture et la marque : poser la marque vient de recréer un fichier vide à sa place (lot du 26/12, n° 37 compté
+        // « laissé en place » alors que Rempart l'avait retiré).
+        try
+        {
+            if (content.Length > 0 && new FileInfo(destination) is { Exists: true, Length: 0 })
+            {
+                File.Delete(destination);
+                mark = "retiré avant la marque Internet";
+            }
+        }
+        catch
+        {
+            // verrouillé : le banc traite un fichier vide comme un fichier retiré
+        }
+
         Console.WriteLine($"OK {written:o} {mark}");
         return 0;
     }

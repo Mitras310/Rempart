@@ -85,6 +85,14 @@ détection n'en dépend jamais.
   récents non signés téléchargés seuls, d'éditeurs jamais vus par la correction : de 32-34 % à 5-7 % au palier « suspect ». L'avis
   de la version 2 reste calculable (`--inspect` l'affiche) pour vérifier au labo, sur des virus de 2026, que la correction n'en fait
   manquer aucun : EMBER2024 s'arrête fin 2024. Ces chiffres valent pour ces données.
+  Cette vérification a servi : dans le lot du 26/12, un virus noté 99 % par la version 2 n'avait plus que 16 % avec la version 3. Au
+  total, la correction gagne autant de virus qu'elle en perd (1 283 et 1 283 sur 135 033 au palier « suspect »), mais ce ne sont pas les
+  mêmes. Règle ajoutée : ce que la version 2 tient pour « quasi certain » le reste, quoi que dise la correction ; quand les deux versions
+  trouvent un programme suspect, la plus sévère l'emporte ; sinon l'avis sévère reste en attente (`BrainDissent`) et revient, au niveau
+  « suspect », dès qu'un second indice indépendant d'au moins 25 points l'appuie (`DecisionCenter.Settle`) : la question est alors posée,
+  sans quarantaine sur ce seul avis. Garder d'office tout avis « malveillant » de la version 2 faisait passer les programmes sains récents
+  signalés de 31 à 46 sur 517. Au lancement, ce doute compte dans l'enquête à côté d'une autre
+  piste (lancement, comportement, réseau) : il peut faire poser la question, jamais retirer un fichier.
 * **Centre de décision — règle du témoin unique** (`DecisionCenter`) : sous son palier « quasi certain », l'avis du modèle
   ne suffit pas à mettre un fichier en quarantaine. Il peut donner l'alerte (lancement mis en pause, décision demandée),
   et son avis « malveillant » compte comme « suspect » (+50) tant qu'aucun second indice indépendant d'au moins 25 points
@@ -334,6 +342,12 @@ détection n'en dépend jamais.
     même signé par l'éditeur de l'outil ; le service est mis en pause en attendant la réponse.
   * *Signature fabriquée* : certificat au nom de Microsoft (ou d'un autre grand éditeur, s'il s'est signé lui-même) que personne
     n'a délivré (`TRUST.FORGED`, 70).
+  * *Certificat fait maison, tout neuf* (26/12) : programme venu d'Internet, signé avec un certificat que son auteur s'est délivré à
+    lui-même moins de cinq jours plus tôt (25 points). Sur 998 programmes sains récents, 9 ont un certificat fait maison, tous d'au moins
+    une semaine : l'indice ne suffit pas seul à faire une alerte.
+  * *Outil de prise de contrôle inconnu, installé en silence* (26/12, `ToolAbuse.UnknownRemoteAgent`) : programme inconnu lancé avec un
+    serveur à appeler, une clé d'inscription, un mode silencieux et un ordre d'installation, les quatre à la fois (40 points). S'il vient
+    aussi d'être téléchargé par un autre programme, il est mis en pause.
   * *Signature volée ou cassée* (ajoutée le 23/12, comme les deux suivantes) : vraie signature de Microsoft (ou d'un autre grand éditeur) sur un contenu qu'il n'a pas signé
     (`TRUST.STOLEN`, 45). Venu d'Internet, le fichier est signalé, puis mis en pause s'il est lancé ; un programme modifié sur
     place par son utilisateur ne l'est pas. 0 cas sur 2 815 programmes installés du PC de développement.

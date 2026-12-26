@@ -127,6 +127,19 @@ public sealed class EmberModel
         return sum;
     }
 
+    /// <summary>Les deux à la fois : le score complet, et celui des <paramref name="trees"/> premiers arbres (une seule lecture).</summary>
+    public double PredictRaw(ReadOnlySpan<float> features, int trees, out double first)
+    {
+        first = PredictRaw(features, trees);
+        double sum = first;
+        foreach (Tree tree in _trees.AsSpan(Math.Clamp(trees, 0, _trees.Length)))
+        {
+            sum += tree.LeafValue[tree.Leaf(features)];
+        }
+
+        return sum;
+    }
+
     /// <summary>Probabilité « malveillant » entre 0 et 1, comme predict().</summary>
     public double Predict(ReadOnlySpan<float> features) => Sigmoid(PredictRaw(features));
 
@@ -136,7 +149,10 @@ public sealed class EmberModel
     /// Contributions de chaque caractéristique au score brut ; <paramref name="contributions"/> doit avoir
     /// <see cref="FeatureCount"/> cases. Renvoie la valeur de départ (moyenne des racines) : départ + somme = score brut.
     /// </summary>
-    public double Explain(ReadOnlySpan<float> features, Span<double> contributions)
+    public double Explain(ReadOnlySpan<float> features, Span<double> contributions) => Explain(features, contributions, _trees.Length);
+
+    /// <summary>Contributions des premiers arbres seulement : les raisons du modèle d'avant.</summary>
+    public double Explain(ReadOnlySpan<float> features, Span<double> contributions, int trees)
     {
         CheckLength(features);
         if (contributions.Length < FeatureCount)
@@ -146,7 +162,7 @@ public sealed class EmberModel
 
         contributions.Clear();
         double bias = 0;
-        foreach (Tree tree in _trees)
+        foreach (Tree tree in _trees.AsSpan(0, Math.Clamp(trees, 0, _trees.Length)))
         {
             if (tree.SplitFeature.Length == 0)
             {

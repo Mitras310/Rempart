@@ -35,6 +35,23 @@ public static class DecisionCenter
         findings.Any(f => f.NeedsWitness && f.Score > 0) && Corroboration(findings) < WitnessMinimum;
 
     /// <summary>
+    /// Désaccord entre le modèle et sa version d'avant : l'avis le plus sévère revient dès qu'un second indice indépendant suffisant
+    /// l'appuie (signature cassée, règle, contenu suspect ; pas les données ajoutées à la fin du fichier, que tous les installateurs ont).
+    /// Il vaut alors « suspect » : assez pour alerter et poser la question. Rend vrai si l'avis sévère est retenu.
+    /// </summary>
+    public static bool Settle(List<ThreatFinding> findings, ProgramBrain brain, BrainVerdict dissent)
+    {
+        if (Corroboration(findings.Where(f => f.RuleId is not (ProgramBrain.RuleId or "PE.OVERLAY"))) < WitnessMinimum || brain.ToFinding(dissent) is not { } severe)
+        {
+            return false;
+        }
+
+        findings.RemoveAll(f => f.RuleId == ProgramBrain.RuleId);
+        findings.Add(new ThreatFinding(severe.RuleId, severe.Name, severe.Category, brain.Settings.Suspicious.Score, severe.Description) { NeedsWitness = true });
+        return true;
+    }
+
+    /// <summary>
     /// Témoin unique : l'avis « malveillant » du modèle compte comme un avis « suspect » (<paramref name="suspectScore"/>
     /// points), avec une phrase qui le dit. Rend vrai si un avis a été ramené.
     /// </summary>

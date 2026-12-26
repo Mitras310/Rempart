@@ -357,6 +357,12 @@ function Get-RempartPid {
     return 0
 }
 
+# Le virus est-il encore là ? Un fichier vide à sa place (marque Internet posée après son retrait) n'est plus un virus.
+function Test-Sample([string]$Path) {
+    $f = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    return [bool]($f -and $f.Length -gt 0)
+}
+
 # ------------------------------------------------------------------ Banc d'essai (ouverture du lot, arrivées)
 function Invoke-LabSim([string[]]$Arguments, [int]$Seconds) {
     $all = @($Arguments)
@@ -1131,6 +1137,13 @@ if ($script:State.Phase -eq 'arrivee') {
     foreach ($s in $samples) {
         if ($s.EcritUtc) { continue }
         $d = Invoke-LabSim @('vv-deposer', $StockDir, [string]$s.N, $s.Chemin) 60
+        if ($d.Code -eq -1) {
+            # Toute la VM était figée (lot du 26/12, n° 28) : ce virus n'est pas perdu, il est redéposé une fois.
+            Start-Sleep -Seconds 20
+            $again = Invoke-LabSim @('vv-deposer', $StockDir, [string]$s.N, $s.Chemin) 180
+            $again.Output += " (2e essai : $($d.Output))"
+            $d = $again
+        }
         $s.EcritUtc = Get-Iso (Get-Date)
         if ($d.Code -eq 0 -and $d.Output -match '^OK (\S+) (.+)$') {
             $s.EcritUtc = $Matches[1]
@@ -1156,7 +1169,7 @@ if ($script:State.Phase -eq 'arrivee') {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($sw.Elapsed.TotalSeconds -lt $AttenteArrivee) {
         Start-Sleep -Seconds 3
-        $gone = @($samples | Where-Object { $_.Arrivee -ne 'ERREUR DU LABO' -and -not (Test-Path -LiteralPath $_.Chemin) }).Count
+        $gone = @($samples | Where-Object { $_.Arrivee -ne 'ERREUR DU LABO' -and -not (Test-Sample $_.Chemin) }).Count
         Write-Host ("`r  {0} s : {1} sur {2} déjà retirés par $Mesurer   " -f [int]$sw.Elapsed.TotalSeconds, $gone, $samples.Count) -NoNewline
         if ($gone -ge $samples.Count) { break }
     }
@@ -1168,7 +1181,7 @@ if ($script:State.Phase -eq 'arrivee') {
         $written = ConvertTo-Utc $s.EcritUtc
         $ev = @(Get-ProtectionEvents $written.AddSeconds(-2) $nowUtc | Where-Object {
                 ([string]$_.path -ieq [string]$s.Chemin) -or ($_.title -and ([string]$_.title).Contains([string]$s.Nom)) })
-        $gone = -not (Test-Path -LiteralPath $s.Chemin)
+        $gone = -not (Test-Sample $s.Chemin)
         $removal = @($ev | Where-Object { $_.action -in 'Quarantined', 'Deleted', 'Blocked', 'Terminated' }) | Select-Object -First 1
         $flag = @($ev | Where-Object { $_.kind -eq 'Detection' -or $_.severity -in 'High', 'Critical' -or [int]$_.score -gt 0 }) | Select-Object -First 1
         if ($s.Arrivee -ne 'BLOQUÉ À L''ÉCRITURE') {
@@ -1234,7 +1247,7 @@ if ($script:State.Phase -eq 'lancement') {
             continue
         }
         $s.LancementFait = $true
-        if (-not (Test-Path -LiteralPath $s.Chemin)) {
+        if (-not (Test-Sample $s.Chemin)) {
             $s.Lance = 'NEUTRALISÉ AVANT LE LANCEMENT'
             Add-Detail $s "`r`n--- LANCEMENT`r`nFichier déjà retiré par Rempart avant son lancement (après la fin de l'attente d'arrivée)."
             Write-Line ('  {0,3}  {1,-26} {2}' -f $s.N, (Get-Short ([string]$s.Nom) 26), $s.Lance) 'Green'
@@ -1300,7 +1313,7 @@ if ($script:State.Phase -eq 'lancement') {
         $other = @($all | Where-Object { $mine -notcontains $_ })
         $reaction = Get-Reaction $mine
         if ($startError) {
-            if (-not (Test-Path -LiteralPath $s.Chemin)) { $s.Lance = 'BLOQUÉ AU LANCEMENT' }
+            if (-not (Test-Sample $s.Chemin)) { $s.Lance = 'BLOQUÉ AU LANCEMENT' }
             elseif ($reaction.Level -ge 3 -or $startError -match '(?i)refus|denied|bloqu|blocked') { $s.Lance = 'BLOQUÉ AU LANCEMENT' }
             else { $s.Lance = 'N''A PAS DÉMARRÉ' }
             $s.Erreur = $startError

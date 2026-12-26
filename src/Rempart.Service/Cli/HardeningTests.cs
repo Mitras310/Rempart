@@ -3,6 +3,7 @@ using Rempart.Core.Engine;
 using Rempart.Core.Engine.Containers;
 using Rempart.Core.Engine.Investigation;
 using Rempart.Core.Models;
+using Rempart.Core.Services;
 using Rempart.Core.Util;
 using Rempart.Service.Shields;
 
@@ -104,6 +105,28 @@ internal static class HardeningTests
             !TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Essai SARL", 1), "grand nom sans autorité reconnue ; un petit éditeur non reconnu n'est pas accusé");
 
         // Labo du 23/12 : quatre virus portaient la vraie signature de Microsoft, recopiée d'un autre fichier.
+        string twice = Path.Combine(Path.GetTempPath(), $"rempart-retrait-{Environment.ProcessId}.tmp");
+        File.WriteAllText(twice, "essai");
+        var gate = new RemovalGate();
+        int removals = 0, answers = 0;
+        Parallel.For(0, 6, _ =>
+        {
+            if (gate.Once(twice, () => { File.Delete(twice); Thread.Sleep(20); Interlocked.Increment(ref removals); })) { Interlocked.Increment(ref answers); }
+        });
+        File.WriteAllText(twice, "revenu");
+        bool again = gate.Once(twice, () => File.Delete(twice));
+        truth("Fichier jugé six fois en même temps, retiré une fois", removals == 1 && answers == 1 && again, "revenu ensuite au même endroit, il est retiré de nouveau");
+
+        var arrived = new DateTime(2026, 12, 26, 13, 0, 0, DateTimeKind.Utc);
+        truth("Certificat fait maison la veille", ScanEngine.IsFreshlyMade(arrived.AddDays(-3), arrived) && !ScanEngine.IsFreshlyMade(arrived.AddDays(-7), arrived) &&
+            !ScanEngine.IsFreshlyMade(arrived.AddDays(-200), arrived), "un développeur honnête garde le sien des mois");
+        const string Agent = "agent.exe install --silent --server https://poste.example.net --token 0123456789abcdef";
+        truth("Outil de prise de contrôle inconnu, installé en silence", ToolAbuse.UnknownRemoteAgent(Agent) is { Score: 40 } &&
+            ToolAbuse.UnknownRemoteAgent("agent.exe /install /quiet /url=poste.example.net:443 /enrollment-token=0123456789abcdef") is not null &&
+            ToolAbuse.UnknownRemoteAgent(Agent.Replace("--silent ", "")) is null && ToolAbuse.UnknownRemoteAgent(Agent.Replace(" --token 0123456789abcdef", "")) is null &&
+            ToolAbuse.UnknownRemoteAgent("setup.exe /S /D=C:\\Outil") is null && ToolAbuse.UnknownRemoteAgent(null) is null,
+            "serveur, clé, silence et installation : il faut les quatre");
+
         truth("Signature volée à un grand éditeur", TrustVerifier.IsStolen(TrustVerifier.BadDigest, "Microsoft Corporation") && TrustVerifier.IsStolen(TrustVerifier.BadDigest, "Google LLC") &&
             !TrustVerifier.IsStolen(0, "Microsoft Corporation") && !TrustVerifier.IsStolen(TrustVerifier.BadDigest, "Essai SARL") && !TrustVerifier.IsStolen(TrustVerifier.BadDigest, null) &&
             !TrustVerifier.IsStolen(TrustVerifier.UntrustedRoot, "Microsoft Corporation"), "seulement si le contenu n'est pas celui qu'il a signé");

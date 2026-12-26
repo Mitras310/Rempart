@@ -73,6 +73,15 @@ public sealed class CaseFile
         Running = running;
     }
 
+    /// <summary>Copie d'un dossier.</summary>
+    internal CaseFile(CaseFile other, bool running) : this(other.Subject, other.SubjectPath, running)
+    {
+        ThreatName = other.ThreatName;
+        Doubt = other.Doubt;
+        _clues.AddRange(other._clues);
+        _alibis.AddRange(other._alibis);
+    }
+
     /// <summary>Nom du fichier en cause, tel qu'il est montré.</summary>
     public string Subject { get; }
 
@@ -84,6 +93,12 @@ public sealed class CaseFile
 
     /// <summary>Nom de menace à retenir si l'enquête agit (celui de l'indice le plus fort, sinon un nom générique).</summary>
     public string? ThreatName { get; set; }
+
+    /// <summary>
+    /// Doute du modèle de détection d'avant, que le nouveau n'a pas confirmé : seul, il ne dit rien ; à côté d'une piste solide (lancement,
+    /// comportement, réseau), il redevient un indice sur le contenu.
+    /// </summary>
+    public string? Doubt { get; set; }
 
     public IReadOnlyList<Clue> Clues => _clues;
 
@@ -108,7 +123,7 @@ public sealed class CaseFile
     /// <summary>Copie du dossier augmentée d'un fait nouveau (comportement observé après le lancement).</summary>
     public CaseFile With(Lens lens, int weight, string text)
     {
-        var copy = new CaseFile(Subject, SubjectPath, running: true) { ThreatName = ThreatName };
+        var copy = new CaseFile(Subject, SubjectPath, running: true) { ThreatName = ThreatName, Doubt = Doubt };
         copy._clues.AddRange(_clues);
         copy._alibis.AddRange(_alibis);
         return copy.Add(lens, weight, text);
@@ -169,6 +184,21 @@ public static class Detective
     private static readonly Lens[] HardLenses = { Lens.Content, Lens.Execution, Lens.Behaviour, Lens.Network };
 
     public static Conclusion Judge(CaseFile file, int maliciousThreshold, int suspiciousThreshold)
+    {
+        var plain = Weigh(file, maliciousThreshold, suspiciousThreshold, Ruling.Stop);
+        if (plain.Ruling >= Ruling.Pause || file.Doubt is not { } doubt ||
+            !file.Clues.Any(c => c.Lens is not (Lens.Content or Lens.Origin) && c.Weight >= LineMinimum) ||
+            file.Clues.Any(c => c.Lens == Lens.Content && c.Weight >= LineMinimum))
+        {
+            return plain;
+        }
+
+        // Un doute que le modèle n'a pas confirmé peut faire poser la question, jamais retirer un fichier.
+        return Weigh(new CaseFile(file, file.Running).Add(Lens.Content, LineMinimum, doubt), maliciousThreshold, suspiciousThreshold,
+            file.Running ? Ruling.Pause : Ruling.Alert);
+    }
+
+    private static Conclusion Weigh(CaseFile file, int maliciousThreshold, int suspiciousThreshold, Ruling limit)
     {
         AlibiStrength? alibi = file.Alibis.Count == 0 ? null : file.Alibis.Max(a => a.Strength);
         if (alibi == AlibiStrength.Absolute)
@@ -233,6 +263,7 @@ public static class Detective
             ruling = hard.Count > 0 || hasOrigin ? Ruling.Watch : Ruling.None;
         }
 
+        ruling = ruling > limit ? limit : ruling;
         if (ruling < Ruling.Alert)
         {
             return new Conclusion(ruling, weight, lines, "");
