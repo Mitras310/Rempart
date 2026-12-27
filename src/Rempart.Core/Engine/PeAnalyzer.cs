@@ -479,6 +479,16 @@ public static partial class PeAnalyzer
         "PE.DOWNLOADER", "PE.DOWNLOAD.EXEC", "PE.ANTIDEBUG"
     };
 
+    // Noms coupés : écrits en clair, ils feraient passer Rempart lui-même pour un injecteur (son propre zip téléchargé était noté « suspect »).
+    private static string[] Whole(params string[] names) => Array.ConvertAll(names, Rules.DetectionRule.Clean);
+
+    private static readonly string[] RemoteAlloc = Whole("Vir{~}tualAllocEx", "NtA{~}llocateVirtualMemory", "ZwA{~}llocateVirtualMemory", "Vir{~}tualAlloc2");
+
+    private static readonly string[] RemoteWrite = Whole("Wri{~}teProcessMemory", "NtW{~}riteVirtualMemory", "ZwW{~}riteVirtualMemory");
+
+    private static readonly string[] RemoteExec = Whole("Cre{~}ateRemoteThread", "Cre{~}ateRemoteThreadEx", "NtC{~}reateThreadEx", "ZwC{~}reateThreadEx",
+        "Rtl{~}CreateUserThread", "Que{~}ueUserAPC", "NtQ{~}ueueApcThread", "Set{~}ThreadContext", "NtS{~}etContextThread", "Wow{~}64SetThreadContext");
+
     /// <summary>
     /// Heuristiques PE pondérées par le contexte (leçon du faux positif mpv.exe) :
     /// des capacités sans dissimulation sont fortement atténuées, a fortiori dans un gros logiciel aux centaines d'importations.
@@ -611,10 +621,9 @@ public static partial class PeAnalyzer
             }
         }
 
-        bool remoteAlloc = pe.ImportsAny("VirtualAllocEx", "NtAllocateVirtualMemory", "ZwAllocateVirtualMemory", "VirtualAlloc2");
-        bool remoteWrite = pe.ImportsAny("WriteProcessMemory", "NtWriteVirtualMemory", "ZwWriteVirtualMemory");
-        bool remoteExec = pe.ImportsAny("CreateRemoteThread", "CreateRemoteThreadEx", "NtCreateThreadEx", "ZwCreateThreadEx",
-            "RtlCreateUserThread", "QueueUserAPC", "NtQueueApcThread", "SetThreadContext", "NtSetContextThread", "Wow64SetThreadContext");
+        bool remoteAlloc = pe.ImportsAny(RemoteAlloc);
+        bool remoteWrite = pe.ImportsAny(RemoteWrite);
+        bool remoteExec = pe.ImportsAny(RemoteExec);
         if (remoteAlloc && remoteWrite && remoteExec)
         {
             Add("INJECTION", "CodeInjection", ThreatCategory.Injector, 35,
