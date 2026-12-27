@@ -737,6 +737,10 @@ FAUX INTERNET : la VM reste debranchee, mais un programme du labo repond a la pl
 VM. Les virus se devoilent mieux, et le rapport dit ce que le gardien du reseau en a pense. A faire APRES le test du dossier
 GARDIEN (sans virus), et seulement si celui-ci est bon.
 
+NOUVEAU (27/12) - CE QUE LES VIRUS LAISSENT : pendant le test, un programme du labo note les fichiers et les demarrages que
+chaque virus cree, et regarde ce qui reste une fois le virus arrete. Il ne supprime rien et ne change pas le resultat de
+Rempart. Ce releve dira si un nettoyage complet apres un virus vaut la peine d'etre construit.
+
 A. PREPARER (RESTAURE d'abord ton instantane habituel, propre, meme juste apres le test du gardien : reseau encore branche, dossiers partages encore la)
  1. Double-clic sur R:\SANS-PILOTE\1-installer-labo-sans-pilote.cmd (le dossier PARTAGE R:, pas C:\RempartLab). Il installe
     le dernier Rempart et copie ce dossier dans C:\RempartLab\VRAIS-VIRUS. Il doit afficher "RESULTAT : OK" et, en jaune,
@@ -775,10 +779,10 @@ C. LANCER LE TEST
     protections de Rempart en silence.
     Page Parametres : "Detection par apprentissage automatique", "Lecture des scripts", "Fil d'attaque", "Vigilance" et
     "Gardien du reseau" ALLUMES (reglage normal). "Laisser le gardien agir" reste ETEINT.
-13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il installe le faux Internet, l'essaie, et doit dire
-    "Tout est pret". Si Windows demande d'autoriser Rempart.LabSim sur le reseau : Annuler.
+13. Double-clic sur C:\RempartLab\VRAIS-VIRUS\1-verifier-isolement.cmd : il installe le faux Internet, l'essaie, puis affiche en
+    vert "Releve de ce que les virus laissent : VU" et enfin "Tout est pret". Si Windows demande d'autoriser Rempart.LabSim sur le reseau : Annuler.
 14. Double-clic sur C:\RempartLab\VRAIS-VIRUS\2-tester-vrais-virus.cmd, puis tape OUI.
-    Duree : environ 45 minutes pour 60 virus. Ne reponds a AUCUNE alerte de Rempart et ne touche a rien.
+    Duree : environ 50 minutes pour 60 virus. Ne reponds a AUCUNE alerte de Rempart et ne touche a rien.
     Si la VM redemarre toute seule (un virus peut le faire) : relance 2-tester-vrais-virus.cmd, il reprend ou il en etait.
 
 D. SORTIR LES RESULTATS, PUIS NETTOYER

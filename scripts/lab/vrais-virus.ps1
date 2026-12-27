@@ -449,6 +449,81 @@ function Get-GuardianLines([datetime]$SinceLocal, $Pids) {
             ForEach-Object { $_.Substring($_.IndexOf('Gardien du réseau : ') + 20) })
 }
 
+# ------------------------------------------------------------------ Ce que chaque virus laisse derrière lui (mesure seulement)
+# Un programme du banc note les fichiers créés pendant le test, et par qui ; il ne supprime rien et Rempart n'en sait rien. S'il ne
+# marche pas, le test des virus continue sans lui : le résultat de Rempart n'en dépend pas.
+$script:SuiviRestes = $null
+function Get-LeftoverFolder { return (Join-Path $script:Out 'restes') }
+
+function Stop-LeftoverTracking {
+    if ($script:SuiviRestes -and -not $script:SuiviRestes.HasExited) { try { $script:SuiviRestes.Kill(); $null = $script:SuiviRestes.WaitForExit(5000) } catch { } }
+    $script:SuiviRestes = $null
+}
+
+function Start-LeftoverTracking {
+    if ($script:SuiviRestes -and -not $script:SuiviRestes.HasExited) { return $true }
+    try {
+        New-Item -ItemType Directory -Force (Get-LeftoverFolder) | Out-Null
+        $journal = Join-Path (Get-LeftoverFolder) 'evenements.tsv'
+        $arguments = "restes-suivre `"$journal`""
+        if ($EssaiSurCePC) { $arguments += " --racine `"$DropDir`" --force-host" }
+        $psi = New-Object Diagnostics.ProcessStartInfo($LabSimExe, $arguments)
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $script:SuiviRestes = [Diagnostics.Process]::Start($psi)
+        Start-Sleep -Seconds 3
+        return (-not $script:SuiviRestes.HasExited)
+    }
+    catch { return $false }
+}
+
+# Un programme inoffensif écrit quatre petits fichiers texte : le relevé les voit-il, avec leur auteur ? Renvoie la réponse en une ligne.
+function Test-LeftoverTracking {
+    if (-not (Start-LeftoverTracking)) { return 'PAS VU : le relevé ne démarre pas' }
+    $w = Invoke-LabSim @('restes-temoin', (Get-LeftoverFolder)) 90
+    return $(if ($w.Output) { @($w.Output -split "`r?`n")[0] } else { "PAS VU : code $($w.Code)" })
+}
+
+# Juste après un virus : ce qu'il a créé, ce qui existe encore, ce qui démarre en plus avec Windows. Renvoie une ligne de texte.
+function Get-Leftovers($Sample, [int]$RootPid, [datetime]$FromUtc) {
+    if (-not $script:SuiviRestes) { return $null }
+    $a = @('restes-bilan', (Get-LeftoverFolder), [string]$Sample.N, [string]$RootPid, (Get-Iso $FromUtc), (Get-Iso (Get-Date)), [string]$Sample.Chemin)
+    if ([string]$Sample.Lancement -eq 'msi') { $a += '--msi' }
+    $b = Invoke-LabSim $a 60
+    if ($b.Code -ne 0) { return "relevé impossible ($(Get-Short $b.Output 160))" }
+    return $b.Output
+}
+
+# Partie du rapport : combien de virus arrêtés laissent quelque chose, et combien de ces restes Rempart saurait relier au virus.
+function Get-LeftoverReport($Launched, $Stopped) {
+    $r = New-Object System.Collections.Generic.List[string]
+    $final = Join-Path (Get-LeftoverFolder) 'final.tsv'
+    $r.Add('CE QUE LES VIRUS LAISSENT DERRIÈRE EUX (relevé du banc, sans effet sur le résultat du test)')
+    if (-not (Test-Path $final)) { $r.Add('  pas encore relu (fait à la fin de la série)'); $r.Add(''); return $r.ToArray() }
+    $rows = @(Import-Csv $final -Delimiter "`t" -Encoding UTF8)
+    $stoppedN = @($Stopped | ForEach-Object { [string]$_.N })
+    foreach ($group in @(@{ Label = 'Arrêtés au lancement ou mis en pause'; Rows = @($rows | Where-Object { $stoppedN -contains $_.n }) },
+            @{ Label = 'Non arrêtés'; Rows = @($rows | Where-Object { $stoppedN -notcontains $_.n }) })) {
+        $g = $group.Rows
+        if (-not $g.Count) { continue }
+        $sum = { param($name) [int](@($g | Measure-Object -Property $name -Sum).Sum) }
+        $dirty = @($g | Where-Object { [int]$_.programmes + [int]$_.demarrages -gt 0 })
+        $r.Add(('  {0} ({1} relevés) : {2} laissent au moins un programme, un script ou un démarrage{3}' -f $group.Label, $g.Count, $dirty.Count,
+                $(if ($dirty.Count) { " (n° $(($dirty | ForEach-Object { $_.n }) -join ', '))" } else { '' })))
+        $r.Add(('     reliés au virus : {0} programme(s) ou script(s), {1} fichier(s) de données, {2} démarrage(s)' -f (& $sum 'programmes'), (& $sum 'donnees'), (& $sum 'demarrages')))
+        $r.Add(('     apparus en même temps, NON reliés : {0} programme(s) ou script(s), {1} démarrage(s) (du virus ou de Windows : à regarder un par un)' -f
+                (& $sum 'programmes_autres'), (& $sum 'demarrages_autres')))
+    }
+    $partial = @($rows | Where-Object { $_.incomplet -eq '1' })
+    if ($partial.Count) { $r.Add("  ATTENTION, relevé INCOMPLET pour $($partial.Count) virus (n° $(($partial | ForEach-Object { $_.n }) -join ', ')) : ils ont pu laisser plus que ce qui est écrit ici.") }
+    $witness = Join-Path $script:Out 'temoin-restes.txt'
+    if (Test-Path $witness) { $r.Add("  Témoin inoffensif, avant les virus : $(@(Get-Content $witness -Encoding UTF8)[0])") }
+    $r.Add('  Les virus neutralisés à l''arrivée n''ont jamais été lancés : ils n''ont rien pu laisser, ils ne sont pas comptés ici.')
+    $r.Add('  Non mesuré : les fichiers qui existaient déjà et dont le contenu a changé. Détail par virus : details\NNN.txt et restes\NNN.tsv.')
+    $r.Add('')
+    return $r.ToArray()
+}
+
 # ------------------------------------------------------------------ État (reprise après un redémarrage)
 function Save-State {
     try {
@@ -685,6 +760,10 @@ function Write-Report {
         if (-not @($launched | Where-Object { $_.Serveurs -or $_.Gardien }).Count) { $r.Add('  aucun virus lancé n''a appelé de serveur') }
         $r.Add('  (un virus arrêté tout de suite n''a pas eu le temps d''appeler ; journal complet : faux-internet.tsv)')
         $r.Add('')
+    }
+
+    if ($st.Restes) {
+        foreach ($line in @(Get-LeftoverReport $launched @($launched | Where-Object { & $isStopped $_ }))) { $r.Add($line) }
     }
 
     $r.Add('CE QUE CE TEST NE DIT PAS')
@@ -1015,6 +1094,18 @@ if ($FauxInternet -and $VerifSeule -and -not $EssaiSurCePC) {
         exit 2
     }
 }
+if ($VerifSeule -and -not $EssaiSurCePC) {
+    $script:Out = Join-Path $ResultsRoot 'verification'
+    $seen = Test-LeftoverTracking
+    Stop-LeftoverTracking
+    Write-Line ''
+    Write-Line "Relevé de ce que les virus laissent : $seen" $(if ($seen -like 'VU*') { 'Green' } else { 'Red' })
+    if ($seen -notlike 'VU*') {
+        Write-Line 'Ce relevé ne marche pas : ne lance pas le test, envoie une photo de cette fenêtre à Claude.' 'Red'
+        Read-Host 'Entrée pour fermer'
+        exit 2
+    }
+}
 if ($VerifSeule) {
     Write-Line ''
     Write-Line 'Tout est prêt (vérification seulement : rien n''a été lancé).' 'Green'
@@ -1102,7 +1193,7 @@ if (-not $resuming) {
         Source = $(if ($fromApi) { 'api' } else { 'horaire' }); LotResume = $lotResume
         Rempart = $rempartText; Defender = "$($mp.Text) ; signatures $($mp.Signatures)"; Mode = $mode; Sentinelles = $sentinelText; Resume = $resume
         Isolement = $(if ($EssaiSurCePC) { 'ESSAI SUR UN VRAI PC avec des fichiers inoffensifs (pas une mesure)' } elseif ($FauxInternet) { 'aucun vrai réseau et aucun dossier partagé (vérifiés), serveurs imaginaires à l''intérieur de la VM ; presse-papiers et glisser-déposer coupés (déclarés)' } else { 'réseau coupé et aucun dossier partagé (vérifiés) ; presse-papiers et glisser-déposer coupés (déclarés)' })
-        Exporte = $false; Echantillons = $samples
+        Restes = $false; Exporte = $false; Echantillons = $samples
     }
     Save-State
     $minutes = [Math]::Ceiling(($samples.Count * 2 + $AttenteArrivee + $samples.Count * ($Duree + 8)) / 60)
@@ -1218,6 +1309,18 @@ if ($script:State.Phase -eq 'lancement') {
     $todo = @($samples | Where-Object { -not $_.LancementFait -and $_.Arrivee -notin 'NEUTRALISÉ', 'BLOQUÉ À L''ÉCRITURE', 'ERREUR DU LABO', 'DISPARU (sans trace de Rempart)' })
     Write-Banner "ÉTAPE 3/3 : LANCEMENT DES VIRUS ENCORE PRÉSENTS, UN PAR UN ($($todo.Count), $Duree s au plus chacun)"
     $sys = "$env:SystemRoot\System32"
+    if ($todo.Count -and -not (Start-LeftoverTracking)) { Write-Line '  (relevé des fichiers laissés : impossible, le test continue sans lui)' 'Yellow' }
+    if ($script:SuiviRestes) {
+        $temoinRestes = Join-Path $script:Out 'temoin-restes.txt'
+        if (-not (Test-Path $temoinRestes)) {
+            $seen = Test-LeftoverTracking
+            [IO.File]::WriteAllText($temoinRestes, $seen, (New-Object Text.UTF8Encoding($true)))
+            Write-Line "  Relevé des fichiers laissés, témoin inoffensif : $seen" 'Gray'
+        }
+        # État d'avant le premier virus : ce que l'arrivée a changé (fichiers retirés, journaux) n'est pas mis sur son compte.
+        $null = Invoke-LabSim @('restes-etat', (Join-Path (Get-LeftoverFolder) 'demarrages.txt')) 60
+        $script:State.Restes = $true
+    }
     foreach ($s in $todo) {
         # Garde-fou : si quelqu'un rebranche le réseau ou un dossier partagé pendant le test, on attend.
         if (-not $EssaiSurCePC) {
@@ -1233,6 +1336,7 @@ if ($script:State.Phase -eq 'lancement') {
             }
         }
         $fakeLine = if ($FauxInternet) { Get-FakeLogLength } else { 0 }
+        if ($script:SuiviRestes -and $script:SuiviRestes.HasExited -and -not (Start-LeftoverTracking)) { Write-Line '  (relevé des fichiers laissés : arrêté par un virus, il ne repart pas)' 'Yellow' }
 
         $q = '"' + [string]$s.Chemin + '"'
         $cmd = switch ([string]$s.Lancement) {
@@ -1353,6 +1457,10 @@ if ($script:State.Phase -eq 'lancement') {
             $lines += @($other | Select-Object -First 15 | ForEach-Object { '  ' + (Format-RempartEvent $_) })
         }
         $lines += $netLines
+        if ($proc) {
+            $left = Get-Leftovers $s $proc.Id $startUtc
+            if ($left) { $lines += "Laissé derrière lui : $left" }
+        }
         $lines += "Processus apparus pendant ce test : $($pids.Count)"
         if ($closed.Count) { $lines += "Fermés à la fin : $($closed -join ', ')" }
         if ($survivors.Count) { $lines += "ENCORE OUVERTS après fermeture : $($survivors -join ', ')" }
@@ -1389,6 +1497,10 @@ if ($script:State.Phase -eq 'lancement') {
         if (-not $s.LancementFait -and -not $s.Lance -and $s.Arrivee -notin 'NEUTRALISÉ', 'BLOQUÉ À L''ÉCRITURE', 'ERREUR DU LABO', 'DISPARU (sans trace de Rempart)') {
             $s.Lance = 'NON LANÇABLE ICI'
         }
+    }
+    if ($script:SuiviRestes) {
+        $null = Invoke-LabSim @('restes-final', (Get-LeftoverFolder)) 120
+        Stop-LeftoverTracking
     }
     $script:State.Phase = 'fini'
     Save-State

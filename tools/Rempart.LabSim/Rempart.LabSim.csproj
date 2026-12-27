@@ -15,4 +15,9 @@
     <ProjectReference Include="..\..\src\Rempart.Core\Rempart.Core.csproj" />
   </ItemGroup>
 
+  <!-- Suivi des fichiers créés par chaque virus (Leftovers.cs) : mêmes événements de Windows que Rempart. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
+  </ItemGroup>
+
 </Project>

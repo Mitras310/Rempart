@@ -80,6 +80,12 @@ internal static class Program
                 return done;
             }
 
+            // Ce que chaque virus laisse derrière lui : voir Leftovers.cs.
+            if (args.Length >= 1 && Leftovers.Command(args) is { } measured)
+            {
+                return measured;
+            }
+
             // Labo « vrais virus » (VM isolée) : voir RealSamples.cs et vrais-virus.ps1.
             if (args.Length >= 3 && args[0] == "vv-extraire")
             {
