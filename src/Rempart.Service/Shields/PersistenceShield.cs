@@ -920,10 +920,22 @@ public sealed partial class PersistenceShield : ShieldBase
             return false;
         }
 
+        if (IsReturning(_familiar, entry.Key, entry.Data, previous is null, verdict.Score))
+        {
+            return false; // déjà annoncée, revenue à l'identique et de nouveau jugée sans rien trouver
+        }
+
         Publish(ActivityKind.System, Severity.Low, $"{(previous is null ? "Nouveau" : "Modifié")} au démarrage de Windows : {DisplayName(entry)}",
             $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.None, verdict.Score);
         return false;
     }
+
+    /// <summary>
+    /// Inscription déjà connue qui revient à l'identique : session rouverte, ou tâche recréée par son logiciel. Dès que son jugement
+    /// contient le moindre doute, elle est annoncée comme les autres.
+    /// </summary>
+    internal static bool IsReturning(FamiliarEntries familiar, string key, string data, bool absentBefore, int score) =>
+        absentBefore && score < 25 && familiar.Knows(key, Fingerprint(data));
 
     /// <summary>Met en pause le programme désigné dès qu'il paraît (il démarre souvent juste avant ou juste après son inscription), pendant 20 secondes.</summary>
     private void PauseWhenSeen(Func<ProcessRecord, bool> which, int score, string threat, ThreatCategory category, string why) => _ = Task.Run(async () =>

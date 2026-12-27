@@ -50,6 +50,34 @@ internal static class FalseAlertTests
         truth("Programmes officiels : liste livrée", KnownPrograms.PublishedCount > 4000, $"{KnownPrograms.PublishedCount} empreintes");
         Archives(engine, truth);
         MadeInGo(engine, truth);
+        Returning(truth);
+    }
+
+    /// <summary>
+    /// Journal du 27/12/2026 : à chaque démarrage du PC, les logiciels habituels étaient annoncés comme nouveaux, parce que la session
+    /// (et ses réglages) n'est pas encore ouverte quand Rempart démarre.
+    /// </summary>
+    private static void Returning(Action<string, bool, string> truth)
+    {
+        const string key = @"REG|HKU\S-1-5-21-1\Run|Atelier", other = @"REG|HKU\S-1-5-21-1\Run|Autre", data = @"C:\Program Files\Atelier\atelier.exe";
+        var first = new Shields.FamiliarEntries();
+        bool Back(Shields.FamiliarEntries memory, string which, string what, bool absent, int score) => Shields.PersistenceShield.IsReturning(memory, which, what, absent, score);
+        bool announced = !Back(first, key, data, true, 0);
+        first.Learn(new Dictionary<string, string> { [key] = Shields.PersistenceShield.Fingerprint(data), [other] = "0" });
+        truth("Démarrage : un logiciel nouveau est annoncé une fois", announced && Back(first, key, data, true, 0), "puis plus à chaque ouverture de session");
+
+        // Session fermée, PC éteint, puis rallumé : ce qui n'est pas là en ce moment est gardé à part, et retrouvé.
+        var away = first.Absent(new HashSet<string> { other });
+        var second = new Shields.FamiliarEntries();
+        second.Learn(away);
+        truth("Démarrage : retenu d'un allumage du PC à l'autre", away.Count == 1 && Back(second, key, data, true, 10), "seulement ce qui est absent de la référence");
+        truth("Contre-épreuve : le moindre changement ou le moindre doute est annoncé",
+            !Back(second, key, data + " -k", true, 0) && !Back(second, key, data, true, 25) && !Back(second, key, data, false, 0) && !Back(second, other, data, true, 0),
+            "autre commande, note de 25 ou plus, valeur modifiée, autre nom");
+
+        var crowded = new Shields.FamiliarEntries();
+        crowded.Learn(Enumerable.Range(0, 5001).Select(i => new KeyValuePair<string, string>("k" + i, "0")));
+        truth("Démarrage : mémoire bornée", crowded.Absent(new HashSet<string>()).Count == 0 && crowded.Count == 0, "au-delà de 5 000 absents, on repart de zéro");
     }
 
     /// <summary>

@@ -23,9 +23,13 @@ internal static class ServiceHealth
 
     internal static bool MissingFrom(string folder) => Directory.Exists(folder) && Essential.Any(f => !File.Exists(Path.Combine(folder, f)));
 
+    /// <summary>
+    /// Redémarrer d'abord : un antivirus termine souvent sa suppression au démarrage suivant, et efface alors le fichier tout juste
+    /// réparé (27/12/2026).
+    /// </summary>
     public static DesktopNotice Notice(bool filesRemoved) => filesRemoved
         ? new DesktopNotice(NoticeKind.Suspect, "Rempart ne protège plus ce PC", "Un de ses fichiers a disparu", null,
-            "Relancez l'installateur de Rempart et choisissez Réparer.",
+            "Redémarrez le PC, puis relancez l'installateur de Rempart et choisissez Réparer.",
             "Un autre antivirus a pu le prendre pour un virus. Vos réglages et la quarantaine sont gardés.")
         : new DesktopNotice(NoticeKind.Suspect, "Rempart ne protège plus ce PC", "Son service est arrêté", null,
             "Ouvrez Rempart, puis cliquez sur « Démarrer le service ».");

@@ -117,6 +117,7 @@ internal static class ToolTests
                 }
 
                 var found = sigma.Match(kind, facts);
+                sigma.Temper(found, Get("CommandLine"));
                 string shown = (Get("CommandLine") ?? Get("ScriptBlockText") ?? Get("TargetFilename") ?? Get("PipeName") ?? "").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ');
                 foreach (var r in found)
                 {
@@ -750,6 +751,35 @@ internal static class ToolTests
         truth("Sigma : Windows Update remplace ses rappels", Erase(@"RUXIM\RUXIMDisplay") == 0 && Erase(@"RUXIM\RUXIMSync") == 0, "aucune remarque");
         truth("Contre-épreuve : les vraies tâches de Windows Update restent défendues", Erase("Scheduled Start") > 0 && Erase(@"RUXIM\..\Scheduled Start") > 0 &&
               Erase(@"RUXIM\RUXIMSync", " -F & schtasks -delete -tn " + updates + "Scheduled") > 0, "effacement, chemin déguisé et commande ajoutée derrière : vus");
+        // 27/12/2026 : curl mis en pause et privé d'Internet parce que l'adresse d'une image finissait la commande.
+        string site = S("https", "://www.exemple.org/images/"), curl = Sys + "curl.exe", publicFolder = S(@"C:\Users\", @"Public\");
+        int Fetch(string line)
+        {
+            int own = CommandLineAnalyzer.Analyze(engine.Rules, curl, line, cmd).Score;
+            var known = Rempart.Core.Engine.Sigma.SigmaEngine.Conclude(sigma.Launch(curl, line, cmd, null, _ => null));
+            return known is null ? own : Math.Min(100, own + Rempart.Core.Engine.Sigma.SigmaEngine.Contribution(known, own));
+        }
+
+        var honest = new[]
+        {
+            "curl.exe -s -o nul -w %{http_code} " + site + "logo.png", "curl -sSLo nul " + site + "logo.png", "curl -s -o /dev/null -m 20 " + site + "notes.txt",
+            "curl -O " + site + "logo.png", "curl -L -o logo.png " + site + "logo.png", "curl --silent --location --output img/photo.jpg " + site + "photo.jpg",
+            @"curl -sSLo C:\Site\images\logo.png " + site + "logo.png"
+        };
+        var paused = honest.Where(l => Fetch(l) >= 50).ToList();
+        truth("curl : une image ordinaire ne met rien en pause", paused.Count == 0, paused.Count == 0 ? $"{honest.Length} commandes, au plus {honest.Max(Fetch)}" : string.Join(" ; ", paused));
+        var shady = new[]
+        {
+            "curl -L -o " + publicFolder + "logo.png " + site + "logo.png", "curl -o %temp%\\logo.png " + site + "logo.png",
+            "curl -o C:/Users/a/AppData/Local/Temp/logo.png " + site + "logo.png", "curl -o a.exe " + site + "logo.png", "curl -O " + site + "logo.vbs",
+            "curl -o logo.png " + site.Replace("https", "http") + "logo.png", "curl -k -O " + site + "logo.png", "curl -s " + site + "logo.png",
+            "curl -o logo.png https" + "://203.0.113.7/logo.png", "curl -s -o nul -w %output{C:\\a.exe} " + site + "logo.png",
+            "curl -s -o nul " + site + "a.png -o b.png " + site + "b.png", "curl -K reglages.txt -o nul " + site + "logo.png",
+            "curl -H @entetes.txt -O " + site + "logo.png", "curl -O " + site + "logo.png?id=1.png", "curl -O https" + "://nom:mot@www.exemple.org/logo.png"
+        };
+        var missed = shady.Where(l => !sigma.Launch(curl, l, cmd, null, _ => null).Exists(r => r is { Level: 2, Technique: "T1105" })).ToList();
+        truth("Contre-épreuve : curl vers un dossier suspect, un faux nom ou une adresse douteuse", missed.Count == 0,
+            missed.Count == 0 ? $"{shady.Length} commandes, la règle garde tout son poids" : string.Join(" ; ", missed));
         var partial = sigma.Launch("notepad.exe", "", null, null, _ => null);
         truth("Sigma : sans chemin complet, aucune règle ne parle", partial.Count == 0, $"{partial.Count} règle(s)");
         var script = sigma.Script(S("$a = Invoke-Mimi", "katz -DumpCreds"));

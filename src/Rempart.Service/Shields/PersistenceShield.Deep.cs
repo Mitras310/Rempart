@@ -24,6 +24,9 @@ public sealed partial class PersistenceShield
     private sealed class ReferenceFile
     {
         public Dictionary<string, Dictionary<string, string>> Parts { get; set; } = new();
+
+        /// <summary>Inscriptions déjà vues, absentes à cet instant (session fermée, tâche recréée par son logiciel).</summary>
+        public Dictionary<string, string> Away { get; set; } = new();
     }
 
     private static string ReferencePath => Path.Combine(RempartPaths.DataRoot, "startup-reference.json");
@@ -34,6 +37,7 @@ public sealed partial class PersistenceShield
     private bool _deepReady;
     private bool _firstRun;
     private readonly object _referenceLock = new();
+    private readonly FamiliarEntries _familiar = new();
 
     private void StartDeep()
     {
@@ -140,7 +144,7 @@ public sealed partial class PersistenceShield
 
     // ------------------------------------------------------------------ Référence conservée entre deux démarrages
 
-    private static string Fingerprint(string data) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(data)), 0, 8);
+    internal static string Fingerprint(string data) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(data)), 0, 8);
 
     /// <summary>
     /// Compare l'état actuel à la référence enregistrée : ce qui a été ajouté ou modifié pendant que Rempart était arrêté est
@@ -164,6 +168,8 @@ public sealed partial class PersistenceShield
             return current;
         }
 
+        _familiar.Learn(reference.Away);
+        _familiar.Learn(reference.Parts.GetValueOrDefault(part));
         if (!reference.Parts.TryGetValue(part, out var known) || known.Count == 0)
         {
             return current;
@@ -217,14 +223,21 @@ public sealed partial class PersistenceShield
         {
             try
             {
+                var parts = new Dictionary<string, Dictionary<string, string>>
+                {
+                    ["base"] = _snapshot.Where(p => p.Value.Data.Length > 0).ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data)),
+                    ["deep"] = _deepSnapshot.Where(p => !_hiddenKeys.Contains(p.Key)).ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data)),
+                    ["hidden"] = _deepSnapshot.Where(p => _hiddenKeys.Contains(p.Key)).ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data))
+                };
+                foreach (var part in parts.Values)
+                {
+                    _familiar.Learn(part);
+                }
+
                 JsonFileStore.Save(ReferencePath, new ReferenceFile
                 {
-                    Parts = new Dictionary<string, Dictionary<string, string>>
-                    {
-                        ["base"] = _snapshot.Where(p => p.Value.Data.Length > 0).ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data)),
-                        ["deep"] = _deepSnapshot.Where(p => !_hiddenKeys.Contains(p.Key)).ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data)),
-                        ["hidden"] = _deepSnapshot.Where(p => _hiddenKeys.Contains(p.Key)).ToDictionary(p => p.Key, p => Fingerprint(p.Value.Data))
-                    }
+                    Parts = parts,
+                    Away = _familiar.Absent(parts.Values.SelectMany(p => p.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase))
                 });
             }
             catch (Exception ex)

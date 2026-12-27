@@ -185,7 +185,7 @@ public sealed class MainViewModel : ObservableObject
     public string OfflineTitle => Loc.T(ServiceBroken ? "Un fichier de Rempart a disparu" : "Le service de protection n'est pas démarré");
 
     public string OfflineText => Loc.T(ServiceBroken
-        ? "Rempart ne protège plus votre PC. Un autre antivirus a pu prendre ce fichier pour un virus. Téléchargez l'installateur et choisissez Réparer : vos réglages et la quarantaine sont gardés."
+        ? "Rempart ne protège plus votre PC. Un autre antivirus a pu prendre ce fichier pour un virus. Redémarrez le PC, puis téléchargez l'installateur et choisissez Réparer : vos réglages et la quarantaine sont gardés."
         : "Rempart ne protège pas votre PC tant que son service n'est pas actif. L'installation demande une autorisation administrateur.");
 
     private bool _serviceBroken;

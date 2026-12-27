@@ -365,7 +365,36 @@ public sealed partial class SigmaEngine
             found.RemoveAll(r => r.Technique.StartsWith("T1489", StringComparison.Ordinal));
         }
 
+        Temper(found, commandLine);
         return found;
+    }
+
+    /// <summary>« Suspicious Curl.EXE Download » : curl range un fichier dans un dossier suspect, ou sa commande finit par une extension connue.</summary>
+    private const string CurlDownload = "e218595b-bbe7-4ee5-8a96-f32a24ad3468";
+
+    /// <summary>
+    /// Une commande curl qui finit par l'adresse d'une image n'est pas un fichier déposé sous un faux nom. Rien n'est gardé sur le disque :
+    /// la règle se tait. Une image rangée comme une image, ailleurs que dans les dossiers dont parle la règle : elle devient un simple
+    /// indice, le fichier reste suivi, et le lancer pose toujours la question. Tout le reste ne change pas.
+    /// </summary>
+    public void Temper(List<SigmaRule> found, string? commandLine)
+    {
+        int at = found.FindIndex(r => r.Id == CurlDownload);
+        if (at < 0 || commandLine is null || PlainDownload.Read(commandLine) is not { } plain)
+        {
+            return;
+        }
+
+        if (plain.Discarded)
+        {
+            found.RemoveAt(at);
+        }
+        else if (plain.Picture && !Match(SigmaKind.Process, new Facts { [SigmaField.Image] = @"C:\curl.exe", [SigmaField.CommandLine] = plain.Folder }).Exists(r => r.Id == CurlDownload))
+        {
+            var rule = found[at];
+            found.RemoveAt(at);
+            found.Add(rule with { Level = 1 });
+        }
     }
 
     [GeneratedRegex(@"^\s*""?(?:[a-z]:\\Windows\\(?:System32|SysWOW64)\\)?schtasks(?:\.exe)?""?\s+[-/]delete\s+[-/]tn\s+""?\\?Microsoft\\Windows\\WindowsUpdate\\RUXIM\\\w{1,40}""?(?:\s+[-/]f)?\s*$",
