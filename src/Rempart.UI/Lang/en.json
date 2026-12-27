@@ -32,6 +32,7 @@
   " Introuvable pour l'instant : l'exclusion s'appliquera dès qu'il existera.": " Not found for now: the exclusion will apply as soon as it exists.",
   " Lancée depuis l'Explorateur ou la boîte « Exécuter » : c'est la méthode des fausses vérifications (ClickFix/FileFix).": "Started from File Explorer or the Run box: this is how fake verification pages work (ClickFix/FileFix).",
   " Le programme s'est terminé avant d'avoir pu être mis en pause.": "The program ended before it could be paused.",
+  " Tâche désactivée : elle ne lancera plus rien.": " Task disabled: it will no longer run anything.",
   " Programme lancé mis en quarantaine.": "The program it starts was quarantined.",
   " Refusé par votre réglage « Téléchargements par script : Bloquer ».": "Refused by your “Downloads by scripts: Block” setting.",
   " Rempart a déjà arrêté ce programme Windows {0} fois en quelques minutes : c'est peut-être une installation ou une mise à jour légitime, votre confirmation est donc demandée.": "Rempart has already stopped this Windows program {0} times in a few minutes: it may be a legitimate installation or update, so your confirmation is requested.",

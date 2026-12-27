@@ -645,6 +645,12 @@ public sealed class ScanEngine
                     "Signé avec un certificat que son auteur s'est fabriqué lui-même quelques jours plus tôt : aucune autorité ne dit qui il est."));
             }
 
+            if (pe is not null && trust is { Level: not (TrustLevel.Microsoft or TrustLevel.Signed) } && !IsUnder(full, WindowsDir.TrimEnd('\\')) &&
+                WindowsDisguise.Examine(pe, full) is { } disguise)
+            {
+                findings.Add(disguise);
+            }
+
             if (trust?.Level == TrustLevel.Signed && UnwantedPublishers.Find(trust.Signer) is { } unwanted)
             {
                 findings.Add(new ThreatFinding(UnwantedPublishers.RuleId, "Rempart:PUA/" + unwanted, ThreatCategory.PUA, UnwantedPublishers.Score,

@@ -94,10 +94,49 @@ public static class ScriptTells
         !(b[0] is 0 or 10 or 127 or >= 224 || b[0] == 172 && b[1] is >= 16 and <= 31 || b[0] == 192 && b[1] == 168 ||
           b[0] == 169 && b[1] == 254 || b[0] == 100 && b[1] is >= 64 and <= 127);
 
+    private static readonly Regex ListAssignment = new(@"\$(?<v>[a-z_]\w{0,40})\s*=\s*@\((?<t>[^()]{1,4000})\)", Opt, Budget);
+
+    /// <summary>« foreach ($u in $liste) », « $liste | ForEach-Object { … $_ … } ».</summary>
+    private static readonly Regex Loop = new(
+        @"\bforeach\s*\(\s*\$(?<i>[a-z_]\w{0,40})\s+in\s+(?:\$(?<c>[a-z_]\w{0,40})|@?\(?(?<t>\s*['""][^()]{1,4000}))\s*\)|\$(?<c>[a-z_]\w{0,40})\s*\|\s*(?:foreach(?:-object)?|%)\s*\{", Opt, Budget);
+
+    private static readonly Regex Quoted = new(@"(?:'[^'\r\n]{1,600}'|""[^""\r\n]{1,600}"")", RegexOptions.CultureInvariant, Budget);
+
+    private static readonly Regex Breaks = new(@"\s*[\r\n]+\s*", RegexOptions.CultureInvariant, Budget);
+
+    /// <summary>Un seul élément d'une liste : celui qui désigne un serveur par des chiffres, sinon le premier.</summary>
+    private static string? OneOf(string list)
+    {
+        var items = Quoted.Matches(list).Take(60).Select(m => m.Value).ToList();
+        return items.Find(i => NumberAddress.Match(i) is { Success: true } a && IsInternetAddress(a.Groups["ip"].Value)) ?? items.FirstOrDefault();
+    }
+
     /// <summary>Remplace les variables simples par ce qu'elles contiennent (« $w/a.exe » devient « 'http://…'/a.exe »).</summary>
     private static string Resolve(string text)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        // Liste écrite sur plusieurs lignes, et variable d'une boucle qui la parcourt (labo du 27/12, n° 24 : une seule adresse dans la liste).
+        var lists = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match m in ListAssignment.Matches(text).Take(40))
+        {
+            string list = m.Groups["t"].Value;
+            lists.TryAdd(m.Groups["v"].Value, list);
+            if (list.Contains('\n', StringComparison.Ordinal))
+            {
+                values.TryAdd(m.Groups["v"].Value, Head(Breaks.Replace(list, " ").Trim(), 900));
+            }
+        }
+
+        foreach (Match m in Loop.Matches(text).Take(40))
+        {
+            string? list = m.Groups["t"].Success ? m.Groups["t"].Value : lists.GetValueOrDefault(m.Groups["c"].Value);
+            if (list is not null && OneOf(list) is { } item)
+            {
+                values.TryAdd(m.Groups["i"].Success ? m.Groups["i"].Value : "_", item);
+            }
+        }
+
         foreach (Match m in Assignment.Matches(text).Take(80))
         {
             values.TryAdd(m.Groups["v"].Value, m.Groups["t"].Value.Trim());
@@ -152,6 +191,12 @@ public static class ScriptTells
         return Cut(text, spans);
     }
 
+    private static string RestOfLine(string text, int at)
+    {
+        int end = text.AsSpan(at).IndexOfAny('\r', '\n');
+        return text.Substring(at, Math.Min(end < 0 ? text.Length - at : end, 1_500));
+    }
+
     private static string Cut(string text, List<(int From, int To)> spans)
     {
         var sb = new System.Text.StringBuilder();
@@ -168,6 +213,21 @@ public static class ScriptTells
 
         return sb.ToString();
     }
+
+    private static readonly Regex ArchiveName = new(@"(?<n>[\w.\-]{1,80}\.(?:zip|7z|rar|cab|tar|gz|tgz))(?![\w.])", Opt, Budget);
+
+    private static readonly Regex Unpack = new(U(@"\bExpand-{~}Archive\b|\]::Extract{~}ToDirectory\s*\(|\btar(?:\.exe)?\s+-?x|\bexpand(?:\.exe)?\s[^\r\n;]{0,200}-F:|\.Copy{~}Here\s*\(|\b(?:7z[ar]?|unrar|winrar)(?:\.exe)?['""]?\s+[ex]\s"), Opt, Budget);
+
+    /// <summary>Lance quelque chose qui sort d'un dossier : un installateur, un programme, le premier fichier trouvé.</summary>
+    private static readonly Regex Unpacked = new(U(@"msi{~}exec|\.(?:exe|msi|scr|com|bat|cmd|ps1|vbs|js|hta)\b|\.Full{~}Name|\$\w"), Opt, Budget);
+
+    private static readonly Regex Unpacker = new(@"\b(?:7z[ar]?|unrar|winrar|tar|expand)(?:\.exe)?['""]?\s", Opt, Budget);
+
+    /// <summary>Installation muette : l'installateur ne montre et ne demande rien.</summary>
+    private static readonly Regex NoQuestion = new(U(@"(?<![\w/])[/-](?:q[nb]|qui{~}et|pass{~}ive|sil{~}ent|very{~}silent)\b"), Opt, Budget);
+
+    /// <summary>Le script renonce à vérifier à qui il parle : n'importe quel certificat est accepté.</summary>
+    private static readonly Regex AnyCertificate = new(U(@"Server{~}Certificate{~}ValidationCallback\s*(?:\+?=|\()\s*\{?\s*(?:param\s*\([^)]*\)\s*)?(?:return\s+)?\$true|\s-Skip{~}CertificateCheck\b"), Opt, Budget);
 
     private static readonly Regex Variable = new(@"\$(?:\((?=\$\w+\))\$)?\{?(?<v>[a-z_]\w{0,40})\}?\)?(?!\s*=(?!=)|[\w:])", Opt, Budget);
 
@@ -190,7 +250,7 @@ public static class ScriptTells
 
         string t = Resolve(text.Replace("`", "", StringComparison.Ordinal));
         var launches = Launch.Matches(t).Take(200).Select(m => m.Value).ToList();
-        string? program = null;
+        string? program = null, archive = null;
         bool hidden = false, decoy = false;
         foreach (Match m in Fetch.Matches(t).Take(60))
         {
@@ -220,6 +280,22 @@ public static class ScriptTells
             else if (DocumentName.Match(target) is { Success: true } d)
             {
                 decoy |= launches.Any(l => l.Contains(d.Groups["n"].Value, StringComparison.OrdinalIgnoreCase));
+            }
+            else if (ArchiveName.Match(target) is { Success: true } a)
+            {
+                archive ??= a.Groups["n"].Value;
+            }
+        }
+
+        // Le programme est dans une archive : son nom n'est écrit nulle part, le script lance ce qu'il y trouve (labo du 27/12, n° 24).
+        if (program is null && archive is not null && Unpack.Match(t) is { Success: true } opened)
+        {
+            var starts = Launch.Matches(t).Where(m => m.Index > opened.Index + opened.Length && Unpacked.IsMatch(m.Value) && !Unpacker.IsMatch(m.Value)).Take(200).ToList();
+            if (starts.Count > 0)
+            {
+                program = archive;
+                // Les options sont cherchées sur toute la ligne : une variable remplacée par ce qu'elle contient peut y avoir glissé un « | ».
+                hidden = AnyCertificate.IsMatch(t) || starts.Any(m => NoWindow.IsMatch(m.Value) || NoQuestion.IsMatch(RestOfLine(t, m.Index)));
             }
         }
 

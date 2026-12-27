@@ -45,6 +45,9 @@ public sealed class PeInfo
     /// <summary>Nom que la bibliothèque se donne, et nombre de fonctions qu'elle offre.</summary>
     public string? ExportName { get; set; }
     public int ExportCount { get; set; }
+
+    /// <summary>Nom du fichier de mise au point noté par l'outil qui a fabriqué le programme (« cleanmgr.pdb »), tel quel.</summary>
+    public string? PdbPath { get; set; }
     public string? ParseWarning { get; set; }
 
     public bool IsNativeDriver => Subsystem == 1;
@@ -229,6 +232,8 @@ public static partial class PeAnalyzer
             return info;
         }
 
+        info.PdbPath = ReadPdbPath(stream, info, Dir(6).Rva, Dir(6).Size);
+
         // Entropie par section
         long endOfSections = 0;
         foreach (var s in info.Sections)
@@ -384,6 +389,30 @@ public static partial class PeAnalyzer
         }
 
         return -1;
+    }
+
+    /// <summary>Table de mise au point (28 octets par entrée) : l'entrée « CodeView » (type 2, marque RSDS) donne le nom du fichier .pdb.</summary>
+    private static string? ReadPdbPath(Stream stream, PeInfo info, uint rva, uint size)
+    {
+        long table = rva == 0 ? -1 : RvaToOffset(info, rva);
+        Span<byte> entry = stackalloc byte[28];
+        Span<byte> mark = stackalloc byte[4];
+        for (uint i = 0; table >= 0 && i < Math.Min(size / 28, 16); i++)
+        {
+            if (ReadAt(stream, table + i * 28, entry) != 28)
+            {
+                return null;
+            }
+
+            uint data = BinaryPrimitives.ReadUInt32LittleEndian(entry[20..]);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(entry[12..]) == 2 && data != 0 && data < uint.MaxValue - 24 &&
+                ReadAt(stream, RvaToOffset(info, data), mark) == 4 && mark.SequenceEqual("RSDS"u8))
+            {
+                return ReadAsciiAtRva(stream, info, data + 24, 260);
+            }
+        }
+
+        return null;
     }
 
     private static string? ReadAsciiAtRva(Stream stream, PeInfo info, uint rva, int max)

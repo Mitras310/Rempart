@@ -169,7 +169,14 @@ public sealed class TrustVerifier
     private static readonly string[] BigNames =
     {
         "Google LLC", "Google Inc", "Apple Inc", "Adobe Inc", "Adobe Systems", "Mozilla Corporation", "Intel Corporation", "NVIDIA Corporation",
-        "Oracle America", "Valve", "Amazon", "Cisco Systems", "Zoom Video Communications", "Meta Platforms", "WhatsApp", "Telegram FZ-LLC"
+        "Oracle America", "Valve", "Amazon", "Cisco Systems", "Zoom Video Communications", "Meta Platforms", "WhatsApp", "Telegram FZ-LLC",
+        // Marques d'ordinateurs, de composants, de jeux et de sécurité (labo du 27/12, n° 10 : faux certificat « MICRO-STAR INTERNATIONAL »).
+        // Toujours le nom officiel de la société : « LenovoLegionToolkit » est un outil honnête, fait par d'autres, qui signe lui-même.
+        "MICRO-STAR INTERNATIONAL", "ASUSTeK COMPUTER", "GIGA-BYTE TECHNOLOGY", "Advanced Micro Devices", "Realtek Semiconductor", "Dell Inc", "Dell Technologies", "HP Inc",
+        "Hewlett-Packard Co", "Hewlett Packard Enterprise", "Lenovo (", "Samsung Electronics", "Logitech Inc", "Logitech Europe", "Razer USA", "Razer (Asia", "Electronic Arts, Inc",
+        "Epic Games, Inc", "Epic Games Inc", "Riot Games, Inc", "Rockstar Games, Inc", "Discord Inc", "Spotify AB", "Dropbox, Inc", "VMware, Inc", "Kaspersky Lab",
+        "Avast Software s.r.o", "AVG Technologies", "Bitdefender SRL", "ESET, spol", "Malwarebytes Inc", "Malwarebytes Corporation", "Symantec Corporation", "McAfee, ",
+        "Sophos Ltd", "Sophos Limited", "TeamViewer Germany", "AnyDesk Software GmbH"
     };
 
     /// <summary>Le certificat porte-t-il faussement le nom d'un grand éditeur ? (<paramref name="chain"/> : nombre de certificats)</summary>

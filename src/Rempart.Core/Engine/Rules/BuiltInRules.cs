@@ -332,6 +332,10 @@ public static class BuiltInRules
                 "Contournement de l'interface d'analyse anti-malware (AMSI).", 1, true,
                 "amsiinit{~}failed", "management.automation.amsi{~}utils", "amsi{~}utils", "a{~}msicontext")),
 
+            AllOf("EVASION.CLR.ELEVATE", "Rempart:Evasion/HiddenDotNetLoader", ThreatCategory.Evasion, 45, PeOnly,
+                "Charge un programme .NET caché, touche à la surveillance de Windows (AMSI) et désigne un outil qui obtient les droits d'administrateur sans rien demander.", false,
+                G("a{~}msi.dll"), G("computer{~}defaults.exe", "fod{~}helper.exe"), G("m{~}scoree.dll", "clr{~}createinstance")),
+
             AllOf("EVASION.AMSI.PATCH", "Rempart:Evasion/AmsiPatch", ThreatCategory.Evasion, 85, ScriptLike,
                 "Modification en mémoire de la fonction d'analyse AMSI.", true,
                 G("amsiscan{~}buffer", "a{~}msi.dll"), G("v{~}irtualprotect", "w{~}riteprocessmemory", "m{~}arshal]::copy")),

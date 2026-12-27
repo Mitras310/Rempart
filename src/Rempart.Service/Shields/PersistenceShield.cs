@@ -877,7 +877,7 @@ public sealed partial class PersistenceShield : ShieldBase
             Engine.RecordThreat();
             Publish(ActivityKind.Detection, Severity.Critical,
                 reverted ? $"Démarrage automatique malveillant annulé : {DisplayName(entry)}" : $"Démarrage automatique malveillant (annulation impossible) : {DisplayName(entry)}",
-                $"{what}{who}. {verdict.Reason}.{(reverted ? " Inscription retirée." : "")}{extra}", verdict.Target, writer,
+                $"{what}{who}. {verdict.Reason}.{(!reverted ? "" : entry.Task is null ? " Inscription retirée." : " Tâche désactivée : elle ne lancera plus rien.")}{extra}", verdict.Target, writer,
                 reverted ? ActionTaken.Blocked : ActionTaken.Logged, verdict.Score);
             Engine.BroadcastDetection("Rempart:Persistence/MaliciousAutoStart", DisplayName(entry), reverted ? "Inscription au démarrage annulée" : "Détecté");
             return reverted;

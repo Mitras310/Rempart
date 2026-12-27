@@ -102,6 +102,8 @@ internal static class HardeningTests
         // Signature fabriquée au nom de Microsoft ou d'un autre grand éditeur.
         truth("Signature fabriquée", TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Microsoft Windows Production PCA 2011", 3) && TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Google LLC", 1) &&
             !TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Google LLC", 3) && !TrustVerifier.IsForged(0, "Microsoft Corporation", 3) &&
+            TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "MICRO-STAR INTERNATIONAL CO., LTD.", 1) && !TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Micro Studio", 1) &&
+            TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Lenovo (Beijing) Limited", 1) && !TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "LenovoLegionToolkit", 1) &&
             !TrustVerifier.IsForged(TrustVerifier.UntrustedRoot, "Essai SARL", 1), "grand nom sans autorité reconnue ; un petit éditeur non reconnu n'est pas accusé");
 
         // Labo du 23/12 : quatre virus portaient la vraie signature de Microsoft, recopiée d'un autre fichier.
@@ -178,6 +180,8 @@ internal static class HardeningTests
             truth("Fonctions offertes par une bibliothèque", pe is { IsDll: true, ExportCount: >= 10 and < 60 } && pe.ExportName?.Equals("version.dll", StringComparison.OrdinalIgnoreCase) == true,
                 $"{pe?.ExportName} : {pe?.ExportCount} fonctions");
         }
+
+        DisguisedTools(truth, engine, options);
 
         // En mémoire seulement : aucun faux fichier n'est posé sur le disque.
         truth("Fausse bibliothèque dans une archive", engine.ScanBuffer(bytes, "python314.dll", options).Findings.Any(f => f.RuleId == LibraryIdentity.RuleId) &&
@@ -538,6 +542,63 @@ internal static class HardeningTests
             {
                 // dossier d'essai, sans importance
             }
+        }
+    }
+
+    /// <summary>
+    /// Programme qui se présente comme un outil de Windows (labo du 27/12, n° 55). Les vrais outils de Windows servent de témoins : jugés
+    /// comme s'ils n'étaient pas signés (copiés d'une autre version de Windows), aucun ne doit être accusé.
+    /// </summary>
+    private static void DisguisedTools(Action<string, bool, string> truth, ScanEngine engine, ScanOptions options)
+    {
+        var accused = new List<string>();
+        int tools = 0;
+        foreach (string tool in Directory.EnumerateFiles(Environment.SystemDirectory, "*.exe"))
+        {
+            try
+            {
+                using var stream = new FileStream(tool, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length < 3_000_000 && PeAnalyzer.Parse(stream) is { } pe)
+                {
+                    tools++;
+                    if (WindowsDisguise.Examine(pe, tool) is not null)
+                    {
+                        accused.Add($"{Path.GetFileName(tool)} ({pe.PdbPath ?? "sans marque"})");
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // réservé au système
+            }
+        }
+
+        truth($"Vrais outils de Windows, même sans leur signature ({tools})", tools > 100 && accused.Count <= tools / 100, accused.Count == 0 ? "aucun accusé" : string.Join(", ", accused));
+
+        string folder = Path.Combine(Path.GetTempPath(), $"rempart-outils-{Environment.ProcessId}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            byte[] real = File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "winver.exe"));
+            int mark = real.AsSpan().IndexOf("winver.pdb"u8);
+            string copy = Path.Combine(folder, "copie.exe"), fake = Path.Combine(folder, "faux.exe");
+            File.WriteAllBytes(copy, real);
+            "Lanceu"u8.CopyTo(real.AsSpan(mark));
+            File.WriteAllBytes(fake, real);
+            bool Accused(string path) => engine.ScanFile(path, options).Findings.Any(f => f is { RuleId: WindowsDisguise.RuleId, Score: >= 50 });
+            truth("Programme déguisé en outil de Windows", mark > 0 && Accused(fake) && !Accused(copy), "l'autre, vrai outil de Windows copié ailleurs, reste tranquille");
+            truth("Ni Windows ni Microsoft", !WindowsDisguise.ClaimsWindows(8, 5, 0, "curl, https://curl.se/", "The curl executable") && !WindowsDisguise.ClaimsWindows(10, 0, 3, "Essai SARL", "Essai") &&
+                WindowsDisguise.ClaimsWindows(10, 0, 26100, "", "CleanMgr"), "un outil d'un autre éditeur peut porter le même nom");
+
+            // Chargeur .NET caché : les trois indices ensemble, en mémoire seulement.
+            byte[] With(params string[] texts) => [.. real, .. Encoding.Unicode.GetBytes(string.Join('\0', texts))];
+            bool Loader(byte[] data) => engine.ScanBuffer(data, "outil.exe", options).Findings.Any(f => f.RuleId == "EVASION.CLR.ELEVATE");
+            string scan = S("am", "si.dll"), raise = S("Computer", "Defaults.exe"), host = S("msco", "ree.dll");
+            truth("Chargeur .NET caché qui vise les droits d'administrateur", Loader(With(scan, raise, host)) && !Loader(With(scan, host)) && !Loader(With(raise, host)), "il faut les trois indices");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
         }
     }
 

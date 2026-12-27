@@ -369,10 +369,15 @@ internal static class Program
 
     // ================================================================== Scénarios « processus »
 
+    /// <summary>
+    /// Une vraie pause dure. Rempart retient aussi chaque nouveau programme un instant, le temps de l'examiner (8 s au plus) : test du 27/12,
+    /// ce bref arrêt était pris pour une pause, et le faux rançongiciel n'avait encore rien fait.
+    /// </summary>
     private static (string, string, double?) ExpectProcessStopped(Process p, int timeoutSeconds = 10)
     {
         var sw = Stopwatch.StartNew();
-        while (sw.Elapsed.TotalSeconds < timeoutSeconds)
+        double? paused = null;
+        while (sw.Elapsed.TotalSeconds < timeoutSeconds || paused is not null)
         {
             if (p.HasExited)
             {
@@ -381,11 +386,14 @@ internal static class Program
                     : Fail($"le processus s'est terminé seul (code 0x{p.ExitCode:X})");
             }
 
-            if (IsSuspended(p))
+            if (!IsSuspended(p))
             {
-                double s = sw.Elapsed.TotalSeconds;
+                paused = null;
+            }
+            else if (sw.Elapsed.TotalSeconds - (paused ??= sw.Elapsed.TotalSeconds) > (paused < 1 ? 9 : 2.5))
+            {
                 Kill(p);
-                return Ok($"processus mis en pause, décision demandée — {LastThreat()}", s);
+                return Ok($"processus mis en pause, décision demandée — {LastThreat()}", paused);
             }
 
             Thread.Sleep(50);
