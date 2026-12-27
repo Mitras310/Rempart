@@ -428,8 +428,9 @@ See "Limites connues" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French
 * the hash database stays small without an abuse.ch key (detection relies mostly on YARA, heuristics and behavior);
 * the YARA rules come from threat hunting (THOR): they are weighted, and on their own they only quarantine unsigned files;
 * Rempart runs alongside Windows Defender (officially replacing it requires Microsoft certification);
-* Microsoft Defender may mistake Rempart, which is unsigned and little known, for malware: it removed a file from one of our test
-  builds. Rempart now warns you when that happens; run the installer again and choose *Repair*;
+* Microsoft Defender may mistake Rempart, which is unsigned and little known, for malware: it removed a file from two of our test
+  builds. Rempart now warns you when that happens: restart your PC first, so that Defender finishes, then run the installer
+  again and choose *Repair*;
 * no independent lab has tested Rempart: we test it ourselves, see [Test results](#test-results).
 
 ## Code signing

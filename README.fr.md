@@ -381,8 +381,9 @@ Voir la section « Limites connues » de [docs/ARCHITECTURE.md](docs/ARCHITECTUR
 * les règles YARA proviennent de la recherche de menaces (THOR) : elles sont pondérées et ne déclenchent seules une quarantaine
   que sur des fichiers non signés ;
 * Rempart fonctionne en complément de Windows Defender (le remplacer officiellement exige une certification Microsoft) ;
-* Microsoft Defender peut prendre Rempart, non signé et peu connu, pour un virus : il a retiré un fichier d'une de nos versions
-  d'essai. Rempart prévient désormais quand cela arrive : relancez l'installateur et choisissez *Réparer* ;
+* Microsoft Defender peut prendre Rempart, non signé et peu connu, pour un virus : il a retiré un fichier de deux de nos versions
+  d'essai. Rempart prévient désormais quand cela arrive : redémarrez d'abord le PC, pour que Defender termine, puis relancez
+  l'installateur et choisissez *Réparer* ;
 * aucun laboratoire indépendant n'a testé Rempart : nous le testons nous-mêmes, voir [Résultats des tests](#résultats-des-tests).
 
 ## Signature du code
