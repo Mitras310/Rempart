@@ -63,6 +63,28 @@ internal static class VigilanceTests
         truth("Vigilance : oubliée après 7 jours", v.Recall(Folder + "lanceur.exe", now + Vigilance.LineageMemory + TimeSpan.FromHours(1)) is null,
             "un fichier ancien n'est plus une livraison du jour");
 
+        // Fin d'un téléchargement : le nom provisoire du navigateur suffit, même si Windows ne pose plus la marque du Web.
+        var web = new Vigilance();
+        foreach (string partial in new[] { ".crdownload", ".opdownload", ".part", ".partial" })
+        {
+            web.Rename(Folder + "outil" + partial, Folder + "outil-" + partial[1..] + ".exe", now);
+        }
+
+        web.Rename(Folder + "Non confirmé 482913.crdownload", Folder + "jeu.7z", now);
+        truth("Vigilance : téléchargement terminé, sans marque du Web", web.FileCount == 5 && web.IsDirty &&
+              web.Recall(Folder + "jeu.7z", now) is { Kind: RiskKind.Download, Clue: "téléchargé d'Internet", Sentence: "Téléchargé d'Internet." } &&
+              web.Recall(Folder + "OUTIL-CRDOWNLOAD.EXE", now.AddHours(3)) is not null, "Chrome, Edge, Opera, Firefox, JDownloader : programmes et archives");
+        web.Rename(Folder + "photo.jpg.crdownload", Folder + "photo.jpg", now);
+        web.Rename(Folder + "film.mp4.part", Folder + "film.mp4", now);
+        web.Rename(Folder + "brouillon.tmp", Folder + "projet.exe", now);
+        web.Rename(Folder + "ancien.exe", Folder + "nouveau.exe", now);
+        web.Rename(Folder + "a.tmp", Folder + "a.exe.crdownload", now);
+        truth("Contre-épreuve : photo, film, fichier compilé ou simple renommage ne sont pas retenus", web.FileCount == 5,
+            "ni ce que l'utilisateur regarde, ni ce qu'il fabrique");
+        web.Rename(Folder + "jeu.7z", Folder + "jeu (1).7z", now);
+        truth("Vigilance : un téléchargement renommé garde son origine", web.Recall(Folder + "jeu (1).7z", now) is { Kind: RiskKind.Download } && web.FileCount == 5,
+            "la généalogie suit");
+
         // Plafond par moment : une énorme extraction ne remplit pas la mémoire.
         var big = new Vigilance();
         big.Open(5000, RiskKind.Archive, "enorme.7z", now);
@@ -99,9 +121,10 @@ internal static class VigilanceTests
             saved.NoteNewFile(6000, Folder + "relais.exe", now);
             saved.Open(6001, RiskKind.Archive, "vieille.zip", now.AddDays(-10));
             saved.NoteNewFile(6001, Folder + "ancien.exe", now.AddDays(-10));
+            saved.Rename(Folder + "recu.exe.crdownload", Folder + "recu.exe", now);
             saved.Save(file, now);
             var loaded = Vigilance.Load(file, now.AddMinutes(5));
-            truth("Vigilance : enregistrée puis relue", !saved.IsDirty && loaded.FileCount == 1 &&
+            truth("Vigilance : enregistrée puis relue", !saved.IsDirty && loaded.FileCount == 2 && loaded.Recall(Folder + "recu.exe", now) is { Kind: RiskKind.Download } &&
                   loaded.Recall(Folder + "relais.exe", now) is { Kind: RiskKind.Script, Clue: "déposé par le script « facture.js » venu d'Internet" },
                 "les généalogies de plus de 7 jours ne sont pas gardées");
 

@@ -18,7 +18,7 @@ internal static class PeExports
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var br = new BinaryReader(fs);
             var names = ReadNames(fs, br);
-            return wanted.Count(names.Contains);
+            return wanted.Count(names.ContainsKey);
         }
         catch
         {
@@ -26,9 +26,24 @@ internal static class PeExports
         }
     }
 
-    private static HashSet<string> ReadNames(FileStream fs, BinaryReader br)
+    /// <summary>Place d'une fonction exportée, comptée depuis le début du fichier en mémoire (null si illisible ou absente).</summary>
+    public static uint? AddressOf(string path, string name)
     {
-        var result = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var br = new BinaryReader(fs);
+            return ReadNames(fs, br).TryGetValue(name, out uint rva) && rva != 0 ? rva : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static Dictionary<string, uint> ReadNames(FileStream fs, BinaryReader br)
+    {
+        var result = new Dictionary<string, uint>(StringComparer.Ordinal);
         if (fs.Length < 0x40)
         {
             return result;
@@ -107,8 +122,10 @@ internal static class PeExports
 
         fs.Position = dir + 24;
         int count = (int)Math.Min(br.ReadUInt32(), MaxNames);
-        fs.Position = dir + 32;
+        fs.Position = dir + 28;
+        long functions = ToOffset(br.ReadUInt32());
         long namesTable = ToOffset(br.ReadUInt32());
+        long ordinals = ToOffset(br.ReadUInt32());
         if (namesTable < 0)
         {
             return result;
@@ -131,7 +148,19 @@ internal static class PeExports
                 bytes.Add((byte)b);
             }
 
-            result.Add(Encoding.ASCII.GetString(bytes.ToArray()));
+            uint rva = 0;
+            if (functions >= 0 && ordinals >= 0 && ordinals + i * 2L + 2 <= fs.Length)
+            {
+                fs.Position = ordinals + i * 2L;
+                long function = functions + br.ReadUInt16() * 4L;
+                if (function + 4 <= fs.Length)
+                {
+                    fs.Position = function;
+                    rva = br.ReadUInt32();
+                }
+            }
+
+            result[Encoding.ASCII.GetString(bytes.ToArray())] = rva;
         }
 
         return result;

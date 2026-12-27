@@ -20,12 +20,6 @@ public sealed partial class ProcessShield
         "unrar.exe", "bandizip.exe", "bz.exe", "peazip.exe", "pea.exe", "winzip32.exe", "winzip64.exe", "wzunzip.exe", "tar.exe", "izarc.exe"
     };
 
-    private static readonly string[] ArchiveExtensions =
-    {
-        ".zip", ".zipx", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".zst", ".cab", ".arj", ".lzh", ".lha", ".ace",
-        ".z", ".001", ".r00", ".iso", ".img", ".wim", ".uue"
-    };
-
     /// <summary>Fil des événements du noyau, au démarrage d'un processus : l'enfant d'un moment à risque en fait partie.</summary>
     private void VigilanceOnStart(int pid, int ppid, string image)
     {
@@ -141,7 +135,7 @@ public sealed partial class ProcessShield
         }
     }
 
-    /// <summary>Venu d'Internet : marque du Web, téléchargé par un script, pièce jointe, ou né d'un moment à risque.</summary>
+    /// <summary>Venu d'Internet : marque du Web, téléchargement vu se terminer, téléchargé par un script, pièce jointe, ou né d'un moment à risque.</summary>
     internal bool FromInternet(string path, DateTime now) =>
         ScanEngine.HasInternetZone(path) || IsRecentDownload(path, out _) || Engine.Vigilance.Recall(path, now) is not null ||
         Vigilance.PathClue(path) is { Weight: >= Detective.DecisiveOrigin };
@@ -210,12 +204,7 @@ public sealed partial class ProcessShield
         }
     }
 
-    internal static bool IsArchiveName(string path)
-    {
-        string ext = Path.GetExtension(path);
-        return ArchiveExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase) ||
-               ext.Length == 4 && ext[1] is 'r' or 'R' && char.IsDigit(ext[2]) && char.IsDigit(ext[3]); // .r01, .r02…
-    }
+    internal static bool IsArchiveName(string path) => Vigilance.IsArchiveName(path);
 
     /// <summary>Paquet MSI désigné sur la ligne de commande de msiexec (« /i paquet.msi », ou tout .msi en chemin complet).</summary>
     internal static string? PackageArgument(string? commandLine)

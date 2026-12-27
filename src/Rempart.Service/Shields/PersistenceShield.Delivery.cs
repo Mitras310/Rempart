@@ -102,8 +102,8 @@ public sealed partial class PersistenceShield
                     return null;
                 }
 
-                // Sorti d'une archive que l'utilisateur a ouverte lui-même : un logiciel portable. Signalé comme avant, sans pause.
-                if (recall(own.Script ?? own.Interpreter) is { } lineage && lineage.Kind != RiskKind.Archive && now - lineage.Utc <= Vigilance.FreshLineage)
+                // Sorti d'une archive que l'utilisateur a ouverte lui-même, ou téléchargé par lui : un logiciel portable. Signalé comme avant, sans pause.
+                if (recall(own.Script ?? own.Interpreter) is { } lineage && lineage.Kind is not (RiskKind.Archive or RiskKind.Download) && now - lineage.Utc <= Vigilance.FreshLineage)
                 {
                     return new Delivery(own.Interpreter, own.Script, $"démarre avec son propre interpréteur, {lineage.Clue}");
                 }

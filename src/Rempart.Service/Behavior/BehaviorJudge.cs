@@ -61,6 +61,7 @@ public sealed class BehaviorJudge : IDisposable
         public DateTime LastMemoryScanUtc = DateTime.MinValue;
         public DateTime ExitedUtc = DateTime.MinValue;
         public readonly HashSet<string> Seen = new(StringComparer.Ordinal);
+        public readonly HashSet<int> Closed = new();
         public readonly object Sync = new();
     }
 
@@ -298,7 +299,21 @@ public sealed class BehaviorJudge : IDisposable
         }
 
         var target = _engine.Processes.Get(targetPid);
+        // Git Bash ferme un programme Windows en y démarrant la fonction « se terminer » de Windows elle-même : rien n'y est ajouté.
+        // Vérifié en premier : le programme visé disparaît aussitôt.
+        bool closing = creatorPid != targetPid && CloseRequest.IsGitCloser(creator.ImagePath) && CloseRequest.StartsAtExit(targetPid, start);
         var where = MemoryInspector.InspectAddress(targetPid, start);
+        if (closing && !where.WritableImageCode)
+        {
+            lock (creator.Sync)
+            {
+                creator.Closed.Add(targetPid);
+                creator.Evidence.RemoveAll(e => e.Id == OpenForCode && e.VictimPid == targetPid);
+            }
+
+            return;
+        }
+
         string moduleText = where.Module is null ? "" : $" ({where.Module})";
 
         // Adresse invérifiable (processus déjà terminé, protégé…) : ce n'est PAS un indice. Cas typique : un petit programme
@@ -414,9 +429,51 @@ public sealed class BehaviorJudge : IDisposable
             return; // ses propres processus enfants : un lanceur les pilote normalement
         }
 
+        lock (caller.Sync)
+        {
+            if (caller.Closed.Contains(targetPid))
+            {
+                return; // ouvert seulement pour lui demander de se fermer (voir CheckThread)
+            }
+        }
+
+        if (!caller.Abusable && _engine.Processes.Get(caller.Pid) is { } opener && _engine.Processes.GetTrust(opener).Level == TrustLevel.Signed &&
+            OpensItself(opener, target, _engine.Processes.Get))
+        {
+            return;
+        }
+
         bool sensitive = SensitiveTargets.Contains(target.Name, StringComparer.OrdinalIgnoreCase) || targetPid == _engine.Processes.LsassPid;
-        AddEvidence(caller, "OPEN_FOR_CODE", sensitive ? 40 : 25,
+        AddEvidence(caller, OpenForCode, sensitive ? 40 : 25,
             $"a ouvert {target.Name} avec les droits d'y écrire du code ou d'y créer des threads (0x{access:X})", targetPid);
+    }
+
+    private const string OpenForCode = "OPEN_FOR_CODE";
+
+    /// <summary>
+    /// Une application en plusieurs morceaux (Electron, Chromium : fenêtre, réseau, rapport de plantage…) qui s'ouvre elle-même : même
+    /// programme sur le disque, même ancêtre. L'ouverture seule n'y est pas un indice ; du code injecté ou caché en reste un.
+    /// </summary>
+    internal static bool OpensItself(ProcessRecord opener, ProcessRecord target, Func<int, ProcessRecord?> find) =>
+        ProcessTracker.HasVerifiablePath(opener) && opener.ImagePath.Equals(target.ImagePath, StringComparison.OrdinalIgnoreCase) &&
+        !SensitiveTargets.Contains(target.Name, StringComparer.OrdinalIgnoreCase) && Eldest(opener, find) == Eldest(target, find);
+
+    /// <summary>Le premier lancé des processus d'une même application, en remontant de parent en parent.</summary>
+    private static int Eldest(ProcessRecord process, Func<int, ProcessRecord?> find)
+    {
+        var current = process;
+        for (int i = 0; i < 16; i++)
+        {
+            if (find(current.ParentPid) is not { } parent || parent.Pid == current.Pid ||
+                !parent.ImagePath.Equals(process.ImagePath, StringComparison.OrdinalIgnoreCase) || parent.StartUtc > current.StartUtc.AddSeconds(2))
+            {
+                break; // autre programme, ou numéro de processus repris par un plus jeune
+            }
+
+            current = parent;
+        }
+
+        return current.Pid;
     }
 
     private void OnChildOf(Dossier parent, ProcessRecord child)

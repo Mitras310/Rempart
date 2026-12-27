@@ -158,7 +158,10 @@ détection n'en dépend jamais.
   est retenu avec sa généalogie 7 jours (`vigilance.json`, 20 000 fichiers et 5 000 par moment au plus) et remis aussitôt à
   l'analyse. Sans marque du Web, il est traité comme venu d'Internet : contexte `CTX.LINEAGE` (+10, comme `CTX.MOTW`), bac à
   sable des scripts, et pour le détective un indice de provenance décisif (15) le premier jour, léger (5) ensuite ; un
-  programme qui en est né garde son dossier d'enquête ouvert même sans indice, pour qu'un comportement s'y ajoute. Le chemin
+  programme qui en est né garde son dossier d'enquête ouvert même sans indice, pour qu'un comportement s'y ajoute. Un
+  téléchargement qui se termine (nom provisoire `.crdownload`, `.opdownload`, `.part`, `.partial`, `.!ut`, `.!qB` remplacé par
+  le vrai) est retenu de la même façon s'il s'agit d'un programme, d'un script, d'une archive ou d'un document actif : Windows
+  peut être réglé pour ne plus poser la marque du Web (`SaveZoneInformation`), et certains logiciels ne la posent pas. Le chemin
   parle aussi : pièce jointe d'un e-mail (15, comme Internet), clé USB ou disque externe (10, contexte). La provenance ne
   condamne jamais seule. Seuls les fichiers et les programmes sont observés ; rien ne quitte le PC.
 * **Adaptation** (cerveau 8, `Engine/Adapting/Adaptation.cs` et `Service/Core/AdaptationMonitor.cs`, désactivable) : règle
@@ -508,7 +511,8 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   depuis longtemps est trouvé plus tard (il est toujours analysé s'il se lance). Le plein écran n'est connu que si l'interface
   de Rempart tourne.
 * **Vigilance** : elle ne voit que ce qu'un moment à risque crée lui-même ; un fichier copié ou déplacé ensuite dans un autre
-  dossier perd sa généalogie. 7-Zip, lancé depuis le menu de l'Explorateur, ne nomme pas l'archive sur sa ligne de
+  dossier perd sa généalogie. Sans la marque du Web, un téléchargement n'est reconnu que si Rempart tournait quand il s'est
+  terminé, et pendant 7 jours. 7-Zip, lancé depuis le menu de l'Explorateur, ne nomme pas l'archive sur sa ligne de
   commande : Vigilance retient alors la plus récente archive venue d'Internet du dossier d'extraction. Les scripts Python ou
   AutoIt sont suivis et analysés par les règles, pas encore dépliés ni lus comme les scripts Windows.
 * **Scripts** : le décodeur « un caractère sur N » ne reconnaît que les fonctions dont le départ et le pas sont des nombres

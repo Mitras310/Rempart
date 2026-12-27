@@ -657,6 +657,40 @@ internal static class ToolTests
         truth("Discernement : vrai thread tardif, heure de Windows inconnue = étudié",
             !Behavior.BehaviorJudge.IsFreshTarget(bornAt.AddMinutes(2), bornAt.AddMinutes(2), bornAt, null), "un thread tardif reste un indice");
 
+        // 26/12 (PC de l'utilisateur) : le rapport de plantage de balenaEtcher (Electron) ouvre les autres morceaux de balenaEtcher.
+        ProcessRecord App(int pid, int parent, string image, int second = 0) => new() { Pid = pid, ParentPid = parent, ImagePath = image, StartUtc = bornAt.AddSeconds(second) };
+        const string etcher = @"C:\Users\u\AppData\Local\balena_etcher\app-2.1.0\balenaEtcher.exe", other = @"C:\Users\u\Downloads\balenaEtcher.exe";
+        var pieces = new[]
+        {
+            App(50, 1, @"C:\Windows\explorer.exe"), App(100, 50, etcher, 1), App(110, 100, etcher, 2), App(120, 100, etcher, 3), App(130, 120, etcher, 4),
+            App(200, 50, etcher, 60), App(300, 100, other, 5), App(400, 50, @"C:\Outils\chrome.exe", 1), App(410, 400, @"C:\Outils\chrome.exe", 2)
+        }.ToDictionary(p => p.Pid);
+        bool Itself(int from, int to) => Behavior.BehaviorJudge.OpensItself(pieces[from], pieces[to], pid => pieces.GetValueOrDefault(pid));
+        truth("Discernement : une application en plusieurs morceaux s'ouvre elle-même", Itself(110, 100) && Itself(110, 120) && Itself(110, 130),
+            "parent, frère et neveu : même programme, même ancêtre");
+        truth("Contre-épreuve : autre programme, autre fenêtre ou navigateur visé = indice gardé",
+            !Itself(110, 50) && !Itself(110, 300) && !Itself(300, 100) && !Itself(110, 200) && !Itself(410, 400), "même nom ailleurs, explorateur, chrome.exe");
+        int caught = Behavior.BehaviorJudge.Combine([35], 0.7), hidden = Behavior.BehaviorJudge.Combine([95], 0.7);
+        truth($"Discernement : l'application reste jugée ({caught} seule, {hidden} si elle injecte du code)", caught < 50 && hidden >= 50,
+            "l'ouverture ne compte plus, le code injecté compte toujours");
+
+        // 26/12 : l'outil de Git ferme un programme en y démarrant la fonction « se terminer » de Windows.
+        ulong Function(string library, string name) =>
+            (ulong)System.Runtime.InteropServices.NativeLibrary.GetExport(System.Runtime.InteropServices.NativeLibrary.Load(library), name).ToInt64();
+        truth("Discernement : demande de fermeture reconnue à son adresse exacte",
+            Behavior.CloseRequest.StartsAtExit(Environment.ProcessId, Function("kernel32.dll", "ExitProcess")) &&
+            Behavior.CloseRequest.StartsAtExit(Environment.ProcessId, Function("kernelbase.dll", "CtrlRoutine")), "ExitProcess, CtrlRoutine");
+        ulong exit = Function("kernel32.dll", "ExitProcess");
+        truth("Contre-épreuve : toute autre adresse reste une injection",
+            !Behavior.CloseRequest.StartsAtExit(Environment.ProcessId, exit + 1) && !Behavior.CloseRequest.StartsAtExit(Environment.ProcessId, 0) &&
+            new[] { S("Load", "LibraryW"), S("Load", "LibraryA"), S("Win", "Exec"), S("Virtual", "Alloc") }
+                .All(n => !Behavior.CloseRequest.StartsAtExit(Environment.ProcessId, Function("kernel32.dll", n))), "chargement de bibliothèque, lancement, octet suivant");
+        string closer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Git\usr\libexec\getprocaddr64.exe");
+        truth("Discernement : outil de Git reconnu à sa place seulement", Behavior.CloseRequest.IsGitCloser(closer) &&
+            !Behavior.CloseRequest.IsGitCloser(@"C:\Users\u\AppData\Local\Git\usr\libexec\getprocaddr64.exe") &&
+            !Behavior.CloseRequest.IsGitCloser(Path.Combine(Path.GetDirectoryName(closer)!, "autre.exe")) &&
+            !Behavior.CloseRequest.IsGitCloser(@"C:\Program Files\Autre\getprocaddr64.exe"), "dossier réservé aux administrateurs");
+
         // Forteresse
         truth("Forteresse : droits verrouillés du service", !SelfDefense.Citadel.BroadAdmin("D:(A;;CCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCLCSWRPLOCRRC;;;BA)(A;;CCLCSWLOCRRC;;;IU)"),
             "personne ne peut arrêter");

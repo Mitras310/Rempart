@@ -17,6 +17,9 @@ public enum RiskKind
 
     /// <summary>Script venu d'Internet exécuté par un interpréteur de Windows.</summary>
     Script,
+
+    /// <summary>Fichier enregistré par un navigateur ou un gestionnaire de téléchargement : c'est lui qui vient d'Internet.</summary>
+    Download,
 }
 
 /// <summary>Généalogie d'un fichier : le moment à risque qui l'a fait naître (sa source, et quand).</summary>
@@ -28,6 +31,7 @@ public sealed record Lineage(RiskKind Kind, string Source, DateTime Utc)
         RiskKind.Archive => $"sorti de l'archive « {Source} » venue d'Internet",
         RiskKind.Installer => $"déposé par l'installateur « {Source} » venu d'Internet",
         RiskKind.Script => $"déposé par le script « {Source} » venu d'Internet",
+        RiskKind.Download => "téléchargé d'Internet",
         _ => $"déposé par le programme « {Source} » venu d'Internet",
     };
 
@@ -72,6 +76,18 @@ public sealed class Vigilance
 
     /// <summary>Charges souvent déguisées (bibliothèque lancée par rundll32 sous un faux nom).</summary>
     private static readonly HashSet<string> PayloadExtensions = new(StringComparer.OrdinalIgnoreCase) { ".dat", ".bin", ".tmp" };
+
+    public static readonly HashSet<string> ArchiveExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".zip", ".zipx", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".zst", ".cab", ".arj", ".lzh", ".lha", ".ace",
+        ".z", ".001", ".r00", ".iso", ".img", ".wim", ".uue"
+    };
+
+    /// <summary>Nom provisoire d'un téléchargement en cours : Chrome, Edge et leurs cousins, Opera, Firefox et JDownloader, torrents.</summary>
+    private static readonly HashSet<string> PartialExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".crdownload", ".opdownload", ".part", ".partial", ".!ut", ".!qb"
+    };
 
     private sealed class Moment
     {
@@ -210,14 +226,48 @@ public sealed class Vigilance
         return utc - lineage.Utc <= LineageMemory ? lineage : null;
     }
 
-    /// <summary>Le fichier suivi change de nom (« a.txt » renommé « a.exe ») : sa généalogie le suit.</summary>
-    public void Rename(string from, string to)
+    /// <summary>
+    /// Le fichier suivi change de nom (« a.txt » renommé « a.exe ») : sa généalogie le suit. Un téléchargement qui se termine
+    /// (« a.exe.crdownload » renommé « a.exe ») commence la sienne : Windows peut être réglé pour ne plus poser la marque du Web, et
+    /// certains logiciels ne la posent jamais.
+    /// </summary>
+    public void Rename(string from, string to, DateTime? utc = null)
     {
         if (!_files.IsEmpty && _files.TryRemove(from, out var lineage))
         {
             _files[to] = lineage;
             _dirty = true;
         }
+        else if (IsFinishedDownload(from, to))
+        {
+            var now = utc ?? DateTime.UtcNow;
+            _files[to] = new Lineage(RiskKind.Download, "téléchargement", now);
+            _dirty = true;
+            if (_files.Count > MaxFiles)
+            {
+                Prune(now);
+            }
+        }
+    }
+
+    /// <summary>Fin d'un téléchargement qui vaut d'être suivi : programme, script, archive ou document actif, pas une photo ni une vidéo.</summary>
+    internal static bool IsFinishedDownload(string from, string to)
+    {
+        if (!PartialExtensions.Contains(Path.GetExtension(from)))
+        {
+            return false;
+        }
+
+        string ext = Path.GetExtension(to);
+        return FileTypeDetector.InterestingExtensions.Contains(ext) || FileTypeDetector.ExecutableExtensions.Contains(ext) ||
+               PortableScriptExtensions.Contains(ext) || IsArchiveName(to);
+    }
+
+    public static bool IsArchiveName(string path)
+    {
+        string ext = Path.GetExtension(path);
+        return ArchiveExtensions.Contains(ext) ||
+               ext.Length == 4 && ext[1] is 'r' or 'R' && char.IsDigit(ext[2]) && char.IsDigit(ext[3]); // .r01, .r02…
     }
 
     /// <summary>Efface toutes les généalogies et les moments en cours.</summary>

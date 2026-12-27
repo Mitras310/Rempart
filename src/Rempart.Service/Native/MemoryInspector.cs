@@ -185,6 +185,20 @@ internal static class MemoryInspector
         return new AddressVerdict(true, r.Backing, r.Executable, r.WritableCode, module is null ? null : Path.GetFileName(module));
     }
 
+    /// <summary>Fichier chargé qui contient cette adresse, et l'endroit où il commence en mémoire (null si l'adresse n'appartient à aucun fichier).</summary>
+    public static (string Path, ulong Base)? ModuleAt(int pid, ulong address)
+    {
+        if (address == 0 || address >= UserSpaceEnd)
+        {
+            return null;
+        }
+
+        using var h = ProcessNative.OpenProcess(ProcessNative.PROCESS_QUERY_INFORMATION, false, pid);
+        return !h.IsInvalid && TryQuery(h, address, out var r) && r.Backing == Backing.Image && MappedFileName(h, r.AllocationBase) is { } file
+            ? (Rempart.Core.Util.NtPathConverter.ToDosPath(file), r.AllocationBase)
+            : null;
+    }
+
     /// <summary>Tous les programmes et bibliothèques présents dans un processus, vus par Windows (et non par la liste qu'il tient lui-même).</summary>
     public static HashSet<string> ImageFiles(int pid, int maxRegions = 60_000)
     {
