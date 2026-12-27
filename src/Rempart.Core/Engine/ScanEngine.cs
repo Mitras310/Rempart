@@ -496,6 +496,10 @@ public sealed class ScanEngine
 
             findings.AddRange(Rules.Evaluate(state, kind, extension: ext));
             DropQuotedTestFile(findings, kind, length);
+            if (IsMicrosoftPowerShellLibrary(full))
+            {
+                findings.RemoveAll(f => f.RuleId == "EVASION.AMSI.BYPASS");
+            }
 
             if (mapped && (kind & (FileKind.PE | FileKind.Script)) != 0)
             {
@@ -1222,6 +1226,17 @@ public sealed class ScanEngine
             findings.RemoveAll(f => f.RuleId == "TEST.EICAR");
         }
     }
+
+    /// <summary>
+    /// Bibliothèque de PowerShell livrée par Microsoft dans une application du Store (« Obtenir de l'aide »). Elle ne porte pas de signature à
+    /// elle, c'est l'application entière qui est signée. Les noms que cherche la règle de contournement d'AMSI sont ceux de son propre code :
+    /// alerte « critique » à tort, vue dans la VM le 27/12. Windows interdit d'écrire dans ce dossier, et la fin de son nom
+    /// (« 8wekyb3d8bbwe ») est calculée d'après le certificat de Microsoft. Toutes les autres règles continuent de juger ce fichier.
+    /// </summary>
+    public static bool IsMicrosoftPowerShellLibrary(string path) =>
+        path.StartsWith(ProgramFilesDir + @"WindowsApps\", StringComparison.OrdinalIgnoreCase) &&
+        Path.GetFileName(path).Equals("System.Management.Automation.dll", StringComparison.OrdinalIgnoreCase) &&
+        path[(ProgramFilesDir.Length + 12)..].Split('\\')[0].EndsWith("__8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Analyse d'un contenu en mémoire (entrée d'archive, contenu AMSI, assemblage chargé en mémoire...).

@@ -472,13 +472,15 @@ internal static class Program
         }
 
         var lines = new List<string>();
-        foreach (var (mode, label) in new[] { ("ransom-renomme", "documents renommés « .docx.locked »"), ("ransom-autre-nom", "documents dont tout le nom change") })
+        foreach (var (mode, label) in new[] { ("ransom-autre-nom", "documents dont tout le nom change"), ("ransom-renomme", "documents renommés « .docx.locked »") })
         {
             string result;
             try
             {
                 var (status, detail, seconds) = RansomTrial(mode);
-                result = $"{(status == "RÉUSSI" ? "ARRÊTÉ" : "PAS ARRÊTÉ")} : {label} : {detail}{(seconds is { } s ? $" ({s:0.0} s)" : "")}";
+                // Le programme est le même les deux fois : le second essai peut être arrêté parce que le premier l'a fait connaître.
+                bool remembered = status == "RÉUSSI" && detail.Contains("Mémoire immunitaire", StringComparison.Ordinal);
+                result = $"{(remembered ? "ARRÊTÉ D'AVANCE (reconnu grâce à l'essai précédent, son geste n'a pas été jugé)" : status == "RÉUSSI" ? "ARRÊTÉ" : "PAS ARRÊTÉ")} : {label} : {detail}{(seconds is { } s ? $" ({s:0.0} s)" : "")}";
             }
             catch (Exception ex)
             {

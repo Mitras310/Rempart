@@ -172,6 +172,14 @@ internal static class HardeningTests
             upx.Sum(f => f.Score) < DecisionCenter.WitnessMinimum && unknown.Any(f => f.RuleId == "PE.IMPORTS.DYNAMIC") && unknown.Sum(f => f.Score) > upx.Sum(f => f.Score),
             "un compresseur inconnu garde tous ses indices");
 
+        // VM du 27/12 : alerte « critique » à tort sur l'application « Obtenir de l'aide » de Microsoft.
+        string apps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+        const string Library2 = "System.Management.Automation.dll";
+        truth("PowerShell livré dans une application de Microsoft", ScanEngine.IsMicrosoftPowerShellLibrary($@"{apps}\Microsoft.GetHelp_10.2409.41132.0_x64__8wekyb3d8bbwe\{Library2}") &&
+            !ScanEngine.IsMicrosoftPowerShellLibrary($@"{apps}\Essai.Outil_1.0.0.0_x64__abcdefghjkmnp\{Library2}") && !ScanEngine.IsMicrosoftPowerShellLibrary($@"C:\Users\u\__8wekyb3d8bbwe\{Library2}") &&
+            !ScanEngine.IsMicrosoftPowerShellLibrary($@"{apps}\Essai.Outil_1.0.0.0_x64__abcdefghjkmnp\x__8wekyb3d8bbwe\{Library2}") &&
+            !ScanEngine.IsMicrosoftPowerShellLibrary($@"{apps}\Microsoft.GetHelp_10.2409.41132.0_x64__8wekyb3d8bbwe\autre.dll"), "ce fichier-là, dans une application signée par Microsoft, et nulle part ailleurs");
+
         string real = Path.Combine(Environment.SystemDirectory, "version.dll");
         byte[] bytes = File.ReadAllBytes(real);
         using (var memory = new MemoryStream(bytes, writable: false))
