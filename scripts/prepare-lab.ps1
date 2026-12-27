@@ -740,6 +740,8 @@ GARDIEN (sans virus), et seulement si celui-ci est bon.
 NOUVEAU (27/12) - CE QUE LES VIRUS LAISSENT : pendant le test, un programme du labo note les fichiers et les demarrages que
 chaque virus cree, et regarde ce qui reste une fois le virus arrete. Il ne supprime rien et ne change pas le resultat de
 Rempart. Ce releve dira si un nettoyage complet apres un virus vaut la peine d'etre construit.
+A la toute fin, sans virus, un faux rancongiciel renomme ses propres faux documents : il verifie une correction de Rempart
+(2 minutes au plus, tout seul). Ne reponds pas aux alertes de Rempart.
 
 A. PREPARER (RESTAURE d'abord ton instantane habituel, propre, meme juste apres le test du gardien : reseau encore branche, dossiers partages encore la)
  1. Double-clic sur R:\SANS-PILOTE\1-installer-labo-sans-pilote.cmd (le dossier PARTAGE R:, pas C:\RempartLab). Il installe

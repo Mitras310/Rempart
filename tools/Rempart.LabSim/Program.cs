@@ -86,6 +86,11 @@ internal static class Program
                 return measured;
             }
 
+            if (args.Length >= 2 && args[0] == "ransom-essai")
+            {
+                return RansomTrials(args[1]);
+            }
+
             // Labo « vrais virus » (VM isolée) : voir RealSamples.cs et vrais-virus.ps1.
             if (args.Length >= 3 && args[0] == "vv-extraire")
             {
@@ -445,7 +450,42 @@ internal static class Program
         return result;
     }
 
-    private static (string, string, double?) ScenarioRansomware()
+    private static (string, string, double?) ScenarioRansomware() => RansomTrial("ransom");
+
+    /// <summary>
+    /// Fin du test des vrais virus, dans la VM seulement : un faux rançongiciel renomme ses propres documents bidons, sans rien
+    /// chiffrer. Une première fois en ajoutant une extension, une seconde en changeant tout le nom.
+    /// </summary>
+    private static int RansomTrials(string output)
+    {
+        if (!IsVirtualMachine())
+        {
+            return 3; // jamais dans les Documents d'un vrai PC
+        }
+
+        var lines = new List<string>();
+        foreach (var (mode, label) in new[] { ("ransom-renomme", "documents renommés « .docx.locked »"), ("ransom-autre-nom", "documents dont tout le nom change") })
+        {
+            string result;
+            try
+            {
+                var (status, detail, seconds) = RansomTrial(mode);
+                result = $"{(status == "RÉUSSI" ? "ARRÊTÉ" : "PAS ARRÊTÉ")} : {label} : {detail}{(seconds is { } s ? $" ({s:0.0} s)" : "")}";
+            }
+            catch (Exception ex)
+            {
+                result = $"PAS FAIT : {label} : {ex.Message}";
+            }
+
+            lines.Add(result);
+            Console.WriteLine(result);
+            File.WriteAllLines(output, lines, new UTF8Encoding(true)); // après chaque essai : le second peut mal finir
+        }
+
+        return lines.All(l => l.StartsWith("ARRÊTÉ", StringComparison.Ordinal)) ? 0 : 5;
+    }
+
+    private static (string, string, double?) RansomTrial(string mode)
     {
         string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "RempartLab-Simulation");
         DiscardDocumentsFolder(dir); // restes d'une série interrompue
@@ -458,10 +498,10 @@ internal static class Program
         }
 
         Thread.Sleep(3000);
-        using var ransom = StartChild("ransom", dir);
+        using var ransom = StartChild(mode, dir);
         var result = ExpectProcessStopped(ransom, 40);
         Thread.Sleep(500);
-        int damaged = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.locked").Length : 0;
+        int damaged = Directory.Exists(dir) ? Directory.GetFiles(dir).Count(f => !f.EndsWith(".docx", StringComparison.OrdinalIgnoreCase)) : 0;
         DiscardDocumentsFolder(dir);
         return result.Item1 == "RÉUSSI"
             ? Ok($"{result.Item2} — {damaged}/{total} fichiers touchés avant l'arrêt", result.Item3)
@@ -698,6 +738,18 @@ internal static class Program
                 Thread.Sleep(60_000);
                 return 0;
             }
+
+            case "ransom-renomme":
+            case "ransom-autre-nom":
+                // Rien n'est chiffré : seuls les noms changent, comme le dernier geste d'un rançongiciel.
+                foreach (string file in Directory.GetFiles(args[1], "document-*.docx").OrderBy(f => f))
+                {
+                    File.Move(file, args[0] == "ransom-renomme" ? file + ".locked" : Path.Combine(args[1], Guid.NewGuid().ToString("N")[..10] + ".q7z1"));
+                    Thread.Sleep(30);
+                }
+
+                Thread.Sleep(60_000);
+                return 0;
 
             case "canary":
                 // Codes de sortie explicites : le banc d'essai principal sait pourquoi l'enfant a échoué.

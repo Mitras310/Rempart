@@ -37,7 +37,7 @@ public sealed class RansomwareShield : ShieldBase
         ".tmp", ".bak", ".old", ".orig", ".part", ".crdownload", ".lnk", ".~tmp", ".swp", ".lock", ".partial", ".download"
     };
 
-    private sealed class BehaviorWindow
+    internal sealed class BehaviorWindow
     {
         public readonly object Sync = new();
         public readonly Queue<(DateTime When, int Hash, int Weight, bool Delete)> Events = new();
@@ -119,7 +119,9 @@ public sealed class RansomwareShield : ShieldBase
     private readonly ConcurrentDictionary<string, DateTime> _lastIncident = new(StringComparer.OrdinalIgnoreCase);
     private readonly BlockingCollection<Action> _work = new(new ConcurrentQueue<Action>(), 5000);
     private readonly List<FileSystemWatcher> _watchers = new();
-    private readonly Queue<DateTime> _renameStorm = new();
+    private readonly Queue<(DateTime When, string Path)> _renameStorm = new();
+    /// <summary>Qui a donné ce nouveau nom (chemin du noyau) ? Pour les documents dont le nom change entièrement.</summary>
+    private readonly ConcurrentDictionary<string, (int Pid, DateTime When)> _renamers = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _stormLock = new();
     private Dictionary<string, Canary> _canariesByNt = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, Canary> _canariesByDos = new(StringComparer.OrdinalIgnoreCase);
@@ -761,25 +763,52 @@ public sealed class RansomwareShield : ShieldBase
             return;
         }
 
+        var (score, slow) = Count(id, pid, path, DateTime.UtcNow, out var window);
+        if (score >= 15)
+        {
+            int count = score;
+            Post(() => EvaluateBehavior(pid, count, window!));
+        }
+        else if (slow > 0)
+        {
+            Post(() => EvaluateSlow(pid, slow, ext));
+        }
+    }
+
+    /// <summary>
+    /// Compte une action sur un document (26 supprimé, 27 renommé, 30 créé) pour ce processus. Pour un renommage, Windows donne
+    /// le NOUVEAU nom : « rapport.docx.locked » pèse donc autant renommé que créé. Interne pour l'auto-test.
+    /// </summary>
+    internal (int Score, int Slow) Count(int id, int pid, string path, DateTime now, out BehaviorWindow? window)
+    {
+        window = null;
+        string ext = Path.GetExtension(path);
         int weight = 0;
         int pathHash = StringComparer.OrdinalIgnoreCase.GetHashCode(path);
-        if (id is 26 or 27)
+        bool document = DocExtensions.Contains(ext);
+        if (id == 27 && !document && !BenignNewExtensions.Contains(ext) && _renamers.Count < 5000)
+        {
+            _renamers[path] = (pid, now);
+        }
+
+        if (id is 26 or 27 && document)
         {
             // Code source, configuration : les outils de développement en suppriment par milliers ; seul un renommage compte.
-            if (DocExtensions.Contains(ext) && !(id == 26 && CodeExtensions.Contains(ext)) && !IsOwnFile(pid, pathHash))
+            if (!(id == 26 && CodeExtensions.Contains(ext)) && !IsOwnFile(pid, pathHash))
             {
                 weight = 1;
             }
         }
-        else if (id == 30)
+        else if (id is 27 or 30)
         {
-            if (DocExtensions.Contains(ext))
+            if (document)
             {
                 RememberOwnFile(pid, pathHash); // document créé par ce processus : sa suppression ultérieure ne compte pas
             }
 
             string inner = Path.GetExtension(Path.GetFileNameWithoutExtension(path));
-            if (ext.Length > 1 && DocExtensions.Contains(inner) && !DocExtensions.Contains(ext) && !BenignNewExtensions.Contains(ext))
+            if (ext.Length > 1 && DocExtensions.Contains(inner) && !document && !BenignNewExtensions.Contains(ext) &&
+                (id == 30 || !SidecarExtensions.Contains(ext)))
             {
                 weight = 2; // « rapport.docx.locked » : signature typique d'un chiffrement
             }
@@ -787,12 +816,11 @@ public sealed class RansomwareShield : ShieldBase
 
         if (weight == 0)
         {
-            return;
+            return (0, 0);
         }
 
-        var window = _windows.GetOrAdd(pid, _ => new BehaviorWindow());
+        window = _windows.GetOrAdd(pid, _ => new BehaviorWindow());
         int score = 0, slow = 0;
-        var now = DateTime.UtcNow;
         lock (window.Sync)
         {
             if (weight == 2 && !SidecarExtensions.Contains(ext))
@@ -827,15 +855,15 @@ public sealed class RansomwareShield : ShieldBase
             }
         }
 
-        if (score >= 15)
-        {
-            int count = score;
-            Post(() => EvaluateBehavior(pid, count, window));
-        }
-        else if (slow > 0)
-        {
-            Post(() => EvaluateSlow(pid, slow, ext));
-        }
+        return (score, slow);
+    }
+
+    /// <summary>Le processus qui a donné le plus de ces nouveaux noms, s'il en a donné au moins cinq ; sinon -1. Interne pour l'auto-test.</summary>
+    internal int RenamerOf(IEnumerable<string> ntPaths)
+    {
+        var best = ntPaths.Select(p => _renamers.TryGetValue(p, out var by) ? by.Pid : -1).Where(p => p > 0)
+            .GroupBy(p => p).OrderByDescending(g => g.Count()).FirstOrDefault();
+        return best is not null && best.Count() >= 5 ? best.Key : -1;
     }
 
     /// <summary>Chiffrement volontairement lent : trop peu de documents à la fois pour le seuil des dix secondes, mais il continue.</summary>
@@ -1156,11 +1184,12 @@ public sealed class RansomwareShield : ShieldBase
         }
 
         int count;
+        string[] names;
         var now = DateTime.UtcNow;
         lock (_stormLock)
         {
-            _renameStorm.Enqueue(now);
-            while (_renameStorm.Count > 0 && (now - _renameStorm.Peek()).TotalSeconds > 10)
+            _renameStorm.Enqueue((now, e.FullPath));
+            while (_renameStorm.Count > 0 && (now - _renameStorm.Peek().When).TotalSeconds > 10)
             {
                 _renameStorm.Dequeue();
             }
@@ -1172,17 +1201,29 @@ public sealed class RansomwareShield : ShieldBase
             }
 
             _lastStormAlert = now;
+            names = _renameStorm.TakeLast(200).Select(r => r.Path).ToArray();
         }
 
         string folder = Path.GetDirectoryName(e.FullPath) ?? "";
-        Post(() => OnRenameStorm(count, folder, newExt));
+        Post(() => OnRenameStorm(count, folder, newExt, names));
     }
 
-    private void OnRenameStorm(int count, string folder, string newExt)
+    private void OnRenameStorm(int count, string folder, string newExt, string[] names)
     {
         CountEvent();
         // Avec ETW : l'auteur est celui dont on a VU les renommages ; sans ETW seulement, le plus gros écrivain du moment.
-        int pid = Engine.Etw.IsRunning ? AttributeByDocumentEvents() : AttributeByIoCounters();
+        int pid;
+        if (Engine.Etw.IsRunning)
+        {
+            Thread.Sleep(EtwSettleMilliseconds); // les événements du noyau arrivent un peu après l'avis du système de fichiers
+            pid = RenamerOf(names.Select(NtPathConverter.ToNtPath));
+            pid = pid > 0 ? pid : AttributeByDocumentEvents();
+        }
+        else
+        {
+            pid = AttributeByIoCounters();
+        }
+
         var rec = pid > 0 ? Engine.Processes.Get(pid) : null;
         string reason = $"{count} documents ont reçu une extension inconnue ({newExt}) en 10 secondes dans {folder}.";
         if (rec is { Handled: true } || (rec is not null && Engine.Alerts.HasPendingForPid(rec.Pid)) ||
@@ -1243,6 +1284,14 @@ public sealed class RansomwareShield : ShieldBase
                 {
                     _ownFiles.TryRemove(pid, out _);
                 }
+            }
+        }
+
+        foreach (var (path, by) in _renamers)
+        {
+            if (by.When < cutoff)
+            {
+                _renamers.TryRemove(path, out _);
             }
         }
 

@@ -240,6 +240,8 @@ internal static class HardeningTests
         truth("Rançongiciel : vrai texte", !RansomwareShield.LooksDestroyed(".txt", text), "intact");
         truth("Rançongiciel : format inconnu", !RansomwareShield.LooksDestroyed(".xyz", noise), "jamais accusé");
 
+        RenamedDocuments(truth);
+
         // Persistance : emplacements ajoutés.
         PersistenceVerdict Judge(PersistenceKind kind, string label, string name, string? data, string? old = null, string? expected = null, int score = 30) =>
             PersistenceAnalyzer.Evaluate(new PersistenceChange(kind, label, @"HKLM\SYSTEM\essai", name, data, old, expected, score), engine, options);
@@ -537,5 +539,54 @@ internal static class HardeningTests
                 // dossier d'essai, sans importance
             }
         }
+    }
+
+    /// <summary>
+    /// Documents renommés : le noyau donne le NOUVEAU nom (vu en vrai le 27/12/2026). Le compteur est essayé tel quel, avec des
+    /// chemins inventés : aucun fichier touché, aucun processus visé.
+    /// </summary>
+    private static void RenamedDocuments(Action<string, bool, string> truth)
+    {
+        using var core = new ProtectionEngine(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+        var shield = core.RansomwareShield;
+        var start = new DateTime(2026, 12, 27, 14, 0, 0, DateTimeKind.Utc);
+        int pid = 900_000;
+        (int Fast, int Slow) Play(int id, int files, double everySeconds, Func<int, string> name)
+        {
+            pid++;
+            int fast = 0, slow = 0;
+            for (int i = 0; i < files; i++)
+            {
+                var (f, s) = shield.Count(id, pid, @"\Device\HarddiskVolume3\Users\essai\Documents\" + name(i), start.AddSeconds(i * everySeconds), out _);
+                (fast, slow) = (Math.Max(fast, f), Math.Max(slow, s));
+            }
+
+            return (fast, slow);
+        }
+
+        var locked = Play(27, 15, 0.3, i => $"rapport-{i}.docx.locked");
+        truth($"Rançongiciel : 15 documents renommés « .docx.locked » ({locked.Fast})", locked.Fast >= 30, "arrêté dès le quinzième");
+        var written = Play(30, 15, 0.3, i => $"rapport-{i}.docx.locked");
+        truth($"Rançongiciel : créés au lieu d'être renommés ({written.Fast})", written.Fast == locked.Fast, "même poids qu'avant");
+        var patient = Play(27, 40, 12, i => $"photo-{i}.jpg.x9k2");
+        truth($"Rançongiciel lent : un document renommé toutes les 12 secondes ({patient.Slow})", patient is { Fast: 0, Slow: >= 30 }, "reconnu sur dix minutes");
+        var saved = Play(27, 60, 0.05, i => $"photo-{i}.jpg.bak");
+        truth("Copies de sauvegarde « .jpg.bak »", saved is { Fast: 0, Slow: 0 }, "ignorées");
+        var packed = Play(27, 60, 0.05, i => $"donnees-{i}.json.gz");
+        truth("Fichiers compressés « .json.gz »", packed is { Fast: 0, Slow: 0 }, "ignorés");
+        var unknown = Play(27, 60, 0.05, i => $"brouillon-{i}.data");
+        truth("Fichiers qui n'étaient pas des documents", unknown is { Fast: 0, Slow: 0 }, "ignorés");
+        var twice = Play(27, 60, 0.05, _ => "rapport.docx.locked");
+        truth($"Le même document renommé soixante fois ({twice.Fast})", twice.Fast < 15, "compté une fois");
+
+        // Nom entièrement changé : rien dans le nouveau nom ne dit que c'était un document ; l'auteur est retrouvé par ce nom.
+        string[] names = Enumerable.Range(0, 20).Select(i => $@"\Device\HarddiskVolume3\Users\essai\Documents\{i:x8}.q7z1").ToArray();
+        for (int i = 0; i < names.Length; i++)
+        {
+            shield.Count(27, i < 16 ? 910_001 : 910_002, names[i], start, out _);
+        }
+
+        truth("Rançongiciel qui change tout le nom : son auteur", shield.RenamerOf(names) == 910_001, "désigné");
+        truth("Rançongiciel : auteur trop peu vu", shield.RenamerOf(names.Skip(16)) == -1 && shield.RenamerOf(new[] { "inconnu" }) == -1, "personne n'est accusé");
     }
 }

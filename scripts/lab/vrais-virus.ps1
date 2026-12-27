@@ -373,7 +373,8 @@ function Invoke-LabSim([string[]]$Arguments, [int]$Seconds) {
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
     $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
-    $p = [Diagnostics.Process]::Start($psi)
+    try { $p = [Diagnostics.Process]::Start($psi) }
+    catch { return [pscustomobject]@{ Code = -2; Output = "le banc d'essai ne démarre pas : $($_.Exception.Message)" } }
     $out = $p.StandardOutput.ReadToEndAsync()
     $err = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit($Seconds * 1000)) {
@@ -764,6 +765,13 @@ function Write-Report {
 
     if ($st.Restes) {
         foreach ($line in @(Get-LeftoverReport $launched @($launched | Where-Object { & $isStopped $_ }))) { $r.Add($line) }
+    }
+
+    $faux = Join-Path $script:Out 'essai-rancongiciel.txt'
+    if (Test-Path $faux) {
+        $r.Add('ESSAI SANS VIRUS, APRÈS LE TEST : UN FAUX RANÇONGICIEL QUI RENOMME SES PROPRES DOCUMENTS (ne compte pas dans le résultat)')
+        foreach ($line in @(Get-Content $faux -Encoding UTF8)) { $r.Add("  $line") }
+        $r.Add('')
     }
 
     $r.Add('CE QUE CE TEST NE DIT PAS')
@@ -1504,6 +1512,16 @@ if ($script:State.Phase -eq 'lancement') {
     }
     $script:State.Phase = 'fini'
     Save-State
+    Write-Report
+}
+
+# Dernier essai, sans virus : le rapport est déjà écrit, un ennui ici ne peut rien faire perdre.
+$faux = Join-Path $script:Out 'essai-rancongiciel.txt'
+if (-not $EssaiSurCePC -and $script:State.Phase -eq 'fini' -and -not (Test-Path $faux)) {
+    Write-Line 'Dernier essai, sans virus : un faux rançongiciel renomme ses propres faux documents (2 minutes au plus)…'
+    $w = Invoke-LabSim @('ransom-essai', $faux) 150
+    if (-not (Test-Path $faux)) { [IO.File]::WriteAllText($faux, "PAS FAIT : code $($w.Code) $($w.Output)", (New-Object Text.UTF8Encoding($true))) }
+    foreach ($line in @(Get-Content $faux -Encoding UTF8)) { Write-Line "  $line" 'Gray' }
     Write-Report
 }
 
