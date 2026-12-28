@@ -38,7 +38,8 @@ internal static class ScriptSandbox
 
     private static EmulationReport? Run(string exe, EmulationRequest request, CancellationToken ct)
     {
-        if (!Slots.Wait(TimeSpan.FromSeconds(20), ct))
+        // Moteur retiré par un autre antivirus : le programme isolé planterait à chaque essai (toutes les 20 s le 27/12/2026, avec une alerte à chaque fois).
+        if (!CanStart(exe) || !Slots.Wait(TimeSpan.FromSeconds(20), ct))
         {
             return null;
         }
@@ -153,6 +154,13 @@ internal static class ScriptSandbox
 
             Slots.Release();
         }
+    }
+
+    /// <summary>Le programme isolé a besoin du moteur, à côté de lui (vrai si ce programme n'est pas rangé de cette façon : à lui d'essayer).</summary>
+    internal static bool CanStart(string exe)
+    {
+        string service = Path.ChangeExtension(exe, ".dll");
+        return !File.Exists(service) || File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "Rempart.Core.dll"));
     }
 
     private static void TryKill(Process process)

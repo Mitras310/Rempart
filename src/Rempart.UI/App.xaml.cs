@@ -24,7 +24,14 @@ public partial class App : Application
 
     /// <summary>Avant toute autre instruction : plus aucun programme du même utilisateur ne peut glisser son code dans cette fenêtre.</summary>
     [System.Runtime.CompilerServices.ModuleInitializer]
-    internal static void Guard() => Rempart.Core.Native.InterfaceGuard.Apply();
+    internal static void Guard()
+    {
+        BrokenInstall.StopIfEngineMissing(); // avant de nommer le moteur : sans lui, l'instruction suivante arrêterait tout, sans message
+        ProtectWindow();
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void ProtectWindow() => Rempart.Core.Native.InterfaceGuard.Apply();
 
     protected override void OnStartup(StartupEventArgs e)
     {

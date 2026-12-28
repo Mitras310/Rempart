@@ -465,6 +465,24 @@ public sealed class MainViewModel : ObservableObject
         };
         presence.Start();
         WatchSilence();
+        WatchFiles();
+    }
+
+    /// <summary>Un fichier de Rempart retiré pendant que le service tourne encore : prévenir tout de suite, pas au prochain démarrage du PC.</summary>
+    private void WatchFiles()
+    {
+        int missing = 0;
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(1) };
+        timer.Tick += (_, _) =>
+        {
+            missing = ServiceHealth.FilesRemoved() ? missing + 1 : 0;
+            // Deux minutes de suite (pas pendant qu'un fichier est remplacé), puis un rappel par heure. Service muet : WatchSilence s'en charge.
+            if (missing % 60 == 2 && IsConnected)
+            {
+                SystemNotification?.Invoke(ServiceHealth.StillRunningNotice());
+            }
+        };
+        timer.Start();
     }
 
     /// <summary>Le service ne répond pas : au bout de quelques minutes, le dire à l'écran, même si la fenêtre est fermée. Une fois par coupure.</summary>

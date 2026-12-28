@@ -53,7 +53,10 @@ internal static class DemoMonitor
         P(712, 560, "services.exe", Sys + "services.exe", "Applications Services et Contrôleur", ms, TrustLevel.Microsoft, 0.2, 7.1, 0, 0, 0, true, "SYSTEM", "Système");
         P(1180, 712, "svchost.exe", Sys + "svchost.exe", "Processus hôte", ms, TrustLevel.Microsoft, 0.3, 21, 4, 3, 0, true, "SYSTEM", "Système", service: "Client DNS");
         P(1460, 712, "svchost.exe", Sys + "svchost.exe", "Processus hôte", ms, TrustLevel.Microsoft, 0, 14, 0, 0, 0, true, "SERVICE LOCAL", "Système", service: "Audio Windows");
-        P(1720, 712, "Rempart.Service.exe", @"C:\Program Files\Rempart\Rempart.Service.exe", "Rempart — protection", "Rempart", TrustLevel.Signed, 0.6, 182, 40, 0, 0, false, "SYSTEM", "Système", note: new ProcNote { Id = "rempart", Text = "Rempart lui-même" });
+        // Rempart tel qu'il est vraiment : trois programmes, pas encore signés, avec la mémoire mesurée sur un vrai PC après 75 minutes (23/12/2026).
+        P(1720, 712, "Rempart.Service.exe", @"C:\Program Files\Rempart\Rempart.Service.exe", "Rempart.Service", "", TrustLevel.Unsigned, 0.3, 175, 40, 0, 0, false, "SYSTEM", "Système", note: new ProcNote { Id = "unsigned", Severity = Severity.Low, Text = "Non signé : l'éditeur n'est pas vérifiable" });
+        P(1764, 1720, "RempartSentinelles.exe", @"C:\Program Files\Rempart\RempartSentinelles.exe", "Rempart · Sentinelles", "", TrustLevel.Unsigned, 1.4, 362, 900, 0, 0, false, "SYSTEM", "Système", note: new ProcNote { Id = "unsigned", Severity = Severity.Low, Text = "Non signé : l'éditeur n'est pas vérifiable" });
+        P(5108, 4020, "Rempart.exe", @"C:\Program Files\Rempart\Rempart.exe", "Rempart", "", TrustLevel.Unsigned, 0.2, 193, 0, 0, 0.4, window: "Rempart", note: new ProcNote { Id = "unsigned", Severity = Severity.Low, Text = "Non signé : l'éditeur n'est pas vérifiable" });
         P(2310, 560, "dwm.exe", Sys + "dwm.exe", "Gestionnaire de fenêtres du Bureau", ms, TrustLevel.Microsoft, 1.8, 74, 0, 0, 9.4, true, "DWM-1", "Système");
         P(4020, 3990, "explorer.exe", @"C:\Windows\explorer.exe", "Explorateur Windows", ms, TrustLevel.Microsoft, 0.7, 168, 12, 0, 0.6, true, window: "Téléchargements");
         P(10244, 4020, "msedge.exe", @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "Microsoft Edge", "Microsoft Corporation", TrustLevel.Microsoft, 3.4, 212, 88, 940, 2.1, window: "Actualités — Microsoft Edge");
@@ -97,7 +100,7 @@ internal static class DemoMonitor
             sample.Gpus = perf.Gpus.Select(g => new GpuUsage { Name = g.Name, Usage = Math.Clamp(g.Usage + wave * 6, 0, 100), Dedicated = g.Dedicated, Shared = g.Shared, Engines = g.Engines }).ToList();
             foreach (var u in usage)
             {
-                u.Cpu = Math.Max(0, u.Cpu + (u.Cpu > 0.5 ? random.NextDouble() * 1.2 - 0.6 : 0));
+                u.Cpu = Math.Max(0, u.Cpu + (u.Cpu > 0.5 && u.Pid != 1764 /* chiffres de Rempart : ceux mesurés */ ? random.NextDouble() * 1.2 - 0.6 : 0));
             }
 
             vm.ActivityPage.Apply(new MonitorSnapshot { Revision = 1, Utc = now.AddSeconds(-i), Usage = usage, Details = i == 60 ? details : new List<ProcDetails>(), Perf = sample, HiddenScanUtc = now.AddSeconds(-12), NetworkPerProcess = true }, windows);
@@ -154,7 +157,7 @@ internal static class DemoMonitor
         {
             new DriverItem { Name = "ntoskrnl.exe", Path = Sys + "ntoskrnl.exe", Description = "Noyau de Windows", Company = "Microsoft Corporation", Version = "10.0.26200", Size = 12_400_000, Trust = TrustLevel.Microsoft, Signer = "Microsoft Windows", FileUtc = now.AddDays(-20) },
             new DriverItem { Name = "nvlddmkm.sys", Path = Sys + @"drivers\nvlddmkm.sys", Description = "Pilote NVIDIA", Company = "NVIDIA", Version = "32.0.15", Size = 71_000_000, Trust = TrustLevel.Signed, Signer = "NVIDIA Corporation", FileUtc = now.AddDays(-60) },
-            new DriverItem { Name = "RempartFlt.sys", Path = Sys + @"drivers\RempartFlt.sys", Description = "Rempart — pilote de protection", Company = "Rempart", Version = "1.0", Size = 118_000, Trust = TrustLevel.Signed, Signer = "Rempart", FileUtc = now.AddDays(-2) }
+            new DriverItem { Name = "WdFilter.sys", Path = Sys + @"drivers\WdFilter.sys", Description = "Microsoft antimalware file system filter driver", Company = "Microsoft Corporation", Version = "4.18.25080.5", Size = 627_104, Trust = TrustLevel.Microsoft, Signer = "Microsoft Windows", FileUtc = now.AddDays(-40) }
         });
     }
 

@@ -38,6 +38,17 @@ internal static class IntegrityTests
         Directory.CreateDirectory(root);
         try
         {
+            // 27/12/2026 : Defender retire le moteur pendant que le service tourne. Le programme isolé des scripts ne doit plus être relancé pour rien.
+            string removed = Path.Combine(root, "moteur-retire");
+            Directory.CreateDirectory(removed);
+            string isolatedExe = Path.Combine(removed, "Rempart.Service.exe");
+            bool elsewhere = Service.Core.ScriptSandbox.CanStart(isolatedExe);
+            File.WriteAllText(Path.ChangeExtension(isolatedExe, ".dll"), "essai");
+            bool without = Service.Core.ScriptSandbox.CanStart(isolatedExe);
+            File.WriteAllText(Path.Combine(removed, "Rempart.Core.dll"), "essai");
+            truth("Moteur retiré par un autre antivirus", elsewhere && !without && Service.Core.ScriptSandbox.CanStart(isolatedExe) &&
+                Service.Core.ScriptSandbox.CanStart(Environment.ProcessPath!), "bac à sable en attente, sans lancer un programme qui planterait");
+
             QuarantineTests(root, truth);
             DeniedTests(root, truth);
             ExclusionTests(root, truth);

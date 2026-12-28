@@ -367,6 +367,7 @@ public static class SnapshotRenderer
                 "Ce programme n'est pas signé : si vous ne le connaissez pas, analysez-le avec Rempart.", 0, "firewall")),
             ("notification-fichier-disparu.png", ServiceHealth.Notice(filesRemoved: true)),
             ("notification-service-arrete.png", ServiceHealth.Notice(filesRemoved: false)),
+            ("notification-fichier-retire.png", ServiceHealth.StillRunningNotice()),
             ("notification-parefeu-suspect.png", new DesktopNotice(NoticeKind.Suspect, "Programme suspect sur le réseau", "convertisseur.exe", null,
                 "Rempart n'a rien arrêté : vérifiez si vous connaissez ce programme.",
                 "Le gardien du réseau est encore en observation. Le détail est dans l'activité.", 0, "activity")),

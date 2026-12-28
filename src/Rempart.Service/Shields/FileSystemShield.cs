@@ -677,7 +677,7 @@ public sealed class FileSystemShield : ShieldBase
 
             if (!result.IsThreat && result.Incomplete && DateTime.UtcNow - item.FirstSeenUtc < InstallPatience)
             {
-                Log.LogInformation("Script relu plus tard (PC surchargé, bac à sable interrompu) : {Path}", path);
+                Log.LogInformation("Script relu plus tard (bac à sable interrompu ou indisponible) : {Path}", path);
                 item.NotBeforeUtc = DateTime.UtcNow.AddSeconds(20);
                 _pending.TryAdd(path, item);
                 return;

@@ -107,7 +107,7 @@ public partial class NotificationWindow : Window
         _remainingMs = notice.Kind switch
         {
             NoticeKind.Decision => notice.Choices.Count > 0 ? 45_000 : 20_000,
-            NoticeKind.Suspect => 12_000,
+            NoticeKind.Suspect => notice.Choices.Count > 0 ? 45_000 : 12_000,
             NoticeKind.Blocked => 10_000,
             _ => 7_000
         };

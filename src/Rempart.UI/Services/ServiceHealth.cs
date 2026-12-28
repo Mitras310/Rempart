@@ -1,7 +1,10 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.Win32;
+using Rempart.UI.Infrastructure;
 
 namespace Rempart.UI.Services;
 
@@ -30,9 +33,27 @@ internal static class ServiceHealth
     public static DesktopNotice Notice(bool filesRemoved) => filesRemoved
         ? new DesktopNotice(NoticeKind.Suspect, "Rempart ne protège plus ce PC", "Un de ses fichiers a disparu", null,
             "Redémarrez le PC, puis relancez l'installateur de Rempart et choisissez Réparer.",
-            "Un autre antivirus a pu le prendre pour un virus. Vos réglages et la quarantaine sont gardés.")
+            "Un autre antivirus a pu le prendre pour un virus. Vos réglages et la quarantaine sont gardés.") { Choices = Repair() }
         : new DesktopNotice(NoticeKind.Suspect, "Rempart ne protège plus ce PC", "Son service est arrêté", null,
             "Ouvrez Rempart, puis cliquez sur « Démarrer le service ».");
+
+    /// <summary>
+    /// Le fichier vient de disparaître, mais le service, déjà en mémoire, protège encore : c'est le moment de le dire. Le 27/12/2026,
+    /// il a tenu vingt minutes ainsi, jusqu'à l'extinction du PC, sans que l'utilisateur le sache.
+    /// </summary>
+    public static DesktopNotice StillRunningNotice() => new(NoticeKind.Suspect, "Un fichier de Rempart a disparu", "La protection s'arrêtera à l'extinction du PC", null,
+        "Redémarrez le PC, puis relancez l'installateur de Rempart et choisissez Réparer.",
+        "Un autre antivirus a pu le prendre pour un virus. Vos réglages et la quarantaine sont gardés.") { Choices = Repair() };
+
+    private static NoticeChoice[] Repair() => new[]
+    {
+        new NoticeChoice(Loc.T("Télécharger"), () =>
+        {
+            Process.Start(new ProcessStartInfo(DownloadPage) { UseShellExecute = true });
+            return Task.CompletedTask;
+        }),
+        new NoticeChoice(Loc.T("Fermer"), () => Task.CompletedTask)
+    };
 
     private static string? InstalledFolder()
     {
