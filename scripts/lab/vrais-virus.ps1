@@ -37,6 +37,7 @@ param(
     [string]$LabSim = '',
     [ValidateSet('Rempart', 'Defender')][string]$Mesurer = 'Rempart',
     [switch]$SansCerveaux,   # Rempart avec ses trois cerveaux éteints (comparaison « ce que les cerveaux apportent »)
+    [switch]$Auto,   # labo automatique : aucune question, le PC suit l'avancement (voir AUTO\auto-vm.ps1)
     [switch]$FauxInternet,   # des serveurs imaginaires répondent aux virus, à l'intérieur de la VM (gardien du réseau)
     [switch]$EssaiSurCePC   # développement seulement : essai du déroulement avec un lot de fichiers INOFFENSIFS « essai-inoffensif* »
 )
@@ -52,15 +53,17 @@ if (-not $isAdmin -and -not $EssaiSurCePC) {
     if ($Mesurer -ne 'Rempart') { $argList += @('-Mesurer', $Mesurer) }
     if ($SansCerveaux) { $argList += '-SansCerveaux' }
     if ($FauxInternet) { $argList += '-FauxInternet' }
+    if ($Auto) { $argList += '-Auto' }
     Start-Process powershell.exe -Verb RunAs -ArgumentList $argList
     exit 0
 }
 
 $Host.UI.RawUI.WindowTitle = 'Rempart - test sur de VRAIS virus (VM isolée)'
+function Wait-Close { if (-not $Auto) { Read-Host 'Entrée pour fermer' | Out-Null } }
 . (Join-Path $PSScriptRoot 'outils-labo.ps1')
 if (-not ('RempartLab.Proc' -as [type])) {
     Write-Host "outils-labo.ps1 n'a pas pu être chargé : il manque à côté de ce script." -ForegroundColor Red
-    Read-Host 'Entrée pour fermer'
+    Wait-Close
     exit 1
 }
 try { [RempartLab.Proc]::DisableQuickEdit(); [RempartLab.Proc]::KeepAwake($true) } catch { }
@@ -810,6 +813,7 @@ function Export-Results {
     Write-Line '  4. Reviens dans cette fenêtre : la copie démarre toute seule.' 'White'
     Write-Line ''
     Write-Line "J'attends le dossier partagé « $ShareName »…" 'Cyan'
+    if ($Auto) { Send-LabState 'SORTIE' 'test terminé : le PC peut ouvrir le dossier des résultats' }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Test-Path $ShareUnc)) {
         if ($sw.Elapsed.TotalMinutes -ge 60) {
@@ -877,7 +881,7 @@ function Export-Results {
 # ================================================================== Démarrage
 if (-not (Test-Path $LabSimExe)) {
     Write-Host "Banc d'essai introuvable : $LabSimExe. Lance d'abord SANS-PILOTE\1-installer-labo-sans-pilote.cmd (réseau encore branché)." -ForegroundColor Red
-    Read-Host 'Entrée pour fermer'
+    Wait-Close
     exit 1
 }
 
@@ -1085,9 +1089,10 @@ if ($blocking.Count) {
     Write-Line ''
     Write-Line 'LE TEST NE PEUT PAS DÉMARRER :' 'Red'
     foreach ($b in $blocking) { Write-Line "  - $b" 'Red' }
+    if ($Auto) { Send-LabState 'TRAVAIL' "contrôle : $($blocking -join ' ; ')" }
     Write-Line ''
     Write-Line 'Corrige ces points (mode d''emploi : C:\RempartLab\VRAIS-VIRUS\LISEZMOI.txt), puis relance 1-verifier-isolement.cmd.' 'Yellow'
-    Read-Host 'Entrée pour fermer'
+    Wait-Close
     exit 2
 }
 if ($FauxInternet -and $VerifSeule -and -not $EssaiSurCePC) {
@@ -1098,7 +1103,7 @@ if ($FauxInternet -and $VerifSeule -and -not $EssaiSurCePC) {
     Stop-FakeInternet
     if (-not $fake) {
         Write-Line 'Le faux Internet ne marche pas : ne lance pas le test, envoie une photo de cette fenêtre à Claude.' 'Red'
-        Read-Host 'Entrée pour fermer'
+        Wait-Close
         exit 2
     }
 }
@@ -1110,25 +1115,25 @@ if ($VerifSeule -and -not $EssaiSurCePC) {
     Write-Line "Relevé de ce que les virus laissent : $seen" $(if ($seen -like 'VU*') { 'Green' } else { 'Red' })
     if ($seen -notlike 'VU*') {
         Write-Line 'Ce relevé ne marche pas : ne lance pas le test, envoie une photo de cette fenêtre à Claude.' 'Red'
-        Read-Host 'Entrée pour fermer'
+        Wait-Close
         exit 2
     }
 }
 if ($VerifSeule) {
     Write-Line ''
     Write-Line 'Tout est prêt (vérification seulement : rien n''a été lancé).' 'Green'
-    Read-Host 'Entrée pour fermer'
+    Wait-Close
     exit 0
 }
 
 # Résultats déjà calculés, seule la sortie manque.
 if ($resuming -and $script:State.Phase -eq 'fini') {
     $null = Export-Results
-    Read-Host 'Entrée pour fermer'
+    Wait-Close
     exit 0
 }
 
-if (-not $resuming -and -not $EssaiSurCePC) {
+if (-not $resuming -and -not $EssaiSurCePC -and -not $Auto) {
     Write-Line ''
     Write-Line 'DERNIÈRE QUESTION AVANT DE COMMENCER (une fois commencé, plus de retour en arrière sans l''instantané) :' 'Yellow'
     Write-Line '  - tu as un instantané VirtualBox propre pour tout effacer après le test (ton instantané habituel) ;' 'Yellow'
@@ -1136,7 +1141,7 @@ if (-not $resuming -and -not $EssaiSurCePC) {
     $answer = Read-Host 'Tape OUI (en majuscules) si les deux sont faits'
     if ($answer -cne 'OUI') {
         Write-Line 'Test annulé : rien n''a été ouvert ni lancé.' 'Yellow'
-        Read-Host 'Entrée pour fermer'
+        Wait-Close
         exit 3
     }
 }
@@ -1159,7 +1164,7 @@ if (-not $resuming) {
     Write-Line $extractText
     if ($x.Code -ne 0 -or -not (Test-Path (Join-Path $StockDir 'manifeste.tsv'))) {
         Write-Line "Ouverture du lot impossible (code $($x.Code))." 'Red'
-        Read-Host 'Entrée pour fermer'
+        Wait-Close
         exit 4
     }
     Copy-Item (Join-Path $StockDir 'manifeste.tsv'), (Join-Path $StockDir 'resume.txt') $script:Out -Force
@@ -1217,7 +1222,7 @@ if ($FauxInternet -and -not $EssaiSurCePC) {
     if (-not (Start-FakeInternet (Join-Path $script:Out 'faux-internet.tsv'))) {
         Write-Line 'Le faux Internet ne marche pas : le test s''arrête ici, aucun virus n''a été lancé. Envoie une photo de cette fenêtre à Claude.' 'Red'
         Stop-FakeInternet
-        Read-Host 'Entrée pour fermer'
+        Wait-Close
         exit 5
     }
 }
@@ -1329,7 +1334,10 @@ if ($script:State.Phase -eq 'lancement') {
         $null = Invoke-LabSim @('restes-etat', (Join-Path (Get-LeftoverFolder) 'demarrages.txt')) 60
         $script:State.Restes = $true
     }
+    $done = 0
     foreach ($s in $todo) {
+        $done++
+        if ($Auto) { Send-LabState 'TEST' "lancement $done sur $($todo.Count)" }
         # Garde-fou : si quelqu'un rebranche le réseau ou un dossier partagé pendant le test, on attend.
         if (-not $EssaiSurCePC) {
             $iso = @(Get-IsolationProblems)
@@ -1537,4 +1545,4 @@ if ($EssaiSurCePC) {
     exit 0
 }
 $null = Export-Results
-Read-Host 'Entrée pour fermer'
+Wait-Close

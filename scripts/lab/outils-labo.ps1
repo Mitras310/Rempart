@@ -373,3 +373,22 @@ function Get-DefenderEvents([datetime]$From, [datetime]$To) {
     }
     return @($found | Sort-Object Time)
 }
+
+# ------------------------------------------------------------------ Labo automatique : dire au PC où en est la VM, et lire sa réponse
+# Passe par les « propriétés » de VirtualBox : ni réseau, ni dossier partagé. Sans effet hors d'une VM VirtualBox.
+$VBoxControl = @("$env:SystemRoot\System32\VBoxControl.exe", "$env:ProgramFiles\Oracle\VirtualBox Guest Additions\VBoxControl.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+
+function Send-LabState([string]$Step, [string]$Text) {
+    Write-Host ('[{0:HH:mm:ss}] {1}' -f (Get-Date), $Text) -ForegroundColor Cyan
+    if (-not $VBoxControl) { return }
+    $flat = $Text -replace '[\x00-\x1f"|]', ' '
+    if ($flat.Length -gt 300) { $flat = $flat.Substring(0, 300) }
+    try { & $VBoxControl --nologo guestproperty set '/RempartLab/Etat' ('{0}|{1}|{2}' -f [DateTime]::UtcNow.Ticks, $Step, $flat) | Out-Null } catch { }
+}
+
+function Get-LabOrder {
+    if (-not $VBoxControl) { return '' }
+    try { if ("$(@(& $VBoxControl --nologo guestproperty get '/RempartLab/Ordre') -join ' ')" -match 'Value: ([A-Z-]+)') { return $Matches[1] } } catch { }
+    return ''
+}

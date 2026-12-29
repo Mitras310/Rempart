@@ -1,0 +1,194 @@
+﻿<#
+  Rempart - partie du labo automatique qui tourne DANS LA VM. Lancée par le PC (scripts\lab\labo-auto.ps1), jamais à la main.
+
+  Elle dit où elle en est par VirtualBox (Send-LabState), sans réseau ni dossier partagé, et attend que le PC fasse ce qu'elle ne
+  peut pas faire : accepter la demande de Windows, isoler la VM, couper Defender par sa fenêtre, ouvrir le dossier de sortie.
+  Elle ne s'inscrit nulle part dans Windows : si la VM redémarre ou se fige, c'est le PC qui la relance (-Reprise).
+
+  -Mode ESSAI : répétition, aucun téléchargement, seulement des programmes de Windows inoffensifs.
+  -Mode VIRUS : les échantillons récents de MalwareBazaar, comme 0-telecharger-echantillons.cmd.
+#>
+param(
+    [ValidateSet('ESSAI', 'VIRUS')][string]$Mode = 'ESSAI',
+    [switch]$Suite,     # déjà en administrateur, depuis la copie locale du labo
+    [switch]$Reprise    # après un redémarrage de la VM : le test seulement, là où il en était
+)
+
+$ErrorActionPreference = 'Stop'
+$Lab = 'C:\RempartLab'
+$Racine = Split-Path -Parent $PSScriptRoot
+. (Join-Path $Racine 'outils-labo.ps1')
+$Host.UI.RawUI.WindowTitle = "Rempart - labo automatique ($Mode)"
+try { [RempartLab.Proc]::DisableQuickEdit(); [RempartLab.Proc]::KeepAwake($true) } catch { }
+
+function Stop-Auto([string]$Message) {
+    Write-Host $Message -ForegroundColor Red
+    Send-LabState 'ECHEC' $Message
+    exit 1
+}
+trap { Stop-Auto "$($_.Exception.Message) (ligne $($_.InvocationInfo.ScriptLineNumber))" }
+
+$machine = ''
+try { $cs = Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 30; $machine = "$($cs.Manufacturer) $($cs.Model)" } catch { }
+if ($machine -notmatch 'innotek|VirtualBox') { Write-Host 'Ce script ne tourne que dans la VM.' -ForegroundColor Red; exit 9 }
+
+# Un script du labo, dans cette même fenêtre. Pendant qu'il tourne, la fenêtre « Maintenance de Rempart » est signalée au PC.
+function Invoke-LabScript([string]$File, [string[]]$Options, [string]$What, [int]$Minutes) {
+    $p = Start-Process powershell.exe -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $File) + $Options) -NoNewWindow -PassThru
+    $null = $p.Handle
+    $limit = (Get-Date).AddMinutes($Minutes)
+    $asked = $false
+    while (-not $p.WaitForExit(2000)) {
+        $ask = @(Get-CimInstance Win32_Process -Filter "Name='Rempart.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*--maintenance*' })
+        $open = [bool]@($ask | Where-Object { (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).MainWindowHandle -ne 0 })
+        if ($open -and -not $asked) { Send-LabState 'MAINTENANCE' 'Rempart demande la permission de s''arrêter pour se mettre à jour'; $asked = $true }
+        elseif (-not $open -and $asked) { Send-LabState 'TRAVAIL' "$What : accord donné, ça continue"; $asked = $false }
+        if ((Get-Date) -gt $limit) { try { $p.Kill() } catch { }; return -1 }
+    }
+    return $p.ExitCode
+}
+
+# Le test : relancé là où il en était s'il se ferme ou se fige (vrais-virus.ps1 reprend tout seul une série inachevée).
+function Start-LabTest {
+    $options = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$Lab\vrais-virus.ps1", '-FauxInternet', '-Auto')
+    if ($Mode -eq 'ESSAI') { $options += @('-Archive', "$Lab\essai-inoffensif.zip", '-Duree', '8', '-AttenteArrivee', '10') }
+    for ($try = 1; $try -le 4; $try++) {
+        if ($try -gt 1) { Send-LabState 'TEST' "le test s'était arrêté : relancé là où il en était (essai $try)" }
+        $p = Start-Process powershell.exe -ArgumentList $options -PassThru
+        $null = $p.Handle
+        $last = Get-Date
+        while (-not $p.WaitForExit(5000)) {
+            $file = Get-ChildItem "$Lab\resultats\vrais-virus-*" -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($file -and $file.LastWriteTime -gt $last) { $last = $file.LastWriteTime }
+            if (((Get-Date) - $last).TotalMinutes -ge 12) {
+                Send-LabState 'TEST' 'plus rien depuis 12 minutes : je ferme le test et je le reprends'
+                try { $p.Kill() } catch { }
+                break
+            }
+        }
+        $done = Get-ChildItem "$Lab\resultats\vrais-virus-*\etat.json" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($done) {
+            try { if ((Get-Content $done.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).Exporte) { return } } catch { }
+        }
+        elseif ($p.HasExited -and $p.ExitCode -in 2, 3, 4, 5) { Stop-Auto "le test refuse de démarrer (code $($p.ExitCode))" }
+        Start-Sleep -Seconds 5
+    }
+    Stop-Auto 'le test s''est arrêté quatre fois'
+}
+
+# Où est l'interrupteur « Protection en temps réel » dans la page de Defender ? Lecture seule : c'est le PC qui clique dessus.
+function Find-DefenderSwitch {
+    try {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+        $ae = [Windows.Automation.AutomationElement]
+        $toggles = New-Object Windows.Automation.PropertyCondition($ae::IsTogglePatternAvailableProperty, $true)
+        $windows = $ae::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)
+        foreach ($w in @($windows | Where-Object { $_.Current.Name -match 'curit|Security' })) {
+            foreach ($t in $w.FindAll('Descendants', $toggles)) {
+                if ($t.Current.Name -notmatch 'temps r|real-time') { continue }
+                $r = $t.Current.BoundingRectangle
+                if ($r.Width -gt 0) { return ('{0},{1}' -f [int]($r.X + [Math]::Min(20, $r.Width / 2)), [int]($r.Y + $r.Height / 2)) }
+            }
+        }
+    }
+    catch { }
+    return ''
+}
+
+# ------------------------------------------------------------------ 1. Sans droits particuliers : copie du labo, puis demande à Windows
+if (-not $Suite) {
+    if (-not $Reprise) {
+        Send-LabState 'TRAVAIL' 'labo trouvé, copie en cours'
+        robocopy $Racine $Lab /MIR /XD resultats vv-lot vv-stock /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { Stop-Auto "copie du labo impossible (robocopy $LASTEXITCODE)" }
+    }
+    $options = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$Lab\AUTO\auto-vm.ps1", '-Mode', $Mode, '-Suite')
+    if ($Reprise) { $options += '-Reprise' }
+    for ($try = 1; $try -le 3; $try++) {
+        Send-LabState 'AUTORISATION' 'Windows demande l''autorisation'
+        try { Start-Process powershell.exe -Verb RunAs -ArgumentList $options; exit 0 } catch { Start-Sleep -Seconds 2 }   # refusée ou expirée : on redemande
+    }
+    Stop-Auto 'Windows n''a pas donné son autorisation'
+}
+
+if ($Reprise) {
+    Send-LabState 'TEST' 'reprise du test là où il en était'
+    Start-LabTest
+    exit 0
+}
+
+# ------------------------------------------------------------------ 2. Installation du dernier Rempart
+Send-LabState 'TRAVAIL' "autorisation donnée ; installation du Rempart du $("$(Get-Content (Join-Path $Lab 'paquet.txt') -TotalCount 1)".Trim())"
+$code = -1
+for ($try = 1; $try -le 2 -and $code -ne 0; $try++) {
+    if ($try -gt 1) { Send-LabState 'TRAVAIL' "installation à refaire (code $code)" }
+    $code = Invoke-LabScript "$Lab\SANS-PILOTE\setup-lab-sans-pilote.ps1" @('-Copie', '-Auto') 'Installation' 12
+}
+if ($code -ne 0) { Stop-Auto "l'installation de Rempart n'a pas marché (code $code)" }
+Send-LabState 'TRAVAIL' "Rempart $((Get-Item "$env:ProgramFiles\Rempart\Rempart.Service.exe").VersionInfo.ProductVersion) installé et contrôlé"
+
+# ------------------------------------------------------------------ 3. Le lot
+$hasKey = Test-Path (Join-Path $env:LOCALAPPDATA 'RempartLab\abusech-key.bin')
+if ($Mode -eq 'VIRUS') {
+    if (-not $hasKey) { Send-LabState 'CLE' 'ta clé MalwareBazaar n''est pas dans l''instantané : colle-la dans la fenêtre de la VM' }
+    else { Send-LabState 'TRAVAIL' 'préparation du lot (échantillons rangés masqués, rien n''est ouvert)' }
+    $lot = "$Lab\vv-lot\lot.tsv"
+    $count = 0
+    for ($try = 1; $try -le 3 -and $count -lt 40; $try++) {
+        if ($try -gt 1) { Send-LabState 'TRAVAIL' "seulement $count échantillons : nouvel essai ($try)"; Start-Sleep -Seconds 45 }
+        & "$Lab\LabSim\Rempart.LabSim.exe" vv-telecharger "$Lab\vv-lot" --exclure "$Lab\VRAIS-VIRUS\deja-testes.txt" | Out-Host
+        $count = if (Test-Path $lot) { @(Import-Csv $lot -Delimiter "`t" -Encoding UTF8).Count } else { 0 }
+    }
+    if ($count -lt 10) { Stop-Auto "le lot n'a pas pu être préparé ($count échantillons)" }
+    Send-LabState 'TRAVAIL' "$count échantillons prêts"
+}
+else {
+    $tmp = "$Lab\essai-inoffensif"
+    New-Item -ItemType Directory -Force $tmp | Out-Null
+    foreach ($name in 'hostname.exe', 'where.exe', 'whoami.exe') { Copy-Item "$env:SystemRoot\System32\$name" $tmp -Force }
+    Set-Content "$tmp\bonjour.bat" '@echo repetition sans virus' -Encoding ASCII
+    if (Test-Path "$tmp.zip") { Remove-Item "$tmp.zip" -Force }
+    Compress-Archive -Path "$tmp\*" -DestinationPath "$tmp.zip"
+    Send-LabState 'TRAVAIL' "lot inoffensif prêt ; clé MalwareBazaar gardée dans l'instantané : $(if ($hasKey) { 'oui' } else { 'non' })"
+}
+
+# Message du pare-feu de Windows sur Rempart.LabSim : la réponse « Annuler » est enregistrée d'avance (il reste bloqué, rien n'est ouvert).
+$rule = 'Rempart labo (bloque)'
+if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName $rule -Direction Inbound -Program "$Lab\LabSim\Rempart.LabSim.exe" -Action Block -Profile Any | Out-Null
+}
+
+# ------------------------------------------------------------------ 4. Le PC isole la VM
+Set-Location 'C:\'
+Send-LabState 'PRET-A-ISOLER' 'prêt : le PC peut isoler la VM'
+$limit = (Get-Date).AddMinutes(10)
+while ((Get-LabOrder) -ne 'ISOLE') {
+    if ((Get-Date) -gt $limit) { Stop-Auto 'le PC n''a pas isolé la VM' }
+    Start-Sleep -Seconds 2
+}
+
+# ------------------------------------------------------------------ 5. Defender : sa fenêtre est ouverte ici, le PC y clique comme une personne
+$limit = (Get-Date).AddMinutes(5)
+while ((Get-DefenderState).RealTime) {
+    if ((Get-Date) -gt $limit) { Stop-Auto 'la protection en temps réel de Defender est restée allumée' }
+    Start-Process 'windowsdefender://threatsettings'
+    $where = ''
+    for ($i = 0; $i -lt 10 -and -not $where; $i++) { Start-Sleep -Seconds 2; $where = Find-DefenderSwitch }
+    Send-LabState 'DEFENDER-OUVERT' "page de Defender ouverte, interrupteur en ($where)"
+    for ($i = 0; $i -lt 25 -and (Get-DefenderState).RealTime; $i++) { Start-Sleep -Seconds 1 }
+}
+Send-LabState 'DEFENDER-COUPE' 'Defender coupé dans la VM'
+Get-Process SecHealthUI -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+# ------------------------------------------------------------------ 6. Dernier contrôle (isolement, Rempart, faux Internet), puis le test
+$options = @('-FauxInternet', '-VerifSeule', '-Auto')
+if ($Mode -eq 'ESSAI') { $options += @('-Archive', "$Lab\essai-inoffensif.zip") }
+$code = -1
+for ($try = 1; $try -le 3 -and $code -ne 0; $try++) {
+    if ($try -gt 1) { Send-LabState 'TRAVAIL' "contrôle à refaire (code $code), essai $try"; Start-Sleep -Seconds 20 }
+    $code = Invoke-LabScript "$Lab\vrais-virus.ps1" $options 'Contrôle' 8
+}
+if ($code -ne 0) { Stop-Auto "la VM n'est pas prête pour le test (code $code)" }
+Send-LabState 'TEST' 'tout est prêt, le test commence'
+Start-LabTest
+Send-LabState 'FINI' 'résultats copiés'

@@ -290,7 +290,7 @@ public static class ScriptBrain
     /// <summary>
     /// Le seul « code fabriqué » du script est-il le programme d'une tâche planifiée, écrit en toutes lettres ? (fausse alerte du 29/12 :
     /// tout script qui planifiait une tâche était mis en quarantaine.) Un seul autre signe - fenêtre cachée, téléchargement, chargement en
-    /// mémoire, contenu encodé, texte camouflé, script qui se recopie chez l'utilisateur - et rien ne change : il reste jugé comme avant.
+    /// mémoire, contenu encodé, texte camouflé, programme rangé dans Temp ou AppData - et rien ne change : il reste jugé comme avant.
     /// </summary>
     private static bool PlainTaskAction(string raw, string revealed, ScriptCapability all, UnfoldResult unfold)
     {
@@ -305,12 +305,20 @@ public static class ScriptBrain
         try
         {
             string text = raw + "\n" + revealed;
-            return TaskProgram.IsMatch(text) && !CapabilitiesOf(TaskProgram.Replace(text, "-programme")).HasFlag(ScriptCapability.DynamicCode);
+            // Une tâche qui lance ce qui se trouve dans Temp, Public ou AppData reste jugée comme avant.
+            return TaskProgram.IsMatch(text) && !TaskProgram.Matches(text).Any(m => TargetsUserFolder(TaskLine(text, m.Index))) &&
+                   !CapabilitiesOf(TaskProgram.Replace(text, "-programme")).HasFlag(ScriptCapability.DynamicCode);
         }
         catch (RegexMatchTimeoutException)
         {
             return false;
         }
+    }
+
+    private static string TaskLine(string text, int from)
+    {
+        int end = text.IndexOf('\n', from);
+        return text[from..Math.Min(end < 0 ? text.Length : end, from + 1000)];
     }
 
     /// <summary>Repères du faux PC du bac à sable : les retrouver dans ce que le script envoie, c'est le voir décrire le PC.</summary>

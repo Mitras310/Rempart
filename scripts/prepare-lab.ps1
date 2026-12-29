@@ -278,9 +278,26 @@ powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -ArgumentLi
 # Les scripts contiennent des accents : UTF-8 AVEC BOM, sinon Windows PowerShell 5.1 les lit mal.
 $bom = New-Object System.Text.UTF8Encoding($true)
 foreach ($name in 'lancer-atomic.ps1', 'atomic-etape.ps1', 'garde-atomic.ps1', 'tout-tester.ps1', 'outils-labo.ps1', 'vrais-virus.ps1') {
-    $text = [IO.File]::ReadAllText((Join-Path $root "scripts\lab\$name"), [Text.Encoding]::UTF8)
+    $file = Join-Path $root "scripts\lab\$name"
+    if ($name -eq 'atomic-etape.ps1' -and -not (Test-Path $file)) {
+        Write-Host "   $name absent (mis en quarantaine sur ce PC) : les tests Atomic ne marcheront pas, les autres oui." -ForegroundColor Yellow
+        continue
+    }
+    $text = [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8)
     [IO.File]::WriteAllText((Join-Path $Out $name), $text, $bom)
 }
+
+# Labo automatique : la partie qui tourne dans la VM, lancee par scripts\lab\labo-auto.ps1 (sur le PC).
+$autoVm = Join-Path $root 'scripts\lab\auto-vm.ps1'
+if (Test-Path $autoVm) {
+    New-Item -ItemType Directory -Force "$Out\AUTO" | Out-Null
+    [IO.File]::WriteAllText("$Out\AUTO\auto-vm.ps1", [IO.File]::ReadAllText($autoVm, [Text.Encoding]::UTF8), $bom)
+    foreach ($m in 'ESSAI', 'VIRUS') {
+        "@echo off`r`nrem Rempart - labo automatique (VM de test uniquement), lance par le PC.`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0auto-vm.ps1`" -Mode $m %*" |
+            Set-Content -Path "$Out\AUTO\$m.cmd" -Encoding ASCII
+    }
+}
+else { Write-Host '   auto-vm.ps1 absent : paquet sans labo automatique.' -ForegroundColor Yellow }
 Copy-Item (Join-Path $root 'scripts\lab\atomic-berceaux.txt') (Join-Path $Out 'atomic-berceaux.txt') -Force
 
 @'
@@ -362,7 +379,7 @@ New-Item -ItemType Directory -Force "$Out\SANS-PILOTE" | Out-Null
 #   2. arrete Rempart (maintenance) et retire le pilote noyau de test s'il y est (les utilisateurs ne l'auront pas) ;
 #   3. installe Rempart et verifie que c'est bien la version du paquet ;
 #   4. verifie en quelques secondes que les programmes tres brefs sont bien vus sans pilote.
-param([switch]$Copie)   # -Copie : labo deja copie dans C:\RempartLab (relance en administrateur)
+param([switch]$Copie, [switch]$Auto)   # -Copie : labo deja copie dans C:\RempartLab (relance en administrateur) ; -Auto : aucune question
 $ErrorActionPreference = 'Stop'
 $dst = 'C:\RempartLab'
 $self = Join-Path $dst 'SANS-PILOTE\setup-lab-sans-pilote.ps1'
@@ -416,7 +433,7 @@ if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Securit
 function Stop-Setup([string]$Message) {
     Write-Host ""
     Write-Host $Message -ForegroundColor Red
-    Read-Host "Appuyez sur Entree pour fermer" | Out-Null
+    if (-not $Auto) { Read-Host "Appuyez sur Entree pour fermer" | Out-Null }
     exit 1
 }
 
@@ -481,7 +498,8 @@ else {
 }
 
 Write-Host "==> Installation de Rempart" -ForegroundColor Cyan
-& powershell -NoProfile -ExecutionPolicy Bypass -File "$dst\Rempart\install.ps1"
+$options = if ($Auto) { @('-NoPrompt') } else { @() }
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$dst\Rempart\install.ps1" @options
 $installCode = $LASTEXITCODE
 
 # C'est bien la version du paquet qui est installee ? (sinon le controle mesurerait l'ancienne, ou la lancerait comme service)
@@ -527,6 +545,7 @@ if ($ok) {
 else {
     Write-Host "Controle en ECHEC (code $($cp.ExitCode)) : envoyez $out a Claude AVANT de lancer la serie." -ForegroundColor Red
 }
+if ($Auto) { exit $(if ($ok) { 0 } else { 3 }) }
 Read-Host "Appuyez sur Entree pour fermer" | Out-Null
 '@ | Set-Content -Path "$Out\SANS-PILOTE\setup-lab-sans-pilote.ps1" -Encoding ASCII
 
