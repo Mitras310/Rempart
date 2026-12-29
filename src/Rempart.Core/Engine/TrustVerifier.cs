@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using System.Formats.Asn1;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32.SafeHandles;
 using Rempart.Core.Models;
 using Rempart.Core.Native;
@@ -22,6 +25,12 @@ public sealed record TrustInfo(TrustLevel Level, string? Signer, string? Detail)
     /// garde le sien des mois ; un voleur en fabrique un par virus, la veille (labo du 26/12). Null : délivré par une autorité, ou pas signé.
     /// </summary>
     public DateTime? SelfMade { get; init; }
+
+    /// <summary>
+    /// Le certificat prétend s'être délivré lui-même, mais sa propre signature est fausse : la clé qu'il montre ne l'a jamais signé. Aucun
+    /// outil honnête ne produit cela. Un même atelier l'a fait pour six virus en dix jours, au nom de sociétés inventées (labo des 23 au 29/12).
+    /// </summary>
+    public bool FalseCertificate { get; init; }
 
     /// <summary>
     /// Vraie signature d'un grand éditeur, posée sur un contenu qu'il n'a pas signé : recopiée d'un autre fichier pour faire honnête (labo
@@ -190,17 +199,63 @@ public sealed class TrustVerifier
         result == TRUST_E_BAD_DIGEST && signer is { Length: > 0 } &&
         (signer.StartsWith("Microsoft ", StringComparison.OrdinalIgnoreCase) || BigNames.Any(n => signer.StartsWith(n, StringComparison.OrdinalIgnoreCase)));
 
+    /// <summary>
+    /// Certificat délivré par lui-même (même nom des deux côtés) dont la signature n'a pas été faite par sa propre clé. Vérifié par le calcul,
+    /// et non d'après le code de Windows, qui refuse aussi de vieux certificats honnêtes. Dans le doute (calcul inconnu, illisible) : non.
+    /// </summary>
+    public static bool ContradictsItself(byte[] certificate)
+    {
+        try
+        {
+            using var own = X509CertificateLoader.LoadCertificate(certificate);
+            if (!own.SubjectName.RawData.AsSpan().SequenceEqual(own.IssuerName.RawData))
+            {
+                return false;
+            }
+
+            var whole = new AsnReader(certificate, AsnEncodingRules.DER).ReadSequence();
+            byte[] body = whole.ReadEncodedValue().ToArray();
+            string method = whole.ReadSequence().ReadObjectIdentifier();
+            byte[] signature = whole.ReadBitString(out _);
+            HashAlgorithmName hash = method switch
+            {
+                "1.2.840.113549.1.1.5" or "1.2.840.10045.4.1" => HashAlgorithmName.SHA1,
+                "1.2.840.113549.1.1.11" or "1.2.840.10045.4.3.2" => HashAlgorithmName.SHA256,
+                "1.2.840.113549.1.1.12" or "1.2.840.10045.4.3.3" => HashAlgorithmName.SHA384,
+                "1.2.840.113549.1.1.13" or "1.2.840.10045.4.3.4" => HashAlgorithmName.SHA512,
+                _ => default
+            };
+            if (hash.Name is null)
+            {
+                return false;
+            }
+
+            if (method.StartsWith("1.2.840.113549.1.1.", StringComparison.Ordinal))
+            {
+                using var rsa = own.GetRSAPublicKey();
+                return rsa is not null && !rsa.VerifyData(body, signature, hash, RSASignaturePadding.Pkcs1);
+            }
+
+            using var curve = own.GetECDsaPublicKey();
+            return curve is not null && !curve.VerifyData(body, signature, hash, DSASignatureFormat.Rfc3279DerSequence);
+        }
+        catch (Exception ex) when (ex is CryptographicException or AsnContentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Code de Windows : le contenu ne correspond pas à la signature.</summary>
     public const int BadDigest = TRUST_E_BAD_DIGEST;
 
     /// <summary>Résultat brut de Windows, et ce que Rempart lit lui-même dans la chaîne de certificats.</summary>
-    private readonly record struct Checked(int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing, bool AddedRoot, DateTime? SelfMade = null);
+    private readonly record struct Checked(int Result, string? Signer, bool MicrosoftRoot, int Chain, CertificateStanding Standing, bool AddedRoot, DateTime? SelfMade = null, bool False = false);
 
     private const string LocalAuthority = "Autorité ajoutée sur ce PC, inconnue de Windows";
 
     private TrustInfo VerifyUncached(string path)
     {
-        var (result, signer, isMsRoot, chain, standing, added, selfMade) = VerifyEmbedded(path);
+        var (result, signer, isMsRoot, chain, standing, added, selfMade, isFalse) = VerifyEmbedded(path);
         if (result == 0)
         {
             TrustLevel level = Classify(signer, isMsRoot);
@@ -231,7 +286,7 @@ public sealed class TrustVerifier
 
         if (result is TRUST_E_NOSIGNATURE or TRUST_E_SUBJECT_FORM_UNKNOWN or TRUST_E_PROVIDER_UNKNOWN)
         {
-            var (catResult, catSigner, catMsRoot, _, _, catAdded, _) = VerifyCatalog(path);
+            var (catResult, catSigner, catMsRoot, _, _, catAdded, _, _) = VerifyCatalog(path);
             if (catResult == 0)
             {
                 if (catAdded)
@@ -243,6 +298,11 @@ public sealed class TrustVerifier
             }
 
             return new TrustInfo(TrustLevel.Unsigned, null, "Aucune signature numérique");
+        }
+
+        if (isFalse)
+        {
+            return new TrustInfo(TrustLevel.UntrustedSignature, signer, "Certificat faux : sa propre signature ne correspond pas") { FalseCertificate = true };
         }
 
         return result switch
@@ -455,7 +515,7 @@ public sealed class TrustVerifier
         IntPtr noUi = new(-1);
         int result = WinVerifyTrust(noUi, ref action, ref data);
         string? signer = null;
-        bool microsoftRoot = false, added = false;
+        bool microsoftRoot = false, added = false, isFalse = false;
         DateTime? selfMade = null;
         int chain = 0;
         var standing = CertificateStanding.Good;
@@ -463,11 +523,12 @@ public sealed class TrustVerifier
         {
             if (data.hWVTStateData != IntPtr.Zero)
             {
-                (signer, microsoftRoot, chain, byte[]? root) = ReadSigner(data.hWVTStateData);
+                (signer, microsoftRoot, chain, byte[]? root, byte[]? leaf) = ReadSigner(data.hWVTStateData);
+                isFalse = result != 0 && leaf is not null && ContradictsItself(leaf);
                 added = result == 0 && !microsoftRoot && root is not null && SystemRoots.IsAddedHere(root);
                 if (result == CERT_E_UNTRUSTEDROOT && chain == 1 && root is not null)
                 {
-                    using var own = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificate(root);
+                    using var own = X509CertificateLoader.LoadCertificate(root);
                     selfMade = own.SubjectName.RawData.AsSpan().SequenceEqual(own.IssuerName.RawData) ? own.NotBefore.ToUniversalTime() : null;
                 }
 
@@ -493,7 +554,7 @@ public sealed class TrustVerifier
             WinVerifyTrust(noUi, ref action, ref data);
         }
 
-        return new Checked(result, signer, microsoftRoot, chain, standing, added, selfMade);
+        return new Checked(result, signer, microsoftRoot, chain, standing, added, selfMade, isFalse);
     }
 
     /// <summary>Cherche le certificat du signataire dans le carnet des certificats retirés ou détournés.</summary>
@@ -536,18 +597,18 @@ public sealed class TrustVerifier
         return der;
     }
 
-    private static (string? Signer, bool MicrosoftRoot, int Chain, byte[]? Root) ReadSigner(IntPtr stateData)
+    private static (string? Signer, bool MicrosoftRoot, int Chain, byte[]? Root, byte[]? Leaf) ReadSigner(IntPtr stateData)
     {
         IntPtr provData = WTHelperProvDataFromStateData(stateData);
         if (provData == IntPtr.Zero)
         {
-            return (null, false, 0, null);
+            return (null, false, 0, null, null);
         }
 
         IntPtr signer = WTHelperGetProvSignerFromChain(provData, 0, false, 0);
         if (signer == IntPtr.Zero)
         {
-            return (null, false, 0, null);
+            return (null, false, 0, null, null);
         }
 
         // CRYPT_PROVIDER_SGNR : cbStruct(4) + FILETIME(8) -> csCertChain à l'offset 12
@@ -563,6 +624,6 @@ public sealed class TrustVerifier
             msRoot = rootBytes is not null && SystemRoots.IsMicrosoft(rootBytes);
         }
 
-        return (leafName, msRoot, chainCount, rootBytes);
+        return (leafName, msRoot, chainCount, rootBytes, leaf == IntPtr.Zero ? null : Encoded(leaf));
     }
 }

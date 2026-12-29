@@ -627,6 +627,11 @@ public sealed class ScanEngine
                 findings.Add(new ThreatFinding("TRUST.FORGED", "Rempart:Trojan/ForgedSignature", ThreatCategory.Trojan, 70,
                     $"Signature fabriquée : le certificat porte le nom « {trust.Signer} », mais aucune autorité reconnue ne l'a délivré."));
             }
+            else if (trust is { FalseCertificate: true })
+            {
+                findings.Add(new ThreatFinding("TRUST.FALSE", "Rempart:Trojan/FalseCertificate", ThreatCategory.Trojan, 70,
+                    $"Faux certificat au nom de « {trust.Signer} » : il prétend s'être signé lui-même, mais sa propre signature est fausse."));
+            }
             else if (trust is { Stolen: true })
             {
                 // Compté avant le contexte : venu d'Internet, il est signalé, et mis en pause s'il est lancé. Jamais retiré sur ce seul motif.
@@ -768,6 +773,24 @@ public sealed class ScanEngine
                 GoProgram.Examine(yaraBuffer.AsSpan(0, yaraFilled)) is { } made && findings.All(f => f.Name != made.Name))
             {
                 findings.Add(made);
+            }
+
+            // Fiche d'un autre programme collée dedans, ou fonctions cherchées en cachette.
+            if (pe is not null && yaraBuffer is not null && yaraFilled > 0 && !KnownPrograms.IsOfficial(result.Sha256) && YaraCanChangeVerdict(trust, location, options))
+            {
+                byte[]? Whole()
+                {
+                    var all = new byte[fs.Length];
+                    fs.Position = 0;
+                    fs.ReadExactly(all);
+                    return all;
+                }
+
+                AddIfAny(findings, GoProgram.Borrowed(pe, yaraBuffer.AsSpan(0, yaraFilled), length, Whole));
+                if (yaraFilled == length)
+                {
+                    AddIfAny(findings, HiddenImports.Examine(pe, yaraBuffer.AsSpan(0, yaraFilled)));
+                }
             }
 
             // Copie compilée par Windows d'un programme signé (dossier NativeImages) : elle n'est jamais signée, mais elle contient les
@@ -1215,6 +1238,14 @@ public sealed class ScanEngine
         return name.Contains('.') ? name : name + ".exe";
     }
 
+    private static void AddIfAny(List<ThreatFinding> findings, ThreatFinding? finding)
+    {
+        if (finding is not null)
+        {
+            findings.Add(finding);
+        }
+    }
+
     /// <summary>
     /// Le fichier de test EICAR est un petit fichier autonome (68 octets, 128 au plus). Un programme ou un gros document qui
     /// contient cette phrase (bibliothèque antivirus, PowerShell de Microsoft…) la cite : ce n'est pas le fichier de test.
@@ -1319,6 +1350,12 @@ public sealed class ScanEngine
                 if (!executed && LibraryIdentity.Examine(pe, virtualName) is { } imposter)
                 {
                     findings.Add(imposter);
+                }
+
+                if (!executed && !official)
+                {
+                    AddIfAny(findings, GoProgram.Borrowed(pe, data, data.Length));
+                    AddIfAny(findings, HiddenImports.Examine(pe, data));
                 }
             }
 

@@ -54,6 +54,12 @@ public static class GoProgram
         ("c-s{~}to/banana{~}phone", "Banana{~}Phone", Use.Evasion), ("f1z{~}m0/ache{~}ron", "ache{~}ron", Use.Evasion), ("ne0{~}nd0g/go-shell{~}code", "go-shell{~}code", Use.Evasion),
     }.Select(p => (Clear(p.Item1), Clear(p.Item2), p.Item3)).ToArray();
 
+    /// <summary>Projets sans adresse publique : le nom entier que l'attaquant a donné au sien.</summary>
+    private static readonly Dictionary<string, (string Name, Use Use)> Private = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [Clear("hco{~}ns/agent")] = (Clear("Hco{~}ns"), Use.Implant), // agent de prise de contrôle vu dans le labo du 29/12
+    };
+
     private static readonly Dictionary<string, (string Name, Use Use)> Index =
         Projects.ToDictionary(p => "github.com/" + p.Project, p => (p.Name, p.Use), StringComparer.OrdinalIgnoreCase);
 
@@ -132,9 +138,90 @@ public static class GoProgram
 
     public static ThreatFinding? Examine(ReadOnlySpan<byte> file) => Judge(Read(file));
 
+    // ------------------------------------------------------------------ Fiche empruntée
+
+    public const string BorrowedRule = "GO.BORROWED";
+
+    /// <summary>Le plus petit vrai programme Go relevé (un jeu de 2,7 Mo) a un peu plus d'un million d'octets de code.</summary>
+    private const long SmallestGo = 900 * 1024;
+
+    private const int MostBytes = 64 * 1024 * 1024;
+
+    /// <summary>Parties que seul le compilateur C++ de Microsoft écrit : jamais Go.</summary>
+    private static readonly string[] MicrosoftOnly = { ".gxfg", "_RDATA", ".fptable", ".00cfg", ".retplne", ".voltbl" };
+
+    private static readonly byte[] DosPhrase = Encoding.ASCII.GetBytes("This program cannot be run in DOS mode");
+
+    /// <summary>
+    /// Fiche de fabrication d'un programme Go collée dans un programme qui n'en est pas un : un morceau d'un vrai logiciel, ajouté pour que
+    /// les antivirus le prennent pour lui (labo du 29/12 : 34 Mo d'un outil connu, collés dans un petit programme en C++). Deux preuves
+    /// possibles : la table que tout programme Go contient est absente, ou le programme est l'œuvre d'un autre compilateur et trop petit.
+    /// Un programme qui en contient un autre, entier (installateur), n'est pas concerné.
+    /// </summary>
+    /// <param name="start">Début du fichier, déjà lu.</param>
+    /// <param name="whole">Lit le fichier entier, demandé seulement si sa forme est suspecte ; null : <paramref name="start"/> est tout le fichier.</param>
+    public static ThreatFinding? Borrowed(PeInfo pe, ReadOnlySpan<byte> start, long length, Func<byte[]?>? whole = null)
+    {
+        if (pe.IsDotNet || pe.IsNativeDriver)
+        {
+            return null;
+        }
+
+        bool foreign = pe.Sections.Any(s => MicrosoftOnly.Contains(s.Name.Trim(), StringComparer.Ordinal)) &&
+                       pe.Sections.Where(s => s.IsExecutable).Sum(s => (long)s.RawSize) < SmallestGo;
+        var file = start;
+        if (start.Length < length)
+        {
+            // Grand fichier : relu en entier seulement si ses données modifiables en font plus de la moitié (très rare).
+            if (!foreign || length > MostBytes || whole is null || !pe.Sections.Any(s => s.IsWritable && !s.IsExecutable && s.RawSize * 2L >= length) || whole() is not { } all)
+            {
+                return null;
+            }
+
+            file = all;
+        }
+
+        if (Read(file) is null || !foreign && HasFunctionTable(file) || foreign && file.Length > 1024 && file[1024..].IndexOf(DosPhrase) >= 0)
+        {
+            return null;
+        }
+
+        return new ThreatFinding(BorrowedRule, "Rempart:Trojan/BorrowedIdentity", ThreatCategory.Trojan, 45,
+            "Ce programme porte la fiche de fabrication d'un autre logiciel, collée à l'intérieur : une ruse pour se faire passer pour lui.");
+    }
+
+    /// <summary>Table des fonctions que le compilateur Go met dans tout programme (« pclntab », toutes versions depuis Go 1.2).</summary>
+    private static bool HasFunctionTable(ReadOnlySpan<byte> file)
+    {
+        ReadOnlySpan<byte> middle = stackalloc byte[] { 0xFF, 0xFF, 0xFF, 0x00, 0x00 };
+        for (int from = 1; from < file.Length;)
+        {
+            int at = file[from..].IndexOf(middle);
+            if (at < 0)
+            {
+                return false;
+            }
+
+            at += from;
+            if (file[at - 1] is 0xF0 or 0xF1 or 0xFA or 0xFB && at + 6 < file.Length && file[at + 5] is 1 or 2 or 4 && file[at + 6] is 4 or 8)
+            {
+                return true;
+            }
+
+            from = at + 1;
+        }
+
+        return false;
+    }
+
     /// <summary>« github.com/équipe/projet », avec ou sans version (« /v2 ») et sous-dossier (« /cmd/agent »).</summary>
     private static (string Name, Use Use)? Known(string project)
     {
+        if (Private.TryGetValue(project, out var own))
+        {
+            return own;
+        }
+
         string[] steps = project.Split('/');
         return steps.Length >= 3 && Index.TryGetValue(string.Join('/', steps.Take(3)), out var known) ? known : null;
     }

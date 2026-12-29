@@ -50,6 +50,7 @@ internal static class FalseAlertTests
         truth("Programmes officiels : liste livrée", KnownPrograms.PublishedCount > 4000, $"{KnownPrograms.PublishedCount} empreintes");
         Archives(engine, truth);
         MadeInGo(engine, truth);
+        Hiding(truth);
         Returning(truth);
         Decided(truth);
         Authors(truth);
@@ -225,6 +226,60 @@ internal static class FalseAlertTests
         truth("Programme Go : reconnu dans une analyse complète", tool.Count(f => f.Name == GoProgram.PivotName) == 1, "compté une seule fois");
         truth("Outil d'intrusion sans fiche : sa phrase d'aide suffit", Scan(Encoding.ASCII.GetBytes(S("\0please, specify the target host user -con", "nect host:port\0"))).Any(f => f.RuleId == "HACKTOOL.PIVOT") &&
               Scan(Encoding.ASCII.GetBytes("\0please, specify the target host\0")).All(f => f.RuleId != "HACKTOOL.PIVOT"), "phrase entière seulement");
+    }
+
+    /// <summary>
+    /// Programmes qui se cachent (ratés du labo du 29/12) : bloc chiffré, fonctions cherchées en cachette, fiche d'un autre logiciel. Et les
+    /// programmes honnêtes qui leur ressemblent un peu, laissés tranquilles. Tout est inventé ici, aucun virus n'est utilisé.
+    /// </summary>
+    private static void Hiding(Action<string, bool, string> truth)
+    {
+        static PeInfo Program(params (string Name, uint Size, double Entropy, uint Flags)[] parts)
+        {
+            var pe = new PeInfo { Is64 = true, Subsystem = 3, ImportCount = 60 };
+            pe.Sections.AddRange(parts.Select(p => new PeSection { Name = p.Name, RawSize = p.Size, VirtualSize = p.Size, Entropy = p.Entropy, Characteristics = p.Flags }));
+            return pe;
+        }
+
+        const uint code = 0x60000020, read = 0x40000040, write = 0xC0000040;
+        bool Sealed(PeInfo pe) => PeAnalyzer.Analyze(pe).Any(f => f.RuleId == "PE.SEALED");
+        var loader = Program((".text", 18_432, 5.7, code), (".rdata", 131_584, 7.8, read), (".rsrc", 17_408, 5.3, read));
+        var library = Program((".text", 18_432, 5.7, code), (".rdata", 131_584, 7.8, read));
+        library.IsDll = true;
+        var bundle = Program((".text", 145_408, 6.5, code), (".rdata", 28_464_640, 8.0, read));
+        bundle.Sections[1].IsPythonBundle = true;
+        truth("Bloc chiffré caché : vu", Sealed(loader) && PeAnalyzer.Analyze(loader).Sum(f => f.Score) < 50, "un indice, pas une condamnation");
+        truth("Bloc chiffré : programmes honnêtes laissés tranquilles", !Sealed(library) && !Sealed(bundle) &&
+              !Sealed(Program((".text", 400_000, 6.4, code), (".rdata", 300_000, 7.8, read))) && !Sealed(Program((".text", 18_432, 5.7, code), (".rsrc", 900_000, 7.9, read))) && !Sealed(Program((".text", 1_474_048, 6.1, code), (".rdata", 20_451_328, 7.7, read))),
+            "bibliothèque, Python empaqueté, petite part du programme, images rangées dans un vrai logiciel");
+
+        PeInfo Small(string from, params string[] functions)
+        {
+            var pe = Program((".text", 18_944, 5.9, code));
+            pe.ImportCount = functions.Length;
+            pe.ImportsByDll[from] = new HashSet<string>(functions);
+            pe.AllImports.UnionWith(functions);
+            return pe;
+        }
+
+        byte[] names = Encoding.ASCII.GetBytes("\0WinHTTP.dll\0bcrypt.dll\0kernel32.dll\0"), wide = Encoding.Unicode.GetBytes("\0winhttp.dll\0ntdll.dll\0");
+        truth("Fonctions cherchées en cachette : vu", HiddenImports.Examine(Small("KERNEL32.dll", "GetCurrentProcess", "Sleep"), names) is { Score: >= 25 and < 50 } &&
+              HiddenImports.Examine(Small("KERNEL32.dll", "GetCurrentProcess"), wide) is not null, "deux bibliothèques nommées, aucune annoncée");
+        truth("Petits programmes honnêtes laissés tranquilles", HiddenImports.Examine(Small("KERNEL32.dll", "LoadLibraryA", "GetProcAddress"), names) is null &&
+              HiddenImports.Examine(Small("KERNEL32.dll", "Sleep"), Encoding.ASCII.GetBytes("\0kernel32.dll\0bcrypt.dll\0")) is null &&
+              HiddenImports.Examine(Small("MSVBVM60.DLL", "DllFunctionCall"), names) is null, "chargement annoncé, un seul nom, Visual Basic");
+
+        byte[] card = new byte[2048].Concat(Convert.FromHexString("3077af0c9274080241e1c107e6d618e6")).Concat(Encoding.UTF8.GetBytes("path\tgithub.com/exemple/outil\nmod\tgithub.com/exemple/outil\t(devel)\t\n"))
+            .Concat(Convert.FromHexString("f932433186182072008242104116d8f2")).Concat(new byte[64]).ToArray();
+        byte[] table = card.Concat(Convert.FromHexString("f1ffffff00000108")).Concat(new byte[64]).ToArray();
+        byte[] inner = table.Concat(Encoding.ASCII.GetBytes("This program cannot be run in DOS mode")).ToArray();
+        var go = Program((".text", 2_934_784, 6.2, code), (".rdata", 3_001_856, 5.7, read), (".data", 316_928, 6.3, write));
+        var pasted = Program((".text", 470_528, 6.5, code), (".gxfg", 12_288, 5.1, read), ("_RDATA", 512, 4.2, read), (".data", 34_225_664, 0.9, write));
+        bool Taken(PeInfo pe, byte[] file) => GoProgram.Borrowed(pe, file, file.Length) is { Score: >= 25 and < 50 };
+        truth("Fiche d'un autre logiciel collée dedans : vu", Taken(go, card) && Taken(pasted, table) &&
+              GoProgram.Borrowed(go, card.AsSpan(0, 100), card.Length, () => card) is null && GoProgram.Borrowed(pasted, new byte[100], 40_000_000, () => table) is not null,
+            "table de fonctions absente, ou autre compilateur ; grand fichier relu seulement si sa forme est suspecte");
+        truth("Vrais programmes Go laissés tranquilles", !Taken(go, table) && !Taken(pasted, inner) && !Taken(pasted, new byte[4096]), "programme Go, installateur qui en contient un, programme sans fiche");
     }
 
     /// <summary>Archive officielle : son programme est reconnu une fois extrait, mais un virus glissé dedans reste vu.</summary>

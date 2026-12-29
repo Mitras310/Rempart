@@ -14,6 +14,9 @@ public sealed class PeSection
     public uint Characteristics { get; set; }
     public double Entropy { get; set; }
 
+    /// <summary>Contenu rangé là par un outil connu qui transforme un script Python en programme (Nuitka) : compressé, pas caché.</summary>
+    public bool IsPythonBundle { get; set; }
+
     public bool IsExecutable => (Characteristics & 0x20000000) != 0;
     public bool IsWritable => (Characteristics & 0x80000000) != 0;
     public bool IsCode => (Characteristics & 0x00000020) != 0;
@@ -79,6 +82,15 @@ public static partial class PeAnalyzer
     private const int MaxImportDlls = 256;
     private const int MaxImports = 8192;
     private const int EntropySampleBytes = 8 * 1024 * 1024;
+
+    /// <summary>Désordre d'un contenu chiffré ou compressé.</summary>
+    private const double SealedEntropy = 7.5;
+
+    /// <summary>Code d'un programme qui ne fait qu'ouvrir un bloc caché ; le plus petit programme honnête à gros bloc relevé en a dix fois plus.</summary>
+    private const long MostOpenerCode = 128 * 1024;
+
+    // « KAY », puis le début d'un bloc compressé Zstandard.
+    private static readonly byte[] NuitkaBundle = { 0x4B, 0x41, 0x59, 0x28, 0xB5, 0x2F, 0xFD };
 
     private static readonly Dictionary<string, (string Packer, int Score)> PackerSections = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -249,6 +261,7 @@ public static partial class PeAnalyzer
             byte[] buffer = new byte[sample];
             int read = ReadAt(stream, s.RawPointer, buffer);
             s.Entropy = Entropy.Compute(buffer.AsSpan(0, read));
+            s.IsPythonBundle = s.Entropy >= SealedEntropy && !s.IsExecutable && buffer.AsSpan(0, read).IndexOf(NuitkaBundle) >= 0;
         }
 
         var (_, clrSize) = Dir(14);
@@ -559,6 +572,20 @@ public static partial class PeAnalyzer
         {
             Add("ENTROPY.CODE", "EncryptedCode", ThreatCategory.Heuristic, 20,
                 "Section de code à très forte entropie (code chiffré ou compressé).");
+        }
+
+        // Gros bloc chiffré rangé parmi les données, qui fait plus de la moitié du programme, avec très peu de code : le vrai contenu est
+        // caché, le reste ne sert qu'à l'ouvrir. (Mesuré le 29/12 sur 70 virus et 998 programmes sains.) Un vrai logiciel qui range ses images
+        // de la même façon (Qt…) a dix fois plus de code. Indice seulement : il confirme l'avis du modèle de détection, il ne condamne pas
+        // seul. Les bibliothèques sont laissées de côté : des pilotes d'imprimante et des outils de chiffrement portent de grandes tables.
+        long whole = pe.Sections.Sum(s => (long)s.RawSize) + pe.OverlaySize;
+        long code = pe.Sections.Where(s => s.IsExecutable).Sum(s => (long)s.RawSize);
+        long closed = pe.Sections.Where(s => !s.IsExecutable && !s.IsPythonBundle && s.RawSize >= 32 * 1024 && s.Entropy >= SealedEntropy &&
+            s.Name.Trim() is not (".rsrc" or ".reloc")).Sum(s => (long)s.RawSize);
+        if (!pe.IsDll && !pe.IsDotNet && !pe.IsNativeDriver && closed > 0 && closed * 2 >= whole && code is > 0 and <= MostOpenerCode)
+        {
+            Add("SEALED", "SealedPayload", ThreatCategory.Trojan, 25,
+                "Plus de la moitié de ce programme est un bloc chiffré caché parmi ses données.");
         }
 
         // Section d'auto-décompression

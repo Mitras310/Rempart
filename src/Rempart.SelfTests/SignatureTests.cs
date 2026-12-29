@@ -66,6 +66,7 @@ internal static class SignatureTests
     {
         Book(truth);
         Lists(truth);
+        FalseCertificates(truth);
         string folder = Path.Combine(Path.GetTempPath(), "rempart-signatures-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
@@ -103,6 +104,32 @@ internal static class SignatureTests
         truth("Pilote d'un tiers signé par Microsoft", TrustVerifier.Classify("Microsoft Windows Hardware Compatibility Publisher", true) == TrustLevel.Signed &&
             TrustVerifier.Classify("Microsoft Windows", true) == TrustLevel.Microsoft && TrustVerifier.Classify("Microsoft Corporation", false) == TrustLevel.Signed,
             "Microsoft y atteste l'éditeur, pas le contenu");
+    }
+
+    /// <summary>Un certificat fait maison honnête, puis le même dont la signature est abîmée ou faite par une autre clé.</summary>
+    private static void FalseCertificates(Action<string, bool, string> truth)
+    {
+        using var key = RSA.Create(2048);
+        using var stranger = RSA.Create(2048);
+        var name = new X500DistinguishedName("CN=Société d'essai, O=Société d'essai, C=FR");
+        var (from, to) = (DateTimeOffset.UtcNow.AddDays(-3), DateTimeOffset.UtcNow.AddDays(300));
+        using var honest = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(from, to);
+        using var curve = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var modern = new CertificateRequest(name, curve, HashAlgorithmName.SHA256).CreateSelfSigned(from, to);
+        truth("Certificat fait maison, honnête", !TrustVerifier.ContradictsItself(honest.RawData) && !TrustVerifier.ContradictsItself(modern.RawData), "RSA et courbe elliptique : rien à dire");
+
+        byte[] damaged = honest.RawData.ToArray(), bent = modern.RawData.ToArray();
+        damaged[^5] ^= 0x55;
+        bent[^3] ^= 0x01;
+        // Même nom des deux côtés, mais signé par une autre clé que celle qu'il montre.
+        using var other = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .Create(name, X509SignatureGenerator.CreateForRSA(stranger, RSASignaturePadding.Pkcs1), from, to, new byte[] { 1, 2, 3 });
+        truth("Certificat qui se contredit", TrustVerifier.ContradictsItself(damaged) && TrustVerifier.ContradictsItself(bent) && TrustVerifier.ContradictsItself(other.RawData),
+            "signature abîmée, ou faite par une autre clé");
+        using var issued = new CertificateRequest(new X500DistinguishedName("CN=Client d'essai"), key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .Create(name, X509SignatureGenerator.CreateForRSA(stranger, RSASignaturePadding.Pkcs1), from, to, new byte[] { 4, 5, 6 });
+        truth("Certificat délivré par quelqu'un d'autre", !TrustVerifier.ContradictsItself(issued.RawData) && !TrustVerifier.ContradictsItself(new byte[] { 48, 1, 0 }),
+            "sa signature est celle de l'autorité : pas concerné, un certificat illisible non plus");
     }
 
     /// <summary>Vraie liste officielle, fabriquée par une autorité d'essai : lue, refusée si elle est modifiée, fusionnée avec la précédente.</summary>

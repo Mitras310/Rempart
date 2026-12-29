@@ -269,7 +269,7 @@ public static class CliTools
         Rempart.Core.Engine.Scripts.ScriptEmulator.IsolatedRunner = sandbox;
         ProgramCard.Print(path, head);
         var signature = engine.Trust.Verify(path);
-        Console.WriteLine($"Signature : {signature.Level}{(signature.Signer is { Length: > 0 } by ? " · " + Short(by, 100) : "")} · {signature.Detail}");
+        Console.WriteLine($"Signature : {signature.Level}{(signature.Signer is { Length: > 0 } by ? " · " + Short(by, 100) : "")} · {signature.Detail}{(signature.FalseCertificate ? " · le certificat se contredit : sa propre signature est fausse" : "")}");
         var r = engine.ScanFile(path, options);
         Console.WriteLine($"Verdict complet : {r.Verdict} ({r.Score}/100) {r.ThreatName}");
         foreach (var f in r.Findings.OrderByDescending(f => f.Score).Take(16))
