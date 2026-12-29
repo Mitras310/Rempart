@@ -120,12 +120,56 @@ public sealed partial class PersistenceShield
     private readonly Dictionary<string, SettingState> _settings = new(StringComparer.OrdinalIgnoreCase);
     private bool _settingsReady;
 
+    /// <summary>Rangées à part des inscriptions au démarrage, dans la même mémoire.</summary>
+    internal const string Decided = "SET|";
+
+    /// <summary>Questions posées sur un réglage, en attente d'une réponse : alerte → réglage et valeur.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Id, string Value)> _asked = new();
+
+    /// <summary>
+    /// Les réglages d'un compte ne sont lisibles que session ouverte : à chaque démarrage du PC, celui qui était déjà affaibli paraissait
+    /// l'être à l'instant, et la même question revenait (journal du 29/12/2026). Elle revient toujours tant que personne n'a répondu ;
+    /// une fois la réponse donnée, seul un changement la repose.
+    /// </summary>
+    private void AskAboutSetting(PendingAlert alert, string id, string value)
+    {
+        if (ReferenceEquals(Engine.Alerts.Raise(alert), alert)) // une autre question l'a remplacée : celle-ci n'a pas été vue
+        {
+            _asked[alert.Id] = (Decided + id, Fingerprint(value));
+        }
+    }
+
+    private void OnAnswered(PendingAlert alert)
+    {
+        if (_asked.TryRemove(alert.Id, out var setting))
+        {
+            _familiar.Tell(setting.Id, setting.Value);
+            SaveReference();
+        }
+    }
+
+    /// <summary>Réglage revenu avec la session, à l'identique, sans que personne l'écrive, et dont l'utilisateur a déjà décidé.</summary>
+    private bool AlreadyDecided(string id, string value, SettingState? previous, ProcessRecord? writer) =>
+        IsDecided(_familiar, id, value, previous is null, writer is not null);
+
+    internal static bool IsDecided(FamiliarEntries familiar, string id, string value, bool absentBefore, bool written) =>
+        absentBefore && !written && familiar.Told(Decided + id, Fingerprint(value));
+
+    /// <summary>
+    /// Une réponse ne vaut que pour le réglage laissé en place : corrigé ou effacé pendant que la session est ouverte, il est oublié, et
+    /// un nouvel affaiblissement repose la question. Session fermée, on ne sait rien : la réponse est gardée.
+    /// </summary>
+    internal static List<string> Outdated(IEnumerable<string> told, ISet<string> seen, IReadOnlyCollection<string> open) =>
+        told.Where(key => key.StartsWith(Decided, StringComparison.Ordinal) && key[Decided.Length..] is var id && !seen.Contains(id) &&
+                          open.Any(root => id.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))).ToList();
+
     private void PollSettings()
     {
         try
         {
             bool baseline = !_settingsReady;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var open = new List<string> { "HKLM" };
 
             using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
             {
@@ -155,6 +199,7 @@ public sealed partial class PersistenceShield
                     }
 
                     string root = $@"HKU\{sid}";
+                    open.Add(root);
                     foreach (var setting in UserSettings)
                     {
                         CheckSetting(hive, root, setting.SubKey, setting.Value, setting.Weak, setting.Label, SettingsWriters, baseline, seen, setting.AlertOnly);
@@ -172,6 +217,11 @@ public sealed partial class PersistenceShield
             foreach (string gone in _settings.Keys.Where(k => !seen.Contains(k)).ToList())
             {
                 _settings.Remove(gone);
+            }
+
+            if (Outdated(_familiar.ToldKeys, seen, open).Count(_familiar.Forget) > 0)
+            {
+                SaveReference();
             }
 
             _settingsReady = true;
@@ -270,14 +320,24 @@ public sealed partial class PersistenceShield
         _settings[id] = current;
         bool weakNow = current.Norm.Equals(weak, StringComparison.OrdinalIgnoreCase);
         bool weakBefore = previous is not null && previous.Norm.Equals(weak, StringComparison.OrdinalIgnoreCase);
+        if (!weakNow && _familiar.Forget(Decided + id))
+        {
+            SaveReference(); // remis comme il faut : affaibli de nouveau, il sera signalé
+        }
+
         if (baseline || !weakNow || weakBefore)
         {
             return;
         }
 
-        CountEvent();
         int writerPid = FindWriter(subKey, value);
         var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
+        if (AlreadyDecided(id, current.Norm, previous, writer))
+        {
+            return;
+        }
+
+        CountEvent();
         string who = writer is not null ? $" par {writer.Name} (PID {writer.Pid})" : " (programme à l'origine inconnu)";
         string where = $@"{root}\{subKey}";
         string what = $"{label} : « {value} » = {current.Norm}{who}";
@@ -293,7 +353,7 @@ public sealed partial class PersistenceShield
         bool interactive = microsoft && writer!.Name.Equals("regedit.exe", StringComparison.OrdinalIgnoreCase);
         if (writer is null || interactive || alertOnly || Engine.Settings.ResponseMode == ResponseMode.AuditOnly)
         {
-            Engine.Alerts.Raise(new PendingAlert
+            AskAboutSetting(new PendingAlert
             {
                 Kind = AlertKind.SuspiciousActivity,
                 Severity = Severity.High,
@@ -303,7 +363,7 @@ public sealed partial class PersistenceShield
                 ThreatName = SettingsThreat,
                 Score = 75,
                 ShieldId = Id
-            });
+            }, id, current.Norm);
             PublishSetting(ActivityKind.Detection, Severity.High, $"Réglage de sécurité affaibli : {label}", $"{what}.", where, writer,
                 ActionTaken.Logged, SettingsThreat, 75);
             return;
@@ -369,9 +429,14 @@ public sealed partial class PersistenceShield
                 continue;
             }
 
-            CountEvent();
             int writerPid = FindWriter(historyKey, name);
             var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
+            if (AlreadyDecided(id, current.Norm, previous, writer))
+            {
+                continue;
+            }
+
+            CountEvent();
             string command = Truncate(current.Norm.EndsWith(@"\1", StringComparison.Ordinal) ? current.Norm[..^2] : current.Norm, 300);
             bool typed = writer is not null && writer.Name.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
             string where = $@"{root}\{historyKey}";
@@ -395,7 +460,7 @@ public sealed partial class PersistenceShield
                   "Si vous ne l'avez pas tapée vous-même en connaissance de cause, lancez une analyse complète."
                 : $"Commande : {command}{(writer is not null ? $", écrite par {writer.Name} (PID {writer.Pid})" : "")}." +
                   (removed ? " Entrée retirée de l'historique." : "");
-            Engine.Alerts.Raise(new PendingAlert
+            AskAboutSetting(new PendingAlert
             {
                 Kind = AlertKind.SuspiciousActivity,
                 Severity = Severity.High,
@@ -405,7 +470,7 @@ public sealed partial class PersistenceShield
                 ThreatName = RunMruThreat,
                 Score = 80,
                 ShieldId = Id
-            });
+            }, id, current.Norm);
             PublishSetting(ActivityKind.Detection, Severity.High, title, detail, where, writer, removed ? ActionTaken.Blocked : ActionTaken.Logged, RunMruThreat, 80);
             Engine.BroadcastDetection(RunMruThreat, command, removed ? "Entrée retirée" : "Détecté");
         }
@@ -462,9 +527,14 @@ public sealed partial class PersistenceShield
                     continue;
                 }
 
-                CountEvent();
                 int writerPid = FindWriter(subKey, name);
                 var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
+                if (AlreadyDecided(id, current.Norm, previous, writer))
+                {
+                    continue;
+                }
+
+                CountEvent();
                 bool policyTool = writer is not null && Engine.Processes.IsMicrosoftSigned(writer) && SettingsWriters.Contains(writer.Name);
                 string entry = Truncate(current.Norm, 200);
                 string source = entry.Contains(';') ? entry[(entry.IndexOf(';') + 1)..].Trim() : entry;
@@ -480,7 +550,7 @@ public sealed partial class PersistenceShield
 
                 if (official || writer is null || Engine.Settings.ResponseMode == ResponseMode.AuditOnly)
                 {
-                    Engine.Alerts.Raise(new PendingAlert
+                    AskAboutSetting(new PendingAlert
                     {
                         Kind = AlertKind.SuspiciousActivity,
                         Severity = Severity.High,
@@ -491,7 +561,7 @@ public sealed partial class PersistenceShield
                         ThreatName = ExtensionThreat,
                         Score = official ? 70 : 85,
                         ShieldId = Id
-                    });
+                    }, id, current.Norm);
                     PublishSetting(ActivityKind.Detection, Severity.High, "Extension imposée au navigateur", $"{entry}{who}.", where, writer, ActionTaken.Logged, ExtensionThreat, official ? 70 : 85);
                     continue;
                 }

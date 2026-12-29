@@ -51,6 +51,9 @@ internal static class FalseAlertTests
         Archives(engine, truth);
         MadeInGo(engine, truth);
         Returning(truth);
+        Decided(truth);
+        Authors(truth);
+        Journal(truth);
     }
 
     /// <summary>
@@ -78,6 +81,123 @@ internal static class FalseAlertTests
         var crowded = new Shields.FamiliarEntries();
         crowded.Learn(Enumerable.Range(0, 5001).Select(i => new KeyValuePair<string, string>("k" + i, "0")));
         truth("Démarrage : mémoire bornée", crowded.Absent(new HashSet<string>()).Count == 0 && crowded.Count == 0, "au-delà de 5 000 absents, on repart de zéro");
+    }
+
+    /// <summary>
+    /// Journal du 29/12/2026 : un réglage affaibli depuis longtemps posait la même question à chaque ouverture de session, et une
+    /// inscription dont le fichier a disparu était annoncée comme nouvelle à chaque démarrage.
+    /// </summary>
+    private static void Decided(Action<string, bool, string> truth)
+    {
+        const string root = @"HKU\S-1-5-21-1", id = root + @"\Reglages\Fichiers|Marque", key = Shields.PersistenceShield.Decided + id;
+        string Print(string value) => Shields.PersistenceShield.Fingerprint(value);
+        bool Quiet(Shields.FamiliarEntries memory, string value, bool absent = true, bool written = false) => Shields.PersistenceShield.IsDecided(memory, id, value, absent, written);
+
+        // La réponse passe par la vraie file des questions : ignorée ou non, c'est une réponse.
+        var memory = new Shields.FamiliarEntries();
+        var alerts = new Core.AlertManager();
+        var question = new PendingAlert { Kind = AlertKind.SuspiciousActivity, Title = "essai", Path = id };
+        alerts.Answered += a => memory.Tell(key, a.Id == question.Id ? Print("1") : "");
+        bool raised = ReferenceEquals(alerts.Raise(question), question), before = Quiet(memory, "1");
+        alerts.Take(question.Id);
+        truth("Réglage déjà affaibli : la question revient jusqu'à la réponse, puis plus", raised && !before && Quiet(memory, "1"), "une réponse suffit, même « ignorer »");
+
+        var next = new Shields.FamiliarEntries();
+        next.Recall(memory.AllTold());
+        truth("Réponse retenue d'un allumage du PC à l'autre", Quiet(next, "1"), "la même mémoire que les inscriptions au démarrage");
+        truth("Contre-épreuve : autre valeur, réglage écrit à l'instant ou changé session ouverte", !Quiet(next, "2") && !Quiet(next, "1", written: true) && !Quiet(next, "1", absent: false),
+            "la question est reposée");
+
+        // Corrigé session ouverte : oublié. Session fermée : gardé.
+        var none = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var there = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { id };
+        List<string> Old(ISet<string> seen, params string[] open) => Shields.PersistenceShield.Outdated(next.ToldKeys, seen, open);
+        truth("Réglage corrigé : la réponse est oubliée, un nouvel affaiblissement sera signalé",
+            Old(none, "HKLM", root).SequenceEqual(new[] { key }) && Old(there, "HKLM", root).Count == 0 && Old(none, "HKLM").Count == 0 && Old(none, root + "0").Count == 0,
+            "gardée tant que le réglage est là, ou que la session est fermée");
+        truth("Oubliée pour de bon", next.Forget(key) && !next.Forget(key) && !Quiet(next, "1"), "la question revient");
+
+        // Inscription douteuse, déjà annoncée avec exactement le même doute.
+        const string entry = @"DEEP|HKU\S-1-5-21-1_Classes\CLSID\{1}\LocalServer32|", data = @"C:\Users\Vous\Temp\notif.exe -Toast", doubt = "le fichier lancé est introuvable";
+        bool Back(int score, string reason, string what = data) => Shields.PersistenceShield.IsReturning(memory, entry, what, true, score, reason);
+        memory.Learn(new Dictionary<string, string> { [entry] = Print(data) });
+        bool first = !Back(30, doubt);
+        memory.Tell(entry, Shields.PersistenceShield.Judgement(30, doubt));
+        truth("Inscription douteuse annoncée une fois", first && Back(30, doubt), "pas à chaque démarrage du PC");
+        truth("Contre-épreuve : le doute change, elle est annoncée de nouveau", !Back(35, doubt) && !Back(30, "lancé depuis un emplacement à risque") && !Back(30, doubt, data + " -k"),
+            "autre note, autre raison (le fichier est revenu), autre commande");
+        truth("Une inscription n'est jamais prise pour un réglage", Shields.PersistenceShield.Outdated(memory.ToldKeys, none, new[] { root, root + "_Classes" }).SequenceEqual(new[] { key }),
+            "chacun sa place dans la mémoire");
+    }
+
+    /// <summary>
+    /// Même journal : une seule inscription, attribuée tour à tour à quatre programmes innocents, parce que la valeur par défaut d'une clé
+    /// n'a pas de nom et que tout le monde en écrit.
+    /// </summary>
+    private static void Authors(Action<string, bool, string> truth)
+    {
+        var now = DateTime.UtcNow;
+        const string tail = @"{1}\LocalServer32";
+        Shields.PersistenceShield.Author Who(string value, params (int Ago, int Pid, string Key, string Value)[] writes) => Shields.PersistenceShield.WriterOf(
+            writes.Select(w => (now.AddSeconds(-w.Ago), w.Pid, w.Key, w.Value)).ToArray(), tail, value, now, pid => pid < 100);
+
+        var crowd = Who("", (9, 500, "", ""), (6, 10, "", ""), (3, 20, "", ""));
+        truth("Auteur d'une valeur sans nom : jamais certain", !crowd.Sure && crowd.Pid == 500 && crowd.Possible.SequenceEqual(new[] { 20, 10, 500 }), "le programme inconnu, pas les composants de Windows");
+        truth("Seulement des composants de Windows : personne n'est soupçonné", Who("", (6, 10, "", ""), (3, 20, "", "")) is { Pid: 0, Sure: false, Possible.Count: 2 }, "aucun nom affiché");
+        truth("Clé connue ou valeur nommée : l'auteur est certain",
+            Who("", (9, 500, @"\Classes\CLSID\{1}\LocalServer32", ""), (3, 600, "", "")) is { Pid: 500, Sure: true } &&
+            Who("Atelier", (9, 500, "", "Atelier"), (3, 600, "", "Autre")) is { Pid: 500, Sure: true } &&
+            Who("Atelier", (9, 500, @"\CLSID\{2}\LocalServer32", "Atelier")) is { Pid: 0 }, "comme avant");
+        truth("Trop ancien ou rien : personne", Who("", (31, 500, "", "")) is { Pid: 0, Possible.Count: 0 } && Who("") is { Pid: 0, Sure: false }, "30 secondes au plus");
+    }
+
+    /// <summary>Journal du 27/12/2026 : 103 lignes « Sous surveillance : cmd.exe », une par commande. À l'écran, une ligne et un compteur.</summary>
+    private static void Journal(Action<string, bool, string> truth)
+    {
+        var noon = DateTime.Now.Date.AddHours(12).ToUniversalTime();
+        ActivityEvent Line(int minute, string detail, string? subject = "règle < C:\\a.exe", Severity severity = Severity.Medium, ActionTaken action = ActionTaken.Logged, int score = 40) => new()
+        {
+            Title = "Sous surveillance : cmd.exe", Detail = detail, Subject = subject, Severity = severity, Action = action, Score = score, TimestampUtc = noon.AddMinutes(minute),
+            Kind = ActivityKind.Script, Path = @"C:\Windows\System32\cmd.exe", ShieldId = "process", ThreatName = "Rempart:Technique/T1059"
+        };
+
+        List<ActivityEvent> Show(params ActivityEvent[] added)
+        {
+            var lines = new List<ActivityEvent>();
+            foreach (var e in added)
+            {
+                ActivityEvent.AddTo(lines, e, 1500);
+            }
+
+            return lines;
+        }
+
+        var many = Show(Enumerable.Range(0, 103).Select(i => Line(i, "commande " + i)).ToArray());
+        truth("Journal : 103 fois la même chose, une seule ligne", many.Count == 1 && many[0].Repeats == 103 && many[0].FirstUtc == noon && many[0].Detail == "commande 102" &&
+              many[0].Earlier.Count == 8 && many[0].Earlier[0].Detail == "commande 101", many[0].RepeatText);
+        truth("Journal : la plus récente reste en tête", Show(Line(0, "a"), Line(1, "x", "autre < C:\\a.exe"), Line(2, "b")) is { Count: 2 } two && two[0].Detail == "b" && two[0].Repeats == 2 && !two[1].IsRepeated,
+            "les autres lignes ne bougent pas");
+        truth("Contre-épreuve : autre demandeur, autre règle, autre gravité ou autre note",
+            Show(Line(0, "a"), Line(1, "a", "règle < C:\\b.exe"), Line(2, "a", "autre < C:\\a.exe"), Line(3, "a", severity: Severity.High), Line(4, "a", score: 41)).Count == 5, "chacune garde sa ligne");
+        truth("Contre-épreuve : sans sujet, seul le même détail se regroupe", Show(Line(0, "a", null), Line(1, "b", null), Line(2, "a", null)) is { Count: 2 } plain && plain[0].Repeats == 2, "un script différent reste visible");
+        truth("Ce que Rempart a arrêté, bloqué ou isolé n'est jamais regroupé",
+            new[] { ActionTaken.Blocked, ActionTaken.Quarantined, ActionTaken.Terminated, ActionTaken.Suspended, ActionTaken.NetworkBlocked }
+                .All(a => Show(Line(0, "a", action: a), Line(1, "a", action: a)).Count == 2) && Show(Line(0, "a", severity: Severity.Critical), Line(1, "a", severity: Severity.Critical)).Count == 2, "chaque fois compte");
+        truth("Un autre jour, une autre ligne", Show(Line(-24 * 60, "a"), Line(0, "a")).Count == 2, "le compteur repart chaque matin");
+        var told = Show(Line(0, "Règle. Demandé par a.exe. Commande : un"), Line(1, "Règle. Demandé par a.exe. Commande : deux"), Line(2, "Règle. Demandé par a.exe. Commande : deux"))[0].EarlierLines;
+        truth("Bulle : l'heure et ce qui change", told.Select(l => l.Text).SequenceEqual(new[] { "", "un" }) && told[1].TimestampUtc == noon, "la commande seule, rien si c'est la même");
+        var brief = new List<ActivityEvent>();
+        for (int i = 0; i < 9; i++)
+        {
+            ActivityEvent.AddTo(brief, Line(i, "a", "règle " + i), 6, absorb: false);
+        }
+
+        truth("Accueil : six lignes différentes au plus", brief.Count == 6 && brief[0].Subject == "règle 8" && brief.All(e => e.Repeats == 1), "sans compter deux fois");
+
+        ThreatFinding Rule(string id, string text) => new(id, "Rempart:Technique/T1059", ThreatCategory.Heuristic, 40, text);
+        string Of(string id, string text, string origin) => Shields.ProcessShield.TraceSubject(Rule(id, text), origin);
+        truth("Sujet d'une ligne : règle et demandeur", Of("CMD.SIGMA", "règle Un", "a.exe") != Of("CMD.SIGMA", "règle Deux", "a.exe") && Of("CMD.TOOL.X", "fichier 1", "a.exe") == Of("CMD.TOOL.X", "fichier 2", "a.exe") &&
+              Of("CMD.TOOL.X", "", "a.exe") != Of("CMD.TOOL.X", "", "b.exe"), "le titre pour les règles Sigma, l'identifiant pour les autres");
     }
 
     /// <summary>

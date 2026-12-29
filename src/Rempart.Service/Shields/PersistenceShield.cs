@@ -228,6 +228,7 @@ public sealed partial class PersistenceShield : ShieldBase
         }
 
         _snapshot = AdoptReference(Capture(), "base");
+        Engine.Alerts.Answered += OnAnswered;
         _timer = new Timer(_ => Poll(), null, PollMilliseconds, PollMilliseconds);
         StartDeep();
         SetStatus(ShieldStatus.Active, $"Actif — {_snapshot.Count} inscription(s) de démarrage surveillée(s)" +
@@ -237,6 +238,7 @@ public sealed partial class PersistenceShield : ShieldBase
     protected override void OnStop()
     {
         Engine.Etw.Unsubscribe(Owner);
+        Engine.Alerts.Answered -= OnAnswered;
         _timer?.Dispose();
         _timer = null;
         StopDeep();
@@ -282,33 +284,60 @@ public sealed partial class PersistenceShield : ShieldBase
     }
 
     /// <summary>Processus qui a écrit cette valeur dans les 30 dernières secondes (0 si inconnu).</summary>
-    private int FindWriter(string subKey, string valueName)
+    private int FindWriter(string subKey, string valueName) => FindAuthor(subKey, valueName).Pid;
+
+    /// <summary>
+    /// Auteur d'une écriture. Pas sûr : seulement le plus probable, surveillé mais jamais désigné à l'utilisateur ; « Possible » contient
+    /// alors tous ceux qui ont pu l'écrire.
+    /// </summary>
+    internal readonly record struct Author(int Pid, bool Sure, IReadOnlyList<int> Possible);
+
+    private Author FindAuthor(string subKey, string valueName)
     {
-        string tail = string.Join('\\', subKey.Split('\\').TakeLast(2));
+        (DateTime When, int Pid, string Key, string Value)[] writes;
         lock (_writes)
         {
-            foreach (var w in _writes.Reverse())
+            writes = _writes.ToArray();
+        }
+
+        return WriterOf(writes, string.Join('\\', subKey.Split('\\').TakeLast(2)), valueName, DateTime.UtcNow,
+            pid => Engine.Processes.Get(pid) is { } p && Engine.Processes.IsMicrosoftSigned(p) && !ProcessTracker.IsAbusable(p.ImagePath));
+    }
+
+    /// <summary>
+    /// L'écriture la plus récente d'abord. Windows ne donne pas toujours la clé : le nom de la valeur suffit alors, sauf pour la valeur
+    /// par défaut, qui n'en a pas. N'importe quel programme en écrit au même moment (journal du 29/12/2026 : la même inscription attribuée
+    /// tour à tour à quatre programmes innocents) : le dernier qui n'est pas un composant de Windows n'est qu'un candidat.
+    /// </summary>
+    internal static Author WriterOf(IReadOnlyList<(DateTime When, int Pid, string Key, string Value)> writes, string tail, string valueName, DateTime now,
+        Func<int, bool> windows)
+    {
+        var possible = new List<int>();
+        for (int i = writes.Count - 1; i >= 0 && (now - writes[i].When).TotalSeconds <= 30; i--)
+        {
+            var w = writes[i];
+            if (!string.Equals(w.Value, valueName, StringComparison.OrdinalIgnoreCase))
             {
-                if ((DateTime.UtcNow - w.When).TotalSeconds > 30)
-                {
-                    break;
-                }
+                continue;
+            }
 
-                if (!string.Equals(w.Value, valueName, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+            if (w.Key.Length > 0 ? w.Key.Contains(tail, StringComparison.OrdinalIgnoreCase) : valueName.Length > 0)
+            {
+                return new Author(w.Pid, true, new[] { w.Pid });
+            }
 
-                if (w.Key.Length == 0 || w.Key.EndsWith(tail, StringComparison.OrdinalIgnoreCase) ||
-                    w.Key.Contains(tail, StringComparison.OrdinalIgnoreCase))
-                {
-                    return w.Pid;
-                }
+            if (w.Key.Length == 0 && !possible.Contains(w.Pid))
+            {
+                possible.Add(w.Pid);
             }
         }
 
-        return 0;
+        return new Author(possible.FirstOrDefault(pid => !windows(pid)), false, possible);
     }
+
+    /// <summary>Tous ceux qui ont pu l'écrire sont de confiance : un seul inconnu parmi eux, et l'inscription est jugée sans indulgence.</summary>
+    private bool WrittenByTrusted(Author author) =>
+        author.Possible.Count > 0 && author.Possible.All(pid => Engine.Processes.Get(pid) is { } p && Engine.Processes.IsTrustedForBehavior(p));
 
     // ------------------------------------------------------------------ Capture de l'état
 
@@ -795,9 +824,10 @@ public sealed partial class PersistenceShield : ShieldBase
             verdict = verdict with { Score = Math.Max(verdict.Score, Math.Min(malicious - 1, suspicious + 20)), Reason = relay.Text };
         }
 
-        int writerPid = entry.FilePath is null && entry.Task is null ? FindWriter(entry.SubKey, entry.ValueName) : 0;
-        var writer = writerPid > 0 ? Engine.Processes.Get(writerPid) : null;
-        string who = writer is not null ? $" par {writer.Name} (PID {writer.Pid})" : "";
+        var found = entry.FilePath is null && entry.Task is null ? FindAuthor(entry.SubKey, entry.ValueName) : new Author(0, false, Array.Empty<int>());
+        var writer = found.Pid > 0 ? Engine.Processes.Get(found.Pid) : null;
+        var author = found.Sure ? writer : null; // seul un auteur certain est nommé
+        string who = author is not null ? $" par {author.Name} (PID {author.Pid})" : "";
         string what = entry.Task is { } task
             ? $"{change.Label} « {task.TaskPath} » lance : {Truncate(task.Command, 200)}{(task.Author.Length > 0 ? $" (auteur déclaré : {task.Author})" : "")}"
             : entry.FilePath is not null
@@ -813,7 +843,7 @@ public sealed partial class PersistenceShield : ShieldBase
         // Sauf services.exe pour un service : il écrit TOUS les services, à la demande de n'importe quel programme (virus compris).
         bool serviceProxy = writer is not null && change.Kind == PersistenceKind.Service &&
                             writer.Name.Equals("services.exe", StringComparison.OrdinalIgnoreCase);
-        if (writer is not null && !serviceProxy && Engine.Processes.IsTrustedForBehavior(writer) && verdict.Score < malicious && !verdict.TargetRisky && !selfInstalled && relay is null && delivery is null)
+        if (!serviceProxy && verdict.Score < malicious && WrittenByTrusted(found) && !verdict.TargetRisky && !selfInstalled && relay is null && delivery is null)
         {
             verdict = verdict with { Score = Math.Min(verdict.Score, suspicious - 1) };
         }
@@ -829,7 +859,7 @@ public sealed partial class PersistenceShield : ShieldBase
             if (Engine.Settings.ResponseMode == ResponseMode.AuditOnly)
             {
                 Publish(ActivityKind.Detection, Severity.High, $"Démarrage automatique malveillant (surveillance seule) : {entry.ValueName}",
-                    $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.Logged, verdict.Score);
+                    $"{what}{who}. {verdict.Reason}.", verdict.Target, author, ActionTaken.Logged, verdict.Score);
                 return false;
             }
 
@@ -877,7 +907,7 @@ public sealed partial class PersistenceShield : ShieldBase
             Engine.RecordThreat();
             Publish(ActivityKind.Detection, Severity.Critical,
                 reverted ? $"Démarrage automatique malveillant annulé : {DisplayName(entry)}" : $"Démarrage automatique malveillant (annulation impossible) : {DisplayName(entry)}",
-                $"{what}{who}. {verdict.Reason}.{(!reverted ? "" : entry.Task is null ? " Inscription retirée." : " Tâche désactivée : elle ne lancera plus rien.")}{extra}", verdict.Target, writer,
+                $"{what}{who}. {verdict.Reason}.{(!reverted ? "" : entry.Task is null ? " Inscription retirée." : " Tâche désactivée : elle ne lancera plus rien.")}{extra}", verdict.Target, author,
                 reverted ? ActionTaken.Blocked : ActionTaken.Logged, verdict.Score);
             Engine.BroadcastDetection("Rempart:Persistence/MaliciousAutoStart", DisplayName(entry), reverted ? "Inscription au démarrage annulée" : "Détecté");
             return reverted;
@@ -916,26 +946,34 @@ public sealed partial class PersistenceShield : ShieldBase
                 ShieldId = Id
             });
             Publish(ActivityKind.Detection, Severity.High, $"Démarrage automatique suspect : {DisplayName(entry)}",
-                $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.Logged, verdict.Score);
+                $"{what}{who}. {verdict.Reason}.", verdict.Target, author, ActionTaken.Logged, verdict.Score);
             return false;
         }
 
-        if (IsReturning(_familiar, entry.Key, entry.Data, previous is null, verdict.Score))
+        if (IsReturning(_familiar, entry.Key, entry.Data, previous is null, verdict.Score, verdict.Reason))
         {
-            return false; // déjà annoncée, revenue à l'identique et de nouveau jugée sans rien trouver
+            return false; // déjà annoncée, revenue à l'identique et de nouveau jugée : rien de plus à en dire
         }
 
+        if (verdict.Score >= 25)
+        {
+            _familiar.Tell(entry.Key, Judgement(verdict.Score, verdict.Reason));
+        }
+
+
         Publish(ActivityKind.System, Severity.Low, $"{(previous is null ? "Nouveau" : "Modifié")} au démarrage de Windows : {DisplayName(entry)}",
-            $"{what}{who}. {verdict.Reason}.", verdict.Target, writer, ActionTaken.None, verdict.Score);
+            $"{what}{who}. {verdict.Reason}.", verdict.Target, author, ActionTaken.None, verdict.Score);
         return false;
     }
 
     /// <summary>
-    /// Inscription déjà connue qui revient à l'identique : session rouverte, ou tâche recréée par son logiciel. Dès que son jugement
-    /// contient le moindre doute, elle est annoncée comme les autres.
+    /// Inscription déjà connue qui revient à l'identique : session rouverte, ou tâche recréée par son logiciel. Si son jugement contient
+    /// le moindre doute, elle est annoncée, à moins que ce même doute, mot pour mot, l'ait déjà été.
     /// </summary>
-    internal static bool IsReturning(FamiliarEntries familiar, string key, string data, bool absentBefore, int score) =>
-        absentBefore && score < 25 && familiar.Knows(key, Fingerprint(data));
+    internal static bool IsReturning(FamiliarEntries familiar, string key, string data, bool absentBefore, int score, string reason = "") =>
+        absentBefore && familiar.Knows(key, Fingerprint(data)) && (score < 25 || familiar.Told(key, Judgement(score, reason)));
+
+    internal static string Judgement(int score, string reason) => Fingerprint($"{score}|{reason}");
 
     /// <summary>Met en pause le programme désigné dès qu'il paraît (il démarre souvent juste avant ou juste après son inscription), pendant 20 secondes.</summary>
     private void PauseWhenSeen(Func<ProcessRecord, bool> which, int score, string threat, ThreatCategory category, string why) => _ = Task.Run(async () =>

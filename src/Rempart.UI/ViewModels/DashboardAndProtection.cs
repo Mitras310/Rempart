@@ -208,7 +208,7 @@ public sealed class DashboardViewModel : ObservableObject
                 string what = ActionToTextConverter.Short(e.Action);
                 string? name = DecisionItem.NameOf(e.ProcessName, e.Path);
                 return new RecentLine(TimeAgoConverter.Short(e.TimestampUtc), name ?? Loc.T(e.Title), name is null && what.Length == 0 ? "" : what,
-                    Loc.T(e.Title) + (string.IsNullOrEmpty(e.Detail) ? "" : "\n" + Loc.T(e.Detail)), i == 0);
+                    Loc.T(e.Title) + (string.IsNullOrEmpty(e.Detail) ? "" : "\n" + Loc.T(e.Detail)) + (e.IsRepeated ? "\n" + Loc.T(e.RepeatText) : ""), i == 0);
             }).ToList();
         }
     }

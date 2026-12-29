@@ -27,6 +27,9 @@ public sealed partial class PersistenceShield
 
         /// <summary>Inscriptions déjà vues, absentes à cet instant (session fermée, tâche recréée par son logiciel).</summary>
         public Dictionary<string, string> Away { get; set; } = new();
+
+        /// <summary>Déjà dit à l'utilisateur, à l'identique (<see cref="FamiliarEntries.Told"/>).</summary>
+        public Dictionary<string, string> Told { get; set; } = new();
     }
 
     private static string ReferencePath => Path.Combine(RempartPaths.DataRoot, "startup-reference.json");
@@ -168,6 +171,11 @@ public sealed partial class PersistenceShield
             return current;
         }
 
+        if (part == "base")
+        {
+            _familiar.Recall(reference.Told); // une seule fois : relu plus tard, il ferait revenir ce qui vient d'être oublié
+        }
+
         _familiar.Learn(reference.Away);
         _familiar.Learn(reference.Parts.GetValueOrDefault(part));
         if (!reference.Parts.TryGetValue(part, out var known) || known.Count == 0)
@@ -237,7 +245,8 @@ public sealed partial class PersistenceShield
                 JsonFileStore.Save(ReferencePath, new ReferenceFile
                 {
                     Parts = parts,
-                    Away = _familiar.Absent(parts.Values.SelectMany(p => p.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase))
+                    Away = _familiar.Absent(parts.Values.SelectMany(p => p.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase)),
+                    Told = _familiar.AllTold()
                 });
             }
             catch (Exception ex)

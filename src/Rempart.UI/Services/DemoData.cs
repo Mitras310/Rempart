@@ -145,6 +145,9 @@ public static class DemoData
         {
             Ev(ActivityKind.System, Severity.Low, "Protection Rempart démarrée", "6/6 boucliers actifs — 4 874 règles (dont 4 827 YARA), 1 signature.", now.AddHours(-5)),
             Ev(ActivityKind.Scan, Severity.Low, "Analyse rapide terminée", "2 418 fichiers en 48 s — Aucune menace détectée", now.AddHours(-2)),
+            Ev(ActivityKind.Spyware, Severity.Low, "Accès signé à Chrome (mots de passe / cookies) : 1Password.exe", "Éditeur : AgileBits Inc. Autorisé (logiciel signé).", now.AddMinutes(-74)),
+            Ev(ActivityKind.Spyware, Severity.Low, "Accès signé à Chrome (mots de passe / cookies) : 1Password.exe", "Éditeur : AgileBits Inc. Autorisé (logiciel signé).", now.AddMinutes(-58)),
+            Curl("notes.zip", now.AddMinutes(-54)), Curl("photos.zip", now.AddMinutes(-53)), Curl("cartes.zip", now.AddMinutes(-52)),
             Ev(ActivityKind.Network, Severity.Info, "Connexion : msedge.exe → 13.107.21.200:443", "TCP Établie", now.AddMinutes(-50)),
             Ev(ActivityKind.Detection, Severity.Critical, "Menace neutralisée : facture-mars.pdf.exe", "Rempart:Heur/DoubleExtension — mis en quarantaine.", now.AddMinutes(-42), ActionTaken.Quarantined, "Rempart:Heur/DoubleExtension"),
             Ev(ActivityKind.ProcessStart, Severity.Info, "Processus lancé : Code.exe", "\"C:\\Users\\Vous\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe\"", now.AddMinutes(-30)),
@@ -240,6 +243,13 @@ public static class DemoData
 
         return narrative;
     }
+
+    private static ActivityEvent Curl(string file, DateTime when) => new()
+    {
+        Kind = ActivityKind.Network, Severity = Severity.Low, Title = "Sous surveillance : curl.exe", TimestampUtc = when, Action = ActionTaken.Logged,
+        Detail = $"Curl télécharge « {file} ». Demandé par Code.exe. Commande : \"C:\\Windows\\System32\\curl.exe\" -L -o {file} https://example.com/{file}",
+        ThreatName = "Rempart:Tool/Curl.Download", Subject = "CMD.TOOL.Curl.Download < Code.exe"
+    };
 
     private static ActivityEvent Ev(ActivityKind kind, Severity severity, string title, string? detail, DateTime when,
         ActionTaken action = ActionTaken.None, string? threat = null) => new()

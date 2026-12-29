@@ -292,6 +292,17 @@ public static class SnapshotRenderer
                 Render(window, Path.Combine(directory, $"activity-{tab}.png"));
             }
 
+            // Bulles d'une ligne qui s'est répétée.
+            int bubble = 0;
+            foreach (var repeated in Descendants(window).OfType<System.Windows.Controls.TextBlock>()
+                         .Where(t => t.DataContext is Rempart.Core.Models.ActivityEvent { IsRepeated: true } && t.ToolTip is FrameworkElement).ToList())
+            {
+                var tip = new System.Windows.Controls.ToolTip { Content = repeated.ToolTip, PlacementTarget = repeated, DataContext = repeated.DataContext, IsOpen = true };
+                Pump();
+                RenderElement(tip, Path.Combine(directory, $"activity-journal-bulle{++bubble}.png"));
+                tip.IsOpen = false;
+            }
+
             vm.ActivityPage.Tab = "performance";
             foreach (var tile in vm.ActivityPage.Performance.Tiles.ToList())
             {

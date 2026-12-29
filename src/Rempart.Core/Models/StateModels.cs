@@ -25,7 +25,82 @@ public sealed class ActivityEvent
     /// <summary>Fichier mis en quarantaine : l'interface propose d'ouvrir la quarantaine pour le restaurer.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsQuarantined => Action == ActionTaken.Quarantined;
+
+    // ------------------------------------------------------------------ Répétitions
+
+    private const int MaxEarlier = 8;
+    private string? _repeatKey;
+
+    /// <summary>Ce dont parle la ligne quand son détail change à chaque fois : la règle, le programme et celui qui l'a demandé.</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>
+    /// Deux lignes de même clé n'en font qu'une à l'écran, avec un compteur ; le journal sur le disque les garde toutes. Même jour, même
+    /// gravité, même fichier, même demandeur. Ce que Rempart a arrêté, bloqué ou isolé n'est jamais regroupé : chaque fois compte.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RepeatKey => Severity is Severity.Info or Severity.Critical || Action is not (ActionTaken.None or ActionTaken.Logged) ? null
+        : _repeatKey ??= string.Join('\n', TimestampUtc.ToLocalTime().ToString("yyyyMMdd"), Kind, Severity, Action, Score, ShieldId, Title, ThreatName, Path, Subject ?? Detail);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int Repeats { get; private set; } = 1;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsRepeated => Repeats > 1;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime FirstUtc { get; private set; }
+
+    /// <summary>Les fois précédentes, de la plus récente à la plus ancienne (les huit dernières).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<ActivityEvent> Earlier { get; private set; } = Array.Empty<ActivityEvent>();
+
+    /// <summary>Les mêmes, pour l'écran : l'heure et ce qui change, la commande le plus souvent. Rien si tout est pareil.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<EarlierLine> EarlierLines => Earlier.Select(e => new EarlierLine(e.TimestampUtc, e.Brief == Brief ? "" : e.Brief)).ToArray();
+
+    private string Brief => Detail is null ? "" : Detail.IndexOf(CommandMark, StringComparison.Ordinal) is var at and >= 0 ? Detail[(at + CommandMark.Length)..] : Detail;
+
+    private const string CommandMark = " Commande : ";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string RepeatText => IsRepeated ? $"{Repeats} fois depuis {FirstUtc.ToLocalTime():HH\\:mm}" : "";
+
+    /// <summary>Prend la place d'une ligne plus ancienne qui disait la même chose.</summary>
+    public void Absorb(ActivityEvent older)
+    {
+        Repeats += older.Repeats;
+        FirstUtc = older.IsRepeated ? older.FirstUtc : older.TimestampUtc;
+        Earlier = older.Earlier.Prepend(older).Take(MaxEarlier).ToArray();
+        older.Earlier = Array.Empty<ActivityEvent>();
+    }
+
+    /// <summary>Ajoute une ligne en tête ; celle qui disait la même chose disparaît, comptée dans la nouvelle.</summary>
+    public static void AddTo(IList<ActivityEvent> lines, ActivityEvent added, int most, bool absorb = true)
+    {
+        for (int i = 0; added.RepeatKey is { } key && i < lines.Count; i++)
+        {
+            if (lines[i].RepeatKey == key)
+            {
+                if (absorb)
+                {
+                    added.Absorb(lines[i]);
+                }
+
+                lines.RemoveAt(i);
+                break;
+            }
+        }
+
+        lines.Insert(0, added);
+        while (lines.Count > most)
+        {
+            lines.RemoveAt(lines.Count - 1);
+        }
+    }
 }
+
+public sealed record EarlierLine(DateTime TimestampUtc, string Text);
 
 /// <summary>
 /// Menace traitée par Rempart (page « Menaces bloquées »), reconstituée depuis le journal d'activité et enrichie de

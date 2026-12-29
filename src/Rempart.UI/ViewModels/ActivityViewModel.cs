@@ -205,7 +205,8 @@ public sealed class ActivityViewModel : ObservableObject
         }
 
         string s = Search.Trim();
-        return (e.Title?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
+        return e.Earlier.Any(o => o.Detail?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
+               (e.Title?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
                (e.Detail?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
                (e.Path?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
                (e.ProcessName?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||

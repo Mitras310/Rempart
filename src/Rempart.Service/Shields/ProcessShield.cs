@@ -925,7 +925,7 @@ public sealed partial class ProcessShield : ShieldBase
         if (top is not null)
         {
             Trace(top, Path.GetFileName(image), image, pid, top.Description + parent +
-                (string.IsNullOrEmpty(commandLine) ? "" : $" Commande : {Truncate(commandLine, 300)}"), this, commandLine ?? "");
+                (string.IsNullOrEmpty(commandLine) ? "" : $" Commande : {Truncate(commandLine, 300)}"), this, commandLine ?? "", parentImage ?? "");
             return;
         }
 
@@ -933,7 +933,7 @@ public sealed partial class ProcessShield : ShieldBase
         {
             // Une trace par fichier (et non par commande) : un programme relancé souvent ne remplit pas le journal.
             Trace(unknown, Path.GetFileName(image), image, pid, unknown.Description + parent +
-                (string.IsNullOrEmpty(commandLine) ? "" : $" Commande : {Truncate(commandLine, 300)}"), this, image);
+                (string.IsNullOrEmpty(commandLine) ? "" : $" Commande : {Truncate(commandLine, 300)}"), this, image, parentImage ?? "");
         }
     }
 
@@ -960,7 +960,8 @@ public sealed partial class ProcessShield : ShieldBase
     }
 
     /// <summary>Trace partagée par les boucliers (processus, scripts).</summary>
-    public void Trace(ThreatFinding finding, string name, string? path, int pid, string detail, ShieldBase shield, string key)
+    /// <param name="origin">Celui qui l'a demandé : la même règle, le même programme et le même demandeur ne feront qu'une ligne à l'écran.</param>
+    public void Trace(ThreatFinding finding, string name, string? path, int pid, string detail, ShieldBase shield, string key, string? origin = null)
     {
         string id = $"{finding.RuleId}|{name}|{key.GetHashCode(StringComparison.Ordinal)}";
         var now = DateTime.UtcNow;
@@ -992,9 +993,14 @@ public sealed partial class ProcessShield : ShieldBase
             ShieldId = shield.Id,
             Action = ActionTaken.Logged,
             ThreatName = finding.Name,
-            Score = finding.Score
+            Score = finding.Score,
+            Subject = origin is null ? null : TraceSubject(finding, origin)
         });
     }
+
+    /// <summary>Toutes les règles Sigma ont le même identifiant : c'est leur titre, dans la description, qui les distingue.</summary>
+    internal static string TraceSubject(ThreatFinding finding, string origin) =>
+        $"{(finding.RuleId.EndsWith(".SIGMA", StringComparison.Ordinal) ? finding.Description : finding.RuleId)} < {origin}";
 
     private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max] + "…";
 

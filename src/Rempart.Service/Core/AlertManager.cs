@@ -11,6 +11,9 @@ public sealed class AlertManager
     public event Action<PendingAlert>? Raised;
     public event Action? Changed;
 
+    /// <summary>L'utilisateur a répondu, quelle que soit sa réponse.</summary>
+    public event Action<PendingAlert>? Answered;
+
     public PendingAlert Raise(PendingAlert alert)
     {
         lock (_lock)
@@ -77,6 +80,11 @@ public sealed class AlertManager
             {
                 Changed?.Invoke();
             }
+        }
+
+        if (alert is not null)
+        {
+            Answered?.Invoke(alert);
         }
 
         return alert;

@@ -13,7 +13,38 @@ internal sealed class FamiliarEntries
 
     private readonly ConcurrentDictionary<string, string> _seen = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Ce qui a déjà été dit : le jugement annoncé d'une inscription, ou la question à laquelle l'utilisateur a répondu.</summary>
+    private readonly ConcurrentDictionary<string, string> _told = new(StringComparer.OrdinalIgnoreCase);
+
     public int Count => _seen.Count;
+
+    public void Recall(IEnumerable<KeyValuePair<string, string>>? told)
+    {
+        foreach (var (key, what) in told ?? Array.Empty<KeyValuePair<string, string>>())
+        {
+            _told[key] = what;
+        }
+    }
+
+    public void Tell(string key, string what) => _told[key] = what;
+
+    /// <summary>Exactement la même chose a déjà été dite : le moindre changement se redit.</summary>
+    public bool Told(string key, string what) => _told.TryGetValue(key, out string? known) && known == what;
+
+    public bool Forget(string key) => _told.TryRemove(key, out _);
+
+    public ICollection<string> ToldKeys => _told.Keys;
+
+    /// <summary>À conserver d'un allumage du PC à l'autre. Trop nombreux, ils sont oubliés : mieux vaut redire que se taire.</summary>
+    public Dictionary<string, string> AllTold()
+    {
+        if (_told.Count > Limit)
+        {
+            _told.Clear();
+        }
+
+        return _told.ToDictionary(p => p.Key, p => p.Value);
+    }
 
     public void Learn(IEnumerable<KeyValuePair<string, string>>? entries)
     {

@@ -796,19 +796,10 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
 
-        Activity.Insert(0, e);
-        while (Activity.Count > MaxActivity)
-        {
-            Activity.RemoveAt(Activity.Count - 1);
-        }
-
+        ActivityEvent.AddTo(Activity, e, MaxActivity);
         if (e.Severity >= Severity.Low)
         {
-            RecentNotable.Insert(0, e);
-            while (RecentNotable.Count > 6)
-            {
-                RecentNotable.RemoveAt(RecentNotable.Count - 1);
-            }
+            ActivityEvent.AddTo(RecentNotable, e, 6, absorb: false); // déjà comptée juste au-dessus
         }
     }
 

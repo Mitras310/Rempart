@@ -613,6 +613,33 @@
                                             <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Visibility="{Binding Detail, Converter={StaticResource NullToVis}}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding RepeatText}" VerticalAlignment="Center" Background="Transparent" Visibility="{Binding IsRepeated, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                                                        <Setter Property="Margin" Value="0,0,16,0" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Action}" Value="None">
+                                                                <Setter Property="Margin" Value="0" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                                <TextBlock.ToolTip>
+                                                    <StackPanel>
+                                                        <TextBlock Text="Les fois précédentes" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                        <ItemsControl ItemsSource="{Binding EarlierLines}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <DockPanel Margin="0,2">
+                                                                        <TextBlock Text="{Binding TimestampUtc, Converter={StaticResource LocalTime}}" Width="64" />
+                                                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="32" />
+                                                                    </DockPanel>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                </TextBlock.ToolTip>
+                                            </TextBlock>
                                             <Button Style="{StaticResource SecondaryButton}" Content="Faire confiance" Padding="12,5" Margin="0,0,8,0"
                                                     ToolTip="Ce programme a été arrêté à tort ? Rempart ne l'arrêtera plus pour son comportement."
                                                     Visibility="{Binding CanTrustProgram, Converter={StaticResource BoolToVis}}"
