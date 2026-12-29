@@ -181,7 +181,8 @@ internal static class ScriptBrainTests
         string[] disguised =
         {
             "function dec($a,$b){[Byte]((-bnot($a-band$b))-band(-bnot((-bnot$a)-band(-bnot$b))))}", "$x = ($o[$i] -bor $k) - ($o[$i] -band $k)",
-            "$x = ($n + $m) - 2 * ($n -band $m)", "$r = (($p -band (-bnot $q)) -bor ((-bnot $p) -band $q)) -band 0xFF", "[int]$z=($u -bor $v) `\n -band -bnot ($u -band $v)"
+            "$x = ($n + $m) - 2 * ($n -band $m)", "$r = (($p -band (-bnot $q)) -bor ((-bnot $p) -band $q)) -band 0xFF", "[int]$z=($u -bor $v) `\n -band -bnot ($u -band $v)",
+            "$x = ($o[$i] -bor<# note #> $k) - ($o[$i] -band $k)"
         };
         string[] honest =
         {
@@ -189,6 +190,17 @@ internal static class ScriptBrainTests
             "$bits = $drapeaux -band (-bnot $retire) -bor $ajoute", "$t = ($largeur + $marge) * 2 - ($bord + 1)", "$m = ($haut -shl 8) -bor $bas", "$c = $a -bxor $b", ""
         };
         truth("Déchiffrement déguisé : toutes les écritures reconnues", disguised.All(DisguisedXor.In), $"{disguised.Length} façons de l'écrire");
+        string Many(string piece, int chars) => string.Concat(Enumerable.Repeat(piece, chars / piece.Length));
+        string[] traps =
+        {
+            Many("(", 1_900_000) + "$a -band $b", Many("$a -band $b + ", 1_900_000), string.Concat(Enumerable.Range(0, 200_000).Select(n => $"$v{n} -bor ")),
+            Many("(($a -bor $b) - ($a -band $c));", 1_900_000), Many("-bnot ", 1_900_000) + "$a -band $b", Many("<#", 1_900_000) + " -band ", Many("$a[", 1_900_000) + " -band $b",
+            Many("($a -bor $b) - ($a -band ($b + 0)) * 1 + ", 1_900_000)
+        };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        long[] times = traps.Select(t => { clock.Restart(); DisguisedXor.In(t); return clock.ElapsedMilliseconds; }).ToArray();
+        truth("Scripts piégés : l'analyse ne traîne pas", times.All(t => t < 4_000), $"{times.Max()} ms au plus pour 1,9 million de lettres ({string.Join(", ", times)})");
+        truth("Déchiffrement déguisé noyé derrière 5 000 faux calculs : retrouvé", DisguisedXor.In(Many("$q = ($a -band 0xF0) -bor ($b -band 0x0F);\r\n", 220_000) + disguised[1]), "aucune limite à épuiser");
         truth("Calculs honnêtes laissés tranquilles", !honest.Any(DisguisedXor.In), "masques de réseau, drapeaux, couleurs, écriture normale");
         string breaks = S("if($ExecutionContext.SessionState.Lang", "uageMode -ne 'Full", "Language'){$r=[Management.Automation.Runspaces.RunspaceFactory]::Create", "Runspace();$r.Open();$p=$r.CreatePipeline();") +
                         S("$p.Commands.Add", "Script((Get-", "Content -Path $MyInvo", "cation.MyCommand.Path -Raw));$p.Invoke();return};\r\n");

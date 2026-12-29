@@ -14,7 +14,7 @@ public static class RansomPortal
     public const string RuleId = "PE.RANSOM.PORTAL";
 
     /// <summary>L'adresse et les sauvegardes, ou l'adresse et assez de mots de chantage autour d'elle.</summary>
-    private const int Score = 65, MostBytes = 32 * 1024 * 1024, AddressLetters = 56, Around = 3000, FewestWords = 3, MostAddresses = 200;
+    private const int Score = 65, MostBytes = 32 * 1024 * 1024, AddressLetters = 56, Around = 3000, FewestWords = 3, MostTexts = 200;
 
     private static string U(string masked) => masked.Replace("{~}", "", StringComparison.Ordinal);
 
@@ -33,28 +33,20 @@ public static class RansomPortal
             return null;
         }
 
+        int texts = 0;
         bool backups = pe.ImportsByDll.Keys.Any(d => d.Equals(Backups, StringComparison.OrdinalIgnoreCase));
         foreach (bool wide in new[] { false, true })
         {
             byte[] mark = wide ? Wide : Narrow;
-            int at = 0;
-            for (int n = 0; n < MostAddresses; n++)
+            for (int at = 0, next; (next = file[at..].IndexOf(mark)) >= 0; at += mark.Length)
             {
-                int next = file[at..].IndexOf(mark);
-                if (next < 0)
-                {
-                    break;
-                }
-
                 at += next;
-                if (IsAddress(file, at, wide ? 2 : 1) && (backups || Blackmail(file, at)))
+                if (IsAddress(file, at, wide ? 2 : 1) && (backups || texts++ < MostTexts && Blackmail(file, at)))
                 {
                     return new ThreatFinding(RuleId, "Rempart:Ransom/PaymentSite", ThreatCategory.Ransomware, Score, backups
                         ? "Ce programme porte l'adresse d'un site caché du réseau Tor et sait agir sur les sauvegardes de Windows : la marque d'un rançongiciel."
                         : "Ce programme porte l'adresse d'un site caché du réseau Tor, au milieu d'un texte de demande de rançon.");
                 }
-
-                at += mark.Length;
             }
         }
 

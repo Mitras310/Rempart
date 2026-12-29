@@ -8,7 +8,8 @@ namespace Rempart.Core.Engine.Scripts;
 /// </summary>
 public static class DisguisedXor
 {
-    private const int MostChars = 2_000_000, MostTokens = 90, MostRuns = 400, FewestOperations = 3;
+    /// <summary>Un calcul est lu sur 90 éléments au plus, et tout le script en 12 millions de pas : un texte piégé ne peut pas faire traîner l'analyse.</summary>
+    private const int MostChars = 2_000_000, MostTokens = 90, FewestOperations = 3, FewestTokens = 7, MostSteps = 12_000_000;
 
     private enum Kind { Open, Close, Not, And, Or, Plus, Minus, Times, Number, Variable }
 
@@ -31,8 +32,8 @@ public static class DisguisedXor
         }
 
         var run = new List<Token>();
-        var names = new List<string>();
-        int runs = 0;
+        var names = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var reader = new Reader(run);
         for (int i = 0; i <= text.Length;)
         {
             int next = i < text.Length ? Read(text, i, run, names) : -1;
@@ -42,9 +43,9 @@ public static class DisguisedXor
                 continue;
             }
 
-            if (run.Count >= 7 && names.Count >= 2 && run.Exists(t => t.Kind is Kind.And or Kind.Or) && (++runs > MostRuns || Hides(run)))
+            if (run.Count >= FewestTokens && names.Count >= 2 && run.Exists(t => t.Kind is Kind.And or Kind.Or) && Hides(run, reader))
             {
-                return runs <= MostRuns;
+                return true;
             }
 
             run.Clear();
@@ -56,12 +57,19 @@ public static class DisguisedXor
     }
 
     /// <summary>Lit un élément de calcul et rend la position suivante ; -1 si ce qui est écrit là n'en est pas un.</summary>
-    private static int Read(string text, int at, List<Token> run, List<string> names)
+    private static int Read(string text, int at, List<Token> run, Dictionary<string, int> names)
     {
         char c = text[at];
         if (char.IsWhiteSpace(c) || c == '`')
         {
             return at + 1;
+        }
+
+        if (c == '<' && at + 1 < text.Length && text[at + 1] == '#')
+        {
+            // Une remarque glissée au milieu du calcul ne le change pas.
+            int close = text.IndexOf("#>", at + 2, Math.Min(400, text.Length - at - 2), StringComparison.Ordinal);
+            return close > 0 ? close + 2 : -1;
         }
 
         Kind? simple = c switch { '(' => Kind.Open, ')' => Kind.Close, '+' => Kind.Plus, '*' => Kind.Times, _ => null };
@@ -150,12 +158,10 @@ public static class DisguisedXor
             }
         }
 
-        string name = text[at..stop].Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant();
-        int index = names.IndexOf(name);
-        if (index < 0)
+        string name = text[at..stop].Replace(" ", "", StringComparison.Ordinal);
+        if (!names.TryGetValue(name, out int index))
         {
-            index = names.Count;
-            names.Add(name);
+            names[name] = index = names.Count;
         }
 
         run.Add(new Token(Kind.Variable, index));
@@ -163,24 +169,31 @@ public static class DisguisedXor
     }
 
     /// <summary>Un des calculs de cette suite d'éléments donne-t-il toujours un « ou exclusif » de ses deux variables ?</summary>
-    private static bool Hides(List<Token> run)
+    private static bool Hides(List<Token> run, Reader reader)
     {
-        for (int from = 0; from + 7 <= run.Count; from++)
+        // Nombre d'opérations dans les 90 éléments qui suivent, tenu à jour en avançant : sans trois d'entre elles, rien à calculer.
+        int ahead = 0, seen = 0;
+        for (int from = 0; from + FewestTokens <= run.Count && reader.Steps < MostSteps; from++)
         {
-            if (run[from].Kind is not (Kind.Open or Kind.Not or Kind.Variable or Kind.Number))
+            for (; seen < run.Count && seen < from + MostTokens; seen++)
+            {
+                ahead += Counts(run[seen]) ? 1 : 0;
+            }
+
+            int operations = ahead;
+            ahead -= Counts(run[from]) ? 1 : 0;
+            if (operations < FewestOperations || run[from].Kind is not (Kind.Open or Kind.Not or Kind.Variable or Kind.Number))
             {
                 continue;
             }
 
-            var reader = new Reader(run, from);
-            reader.Value();
-            if (reader.Operations < FewestOperations || reader.Variables.Count != 2 || reader.At - from > MostTokens)
+            reader.Compute(from, 0, 0);
+            if (reader.Operations < FewestOperations || !reader.TwoVariables)
             {
                 continue;
             }
 
-            int first = reader.Variables.Min(), second = reader.Variables.Max();
-            if (Trials.All(t => new Reader(run, from) { First = first, A = t.A, B = t.B }.Value() is { } result && (result & 0xFF) == (t.A ^ t.B)))
+            if (Array.TrueForAll(Trials, t => reader.Compute(from, t.A, t.B) is { } result && (result & 0xFF) == (t.A ^ t.B)))
             {
                 return true;
             }
@@ -189,22 +202,30 @@ public static class DisguisedXor
         return false;
     }
 
+    private static bool Counts(Token token) => token.Kind is Kind.Not or Kind.And or Kind.Or or Kind.Plus or Kind.Minus;
+
     /// <summary>Calcule une expression, avec l'ordre des opérations de PowerShell.</summary>
-    private sealed class Reader(List<Token> tokens, int at)
+    private sealed class Reader(List<Token> tokens)
     {
-        private int _depth;
+        private int _depth, _end, _first, _second;
+        private long _a, _b;
 
-        public int At { get; private set; } = at;
+        private int At { get; set; }
         public int Operations { get; private set; }
-        public HashSet<int> Variables { get; } = new();
-        public int First { get; init; }
-        public long A { get; init; }
-        public long B { get; init; }
+        public int Steps { get; private set; }
+        public bool TwoVariables => _second >= 0;
 
-        private Kind? Next => At < tokens.Count ? tokens[At].Kind : null;
+        private Kind? Next => At < _end ? tokens[At].Kind : null;
+
+        /// <summary>Le calcul qui commence là, avec ces deux nombres. Il s'arrête à la troisième variable : ce n'est plus celui qu'on cherche.</summary>
+        public long? Compute(int from, long a, long b)
+        {
+            (At, _end, _depth, Operations, _first, _second, _a, _b) = (from, Math.Min(tokens.Count, from + MostTokens), 0, 0, -1, -1, a, b);
+            return Value();
+        }
 
         /// <summary>« -band » et « -bor » passent en dernier, de gauche à droite.</summary>
-        public long? Value()
+        private long? Value()
         {
             long? left = Sum();
             while (left is not null && Next is Kind.And or Kind.Or)
@@ -269,14 +290,29 @@ public static class DisguisedXor
                 return null;
             }
 
+            Steps++;
             var token = tokens[At++];
             switch (kind)
             {
                 case Kind.Number:
                     return token.Value;
                 case Kind.Variable:
-                    Variables.Add((int)token.Value);
-                    return token.Value == First ? A : B;
+                    int variable = (int)token.Value;
+                    if (_first < 0 || _first == variable)
+                    {
+                        _first = variable;
+                        return _a;
+                    }
+
+                    if (_second < 0 || _second == variable)
+                    {
+                        _second = variable;
+                        return _b;
+                    }
+
+                    At--;
+                    _end = At;
+                    return null;
                 case Kind.Not:
                 case Kind.Minus:
                     _depth++;
