@@ -406,11 +406,22 @@ function Start-FakeInternet([string]$LogFile) {
     $psi = New-Object Diagnostics.ProcessStartInfo($LabSimExe, "fi-servir `"$LogFile`"")
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
-    $script:FauxServeur = [Diagnostics.Process]::Start($psi)
-    Start-Sleep -Seconds 4
-    $v = Invoke-LabSim @('fi-verifier') 180
-    foreach ($line in @($v.Output -split "`r?`n" | Where-Object { $_.Trim() })) { Write-Line "  $line" $(if ($line -match '^\s*NON') { 'Yellow' } else { 'Gray' }) }
-    return ($v.Code -in 0, 5 -and -not $script:FauxServeur.HasExited)
+    # Une VM lente peut mettre plus de temps à le voir (29/12, 16:49) : quatre vérifications au plus avant de dire qu'il ne marche pas.
+    $fin = (Get-Date).AddMinutes(3)
+    for ($essai = 1; $essai -le 4 -and ($essai -eq 1 -or (Get-Date) -lt $fin); $essai++) {
+        if (-not $script:FauxServeur -or $script:FauxServeur.HasExited) { $script:FauxServeur = [Diagnostics.Process]::Start($psi) }
+        Start-Sleep -Seconds $(if ($essai -eq 1) { 4 } else { 10 })
+        $v = Invoke-LabSim @('fi-verifier') 180
+        $lignes = @($v.Output -split "`r?`n" | Where-Object { $_.Trim() })
+        foreach ($line in $lignes) { Write-Line "  $line" $(if ($line -match '^\s*NON') { 'Yellow' } else { 'Gray' }) }
+        if ($v.Code -in 0, 5 -and -not $script:FauxServeur.HasExited) { return $true }
+        $rate = (@($lignes | Where-Object { $_ -match '^\s*NON' } | ForEach-Object { $_.Trim() }) -join ' ; ')
+        if (-not $rate) { $rate = "code $($v.Code)" }
+        Write-Line "  Faux Internet pas encore prêt (essai $essai sur 4) : $rate" 'Yellow'
+        if ($Auto) { $null = Send-LabState $(if ($VerifSeule) { 'TRAVAIL' } else { 'TEST' }) "faux Internet pas encore prêt (essai $essai sur 4) : $rate" }
+        if ($rate -match 'Aucun vrai réseau') { return $false }   # un vrai réseau est branché : attendre n'y changerait rien
+    }
+    return $false
 }
 
 # Avant chaque virus : le précédent a pu fermer le faux Internet ou changer les réglages réseau.
@@ -427,12 +438,21 @@ function Test-FakeInternet {
 }
 
 # Serveurs contactés par un virus : lignes du journal du faux Internet écrites depuis son lancement, pour ses processus.
+# Windows appelle ses propres serveurs quand il veut (mises à jour…), parfois pendant un virus : ce n'est pas le virus (vu le 29/12, wuauclt.exe
+# compté pour un programme inoffensif). Un outil que les virus empruntent (PowerShell, rundll32…), ou un autre serveur, reste compté.
+function Test-WindowsOwnCall([string]$Image, [string]$Server) {
+    return $Image.StartsWith("$env:SystemRoot\", [StringComparison]::OrdinalIgnoreCase) -and
+        $Server -match '(^|\.)(microsoft|windows|windowsupdate|live|msn|msftconnecttest|msftncsi|office|skype|bing)\.(com|net)$' -and
+        [IO.Path]::GetFileNameWithoutExtension($Image) -in 'svchost', 'wuauclt', 'MoUsoCoreWorker', 'UsoClient', 'usocoreworker', 'SIHClient', 'backgroundTaskHost',
+        'taskhostw', 'CompatTelRunner', 'WaaSMedicAgent', 'DeviceCensus', 'SearchApp', 'smartscreen', 'lsass', 'explorer', 'RuntimeBroker', 'dllhost'
+}
+
 function Get-FakeContacts([int]$FromLine, $Pids) {
     if (-not $script:FauxJournal -or -not (Test-Path $script:FauxJournal)) { return @() }
     $rows = @(Get-Content $script:FauxJournal -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Skip $FromLine)
     return @($rows | ForEach-Object {
             $c = $_ -split "`t"
-            if ($c.Count -ge 9 -and $c[1] -in 'CONNEXION', 'TENTATIVE', 'FIN' -and [int]$c[2] -ne $PID -and
+            if ($c.Count -ge 9 -and $c[1] -in 'CONNEXION', 'TENTATIVE', 'FIN' -and [int]$c[2] -ne $PID -and -not (Test-WindowsOwnCall $c[3] $c[4]) -and
                 ($Pids.Contains([int]$c[2]) -or ($c[3] -and $c[3].StartsWith($DropDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)))) {
                 [pscustomobject]@{ Quoi = $c[1]; Serveur = $(if ($c[4]) { $c[4] } else { $c[5] }) + ':' + $c[6]; Octets = [long]$c[7]; Note = $c[8] }
             }
