@@ -32,6 +32,9 @@ $machine = ''
 try { $cs = Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 30; $machine = "$($cs.Manufacturer) $($cs.Model)" } catch { }
 if ($machine -notmatch 'innotek|VirtualBox') { Write-Host 'Ce script ne tourne que dans la VM.' -ForegroundColor Red; exit 9 }
 
+# L'instantané garde une fenêtre de l'Explorateur ouverte sur d'anciens lanceurs : fermée, pour qu'aucune touche ne puisse tomber dessus.
+if (-not $Reprise) { try { foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { $w.Quit() } } catch { } }
+
 # Un script du labo, dans cette même fenêtre. Pendant qu'il tourne, la fenêtre « Maintenance de Rempart » est signalée au PC.
 function Invoke-LabScript([string]$File, [string[]]$Options, [string]$What, [int]$Minutes) {
     $p = Start-Process powershell.exe -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $File) + $Options) -NoNewWindow -PassThru
@@ -77,6 +80,7 @@ function Start-LabTest {
 }
 
 # Où est l'interrupteur « Protection en temps réel » dans la page de Defender ? Lecture seule : c'est le PC qui clique dessus.
+# « COUPE » : l'interrupteur est déjà sur Désactivé, un clic de plus le rallumerait.
 function Find-DefenderSwitch {
     try {
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
@@ -86,6 +90,7 @@ function Find-DefenderSwitch {
         foreach ($w in @($windows | Where-Object { $_.Current.Name -match 'curit|Security' })) {
             foreach ($t in $w.FindAll('Descendants', $toggles)) {
                 if ($t.Current.Name -notmatch 'temps r|real-time') { continue }
+                if ($t.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::Off) { return 'COUPE' }
                 $r = $t.Current.BoundingRectangle
                 if ($r.Width -gt 0) { return ('{0},{1}' -f [int]($r.X + [Math]::Min(20, $r.Width / 2)), [int]($r.Y + $r.Height / 2)) }
             }
@@ -94,6 +99,29 @@ function Find-DefenderSwitch {
     catch { }
     return ''
 }
+
+# Defender : sa page est ouverte et lue ici, le PC y clique comme une personne.
+function Wait-DefenderOff {
+    $limit = (Get-Date).AddMinutes(10)
+    while ((Get-DefenderState).RealTime) {
+        if ((Get-Date) -gt $limit) { Stop-Auto 'la protection en temps réel de Defender est restée allumée' }
+        Send-LabState 'DEFENDER-A-OUVRIR' 'le PC peut ouvrir la page de Defender'
+        $where = ''
+        for ($i = 0; $i -lt 20 -and -not $where; $i++) { Start-Sleep -Seconds 2; $where = Find-DefenderSwitch }
+        if (-not $where) { continue }
+        if ($where -eq 'COUPE') { Send-LabState 'TRAVAIL' 'interrupteur déjà coupé, Defender finit de s''arrêter' }
+        else { Send-LabState 'DEFENDER-OUVERT' "page de Defender ouverte, interrupteur en ($where)" }
+        # Juste après un démarrage, Defender met parfois plus de 25 secondes à s'arrêter (vu le 29/12).
+        for ($i = 0; $i -lt 60 -and (Get-DefenderState).RealTime; $i++) { Start-Sleep -Seconds 1 }
+    }
+    Send-LabState 'DEFENDER-COUPE' 'Defender coupé dans la VM'
+    Get-Process SecHealthUI -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+# Une seule partie automatique à la fois : la VM est parfois lente à réagir, et le PC retape alors sa commande.
+$alone = $false
+$only = New-Object Threading.Mutex($true, "Global\RempartLaboAuto-$([bool]$Suite)", [ref]$alone)
+if (-not $alone) { exit 0 }
 
 # ------------------------------------------------------------------ 1. Sans droits particuliers : copie du labo, puis demande à Windows
 if (-not $Suite) {
@@ -112,6 +140,7 @@ if (-not $Suite) {
 }
 
 if ($Reprise) {
+    Wait-DefenderOff
     Send-LabState 'TEST' 'reprise du test là où il en était'
     Start-LabTest
     exit 0
@@ -124,7 +153,7 @@ for ($try = 1; $try -le 2 -and $code -ne 0; $try++) {
     if ($try -gt 1) { Send-LabState 'TRAVAIL' "installation à refaire (code $code)" }
     $code = Invoke-LabScript "$Lab\SANS-PILOTE\setup-lab-sans-pilote.ps1" @('-Copie', '-Auto') 'Installation' 12
 }
-if ($code -ne 0) { Stop-Auto "l'installation de Rempart n'a pas marché (code $code)" }
+if ($code -ne 0) { Stop-Auto "l'installation de Rempart n'a pas marché (code $code) : $(Get-Content "$Lab\AUTO\raison.txt" -Raw -ErrorAction SilentlyContinue)" }
 Send-LabState 'TRAVAIL' "Rempart $((Get-Item "$env:ProgramFiles\Rempart\Rempart.Service.exe").VersionInfo.ProductVersion) installé et contrôlé"
 
 # ------------------------------------------------------------------ 3. Le lot
@@ -133,22 +162,35 @@ if ($Mode -eq 'VIRUS') {
     if (-not $hasKey) { Send-LabState 'CLE' 'ta clé MalwareBazaar n''est pas dans l''instantané : colle-la dans la fenêtre de la VM' }
     else { Send-LabState 'TRAVAIL' 'préparation du lot (échantillons rangés masqués, rien n''est ouvert)' }
     $lot = "$Lab\vv-lot\lot.tsv"
+    # Lot ciblé (prepare-lab.ps1 -Cible) : ces virus-là, déjà connus, pour vérifier des corrections. Sinon un lot neuf.
+    $cible = "$Lab\VRAIS-VIRUS\lot-cible.tsv"
+    $choix = @('--exclure', "$Lab\VRAIS-VIRUS\deja-testes.txt")
+    $voulu, $minimum = 40, 10
+    if (Test-Path $cible) { $choix = @('--meme-lot', $cible); $voulu = @(Import-Csv $cible -Delimiter "`t" -Encoding UTF8).Count; $minimum = 1 }
+    # L'instantané peut contenir un ancien lot : sans cela, un téléchargement raté le ferait repasser pour un lot neuf.
+    foreach ($ancien in $lot, "$Lab\vv-lot\resume-lot.txt") { if (Test-Path $ancien) { Remove-Item $ancien -Force } }
     $count = 0
-    for ($try = 1; $try -le 3 -and $count -lt 40; $try++) {
+    for ($try = 1; $try -le 3 -and $count -lt $voulu; $try++) {
         if ($try -gt 1) { Send-LabState 'TRAVAIL' "seulement $count échantillons : nouvel essai ($try)"; Start-Sleep -Seconds 45 }
-        & "$Lab\LabSim\Rempart.LabSim.exe" vv-telecharger "$Lab\vv-lot" --exclure "$Lab\VRAIS-VIRUS\deja-testes.txt" | Out-Host
+        & "$Lab\LabSim\Rempart.LabSim.exe" vv-telecharger "$Lab\vv-lot" @choix | Out-Host
+        if ($LASTEXITCODE -eq 6) { Send-LabState 'CLE' 'MalwareBazaar refuse la clé gardée : colles-en une neuve dans la fenêtre de la VM' }
         $count = if (Test-Path $lot) { @(Import-Csv $lot -Delimiter "`t" -Encoding UTF8).Count } else { 0 }
     }
-    if ($count -lt 10) { Stop-Auto "le lot n'a pas pu être préparé ($count échantillons)" }
+    if ($count -lt $minimum) { Stop-Auto "le lot n'a pas pu être préparé ($count échantillons)" }
     Send-LabState 'TRAVAIL' "$count échantillons prêts"
 }
 else {
+    # Une répétition se fait sans aucun virus : un ancien lot gardé par l'instantané est retiré de la VM.
+    foreach ($ancien in "$Lab\vv-lot", "$Lab\vv-stock") { if (Test-Path $ancien) { Remove-Item $ancien -Recurse -Force } }
     $tmp = "$Lab\essai-inoffensif"
     New-Item -ItemType Directory -Force $tmp | Out-Null
     foreach ($name in 'hostname.exe', 'where.exe', 'whoami.exe') { Copy-Item "$env:SystemRoot\System32\$name" $tmp -Force }
     Set-Content "$tmp\bonjour.bat" '@echo repetition sans virus' -Encoding ASCII
-    if (Test-Path "$tmp.zip") { Remove-Item "$tmp.zip" -Force }
-    Compress-Archive -Path "$tmp\*" -DestinationPath "$tmp.zip"
+    # Les antivirus lisent encore ces fichiers tout neufs : occupés, on attend un peu et on recommence.
+    for ($try = 1; $try -le 10; $try++) {
+        try { Compress-Archive -Path "$tmp\*" -DestinationPath "$tmp.zip" -Force -ErrorAction Stop; break }
+        catch { if ($try -eq 10) { throw }; Start-Sleep -Seconds 3 }
+    }
     Send-LabState 'TRAVAIL' "lot inoffensif prêt ; clé MalwareBazaar gardée dans l'instantané : $(if ($hasKey) { 'oui' } else { 'non' })"
 }
 
@@ -167,18 +209,8 @@ while ((Get-LabOrder) -ne 'ISOLE') {
     Start-Sleep -Seconds 2
 }
 
-# ------------------------------------------------------------------ 5. Defender : sa fenêtre est ouverte ici, le PC y clique comme une personne
-$limit = (Get-Date).AddMinutes(5)
-while ((Get-DefenderState).RealTime) {
-    if ((Get-Date) -gt $limit) { Stop-Auto 'la protection en temps réel de Defender est restée allumée' }
-    Start-Process 'windowsdefender://threatsettings'
-    $where = ''
-    for ($i = 0; $i -lt 10 -and -not $where; $i++) { Start-Sleep -Seconds 2; $where = Find-DefenderSwitch }
-    Send-LabState 'DEFENDER-OUVERT' "page de Defender ouverte, interrupteur en ($where)"
-    for ($i = 0; $i -lt 25 -and (Get-DefenderState).RealTime; $i++) { Start-Sleep -Seconds 1 }
-}
-Send-LabState 'DEFENDER-COUPE' 'Defender coupé dans la VM'
-Get-Process SecHealthUI -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# ------------------------------------------------------------------ 5. Defender
+Wait-DefenderOff
 
 # ------------------------------------------------------------------ 6. Dernier contrôle (isolement, Rempart, faux Internet), puis le test
 $options = @('-FauxInternet', '-VerifSeule', '-Auto')

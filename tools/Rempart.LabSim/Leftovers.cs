@@ -77,6 +77,7 @@ internal static class Leftovers
     // Une ligne = heure (ticks UTC), nature, PID, PID du parent, chemin, nouveau chemin.
     //   P programme lancé ; C fichier créé, R renommé ou déplacé, D supprimé, vus par le noyau (avec leur auteur) ;
     //   N fichier créé, vu sur le disque ; M fichier renommé, vu sur le disque ; X battement (état du suivi).
+    // Toutes les heures viennent d'une seule horloge, celle du noyau ; un battement porte en plus celle du PC (dernière colonne).
 
     private static int Follow(string journal, string root, int milliseconds)
     {
@@ -115,8 +116,9 @@ internal static class Leftovers
         {
             IncludeSubdirectories = true, InternalBufferSize = 1024 * 1024, NotifyFilter = NotifyFilters.FileName
         };
-        watcher.Created += (_, e) => Add(DateTime.UtcNow, 'N', 0, 0, e.FullPath);
-        watcher.Renamed += (_, e) => Add(DateTime.UtcNow, 'M', 0, 0, e.OldFullPath ?? "", e.FullPath);
+        var kernelClock = new KernelClock();
+        watcher.Created += (_, e) => Add(kernelClock.Now, 'N', 0, 0, e.FullPath);
+        watcher.Renamed += (_, e) => Add(kernelClock.Now, 'M', 0, 0, e.OldFullPath ?? "", e.FullPath);
         watcher.Error += (_, _) => Interlocked.Increment(ref lost);
         watcher.EnableRaisingEvents = true;
 
@@ -124,7 +126,7 @@ internal static class Leftovers
         string kernel;
         try
         {
-            session = OpenSession(prefix, Add);
+            session = OpenSession(prefix, Add, kernelClock);
             kernel = Kernel;
         }
         catch (Exception ex)
@@ -133,7 +135,8 @@ internal static class Leftovers
         }
 
         // Battement : avec le noyau, il passe par lui. Le voir revenir prouve que tout ce qui le précède est déjà arrivé.
-        void Beat(DateTime utc) => Add(utc, 'X', Environment.ProcessId, (int)Math.Min(int.MaxValue, Interlocked.Read(ref lost) + (session?.EventsLost ?? 0)), kernel, "");
+        void Beat(DateTime utc, DateTime real) => Add(utc, 'X', Environment.ProcessId, (int)Math.Min(int.MaxValue, Interlocked.Read(ref lost) + (session?.EventsLost ?? 0)), kernel,
+            real.Ticks.ToString(CultureInfo.InvariantCulture));
         if (session is not null)
         {
             _onBeat = Beat;
@@ -163,13 +166,13 @@ internal static class Leftovers
                 nextBeat = clock.ElapsedMilliseconds + 300;
                 if (session is null || kernel != Kernel)
                 {
-                    Beat(DateTime.UtcNow);
+                    Beat(kernelClock.Now, DateTime.UtcNow);
                 }
                 else
                 {
                     try
                     {
-                        BeatSource.Log.Beat(DateTime.UtcNow.Ticks);
+                        BeatSource.Log.Beat(DateTime.UtcNow.Ticks, Stopwatch.GetTimestamp());
                         session.Flush(); // les événements du noyau arrivent par paquets
                     }
                     catch (Exception ex) when (ex is COMException or InvalidOperationException)
@@ -185,16 +188,16 @@ internal static class Leftovers
         return 0;
     }
 
-    private static Action<DateTime>? _onBeat;
+    private static Action<DateTime, DateTime>? _onBeat;
 
-    /// <summary>Événement que le suivi s'envoie à lui-même à travers Windows : il porte l'heure du PC, Windows y ajoute celle du noyau.</summary>
+    /// <summary>Événement que le suivi s'envoie à lui-même à travers Windows : il porte l'heure du PC et le compteur du processeur, Windows y ajoute l'heure du noyau.</summary>
     [System.Diagnostics.Tracing.EventSource(Name = "Rempart-LabSim-Battement")]
     private sealed class BeatSource : System.Diagnostics.Tracing.EventSource
     {
         public static readonly BeatSource Log = new();
 
         [System.Diagnostics.Tracing.Event(1)]
-        public void Beat(long ticks) => WriteEvent(1, ticks);
+        public void Beat(long ticks, long counter) => WriteEvent(1, ticks, counter);
     }
 
     /// <summary>Écoute le battement sans passer par Windows (essai, sans droits administrateur).</summary>
@@ -212,7 +215,7 @@ internal static class Leftovers
 
         protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs e)
         {
-            if (e is { EventId: 1, Payload: [long ticks] })
+            if (e is { EventId: 1, Payload: [long ticks, long] })
             {
                 Heard = ticks;
             }
@@ -220,37 +223,36 @@ internal static class Leftovers
     }
 
     /// <summary>
-    /// Dans une VM, l'horloge des événements du noyau dérive de celle du PC (test du 27/12 : de 20 s de retard à 44 s d'avance en
-    /// 20 minutes), et plus aucun fichier n'était relié à son auteur. Chaque battement donne l'écart du moment.
+    /// Dans une VM chargée, l'horloge du PC tourne entre 0,5 et 1,15 fois la vitesse de celle des événements du noyau (mesuré le 29/12 ;
+    /// le 27/12 : de 20 s de retard à 44 s d'avance en 20 minutes). Comparer les deux, même recalées souvent, mélange l'ordre des faits.
+    /// Tout est donc daté par l'horloge du noyau, qui suit le compteur du processeur : un seul battement suffit à les relier.
     /// </summary>
     internal sealed class KernelClock
     {
-        private long _offset;
-        private bool _known;
+        private long _base;
 
-        public void Beat(DateTime stamped, long real)
-        {
-            _offset = real - stamped.Ticks;
-            _known = true;
-        }
+        public void Beat(DateTime stamped, long counter) => Interlocked.CompareExchange(ref _base, stamped.Ticks - ToTicks(counter), 0);
 
-        /// <summary>Heure du PC ; avant le premier battement, celle de l'arrivée.</summary>
-        public DateTime Correct(DateTime stamped) => _known ? stamped.AddTicks(_offset) : DateTime.UtcNow;
+        public DateTime At(long counter) => Interlocked.Read(ref _base) is var known and not 0 ? new DateTime(known + ToTicks(counter), DateTimeKind.Utc) : DateTime.UtcNow;
+
+        /// <summary>Heure du noyau, maintenant ; avant le premier battement, celle du PC.</summary>
+        public DateTime Now => At(Stopwatch.GetTimestamp());
+
+        private static long ToTicks(long counter) => (long)((Int128)counter * TimeSpan.TicksPerSecond / Stopwatch.Frequency);
     }
 
-    private static TraceEventSession OpenSession(string prefix, Action<DateTime, char, int, int, string, string> add)
+    private static TraceEventSession OpenSession(string prefix, Action<DateTime, char, int, int, string, string> add, KernelClock clock)
     {
-        var clock = new KernelClock();
         var session = new TraceEventSession(SessionName, TraceEventSessionOptions.Create) { StopOnDispose = true, BufferSizeMB = 64 };
         try
         {
             session.Source.AllEvents += e =>
             {
-                if (e.ProviderGuid == BeatSource.Log.Guid && (int)e.ID == 1 && e.EventData() is { Length: >= 8 } data)
+                if (e.ProviderGuid == BeatSource.Log.Guid && (int)e.ID == 1 && e.EventData() is { Length: >= 16 } data)
                 {
                     long real = BitConverter.ToInt64(data);
-                    clock.Beat(e.TimeStamp.ToUniversalTime(), real);
-                    _onBeat?.Invoke(new DateTime(real, DateTimeKind.Utc));
+                    clock.Beat(e.TimeStamp.ToUniversalTime(), BitConverter.ToInt64(data, 8));
+                    _onBeat?.Invoke(e.TimeStamp.ToUniversalTime(), new DateTime(real, DateTimeKind.Utc));
                 }
             };
             var parser = new RegisteredTraceEventParser(session.Source);
@@ -258,7 +260,7 @@ internal static class Leftovers
             {
                 try
                 {
-                    var utc = clock.Correct(e.TimeStamp.ToUniversalTime());
+                    var utc = e.TimeStamp.ToUniversalTime();
                     int id = (int)e.ID;
                     if (e.ProviderGuid == KernelProcess && id == 1)
                     {
@@ -390,15 +392,62 @@ internal static class Leftovers
     }
 
     /// <summary>Lit le journal du suivi et dit ce que ce virus (et ce qu'il a lancé) a créé, puis ce qui existe encore.</summary>
-    internal static Outcome Analyze(IEnumerable<string> journal, int rootPid, DateTime from, DateTime to, string sample, bool msi, string ownFolder)
+    /// <summary>Heure du noyau qui correspond à une heure du PC, d'après les battements qui l'entourent.</summary>
+    private static long ToKernelTime(IReadOnlyList<(long Kernel, long Real)> beats, long real)
+    {
+        int next = 0;
+        while (next < beats.Count && beats[next].Real <= real)
+        {
+            next++;
+        }
+
+        if (beats.Count == 0)
+        {
+            return real;
+        }
+
+        if (next == 0 || next == beats.Count)
+        {
+            var edge = beats[next == 0 ? 0 : next - 1];
+            return edge.Kernel + real - edge.Real;
+        }
+
+        var (before, after) = (beats[next - 1], beats[next]);
+        return before.Kernel + (long)((double)(real - before.Real) / (after.Real - before.Real) * (after.Kernel - before.Kernel));
+    }
+
+    /// <summary>Heure du PC portée par un battement (les journaux d'avant le 29/12 n'en avaient qu'une).</summary>
+    private static bool TryBeat(string line, out (long Kernel, long Real) beat)
+    {
+        beat = default;
+        string[] c = line.Split('\t');
+        if (c.Length < 6 || c[1] != "X" || !long.TryParse(c[0], out long kernel))
+        {
+            return false;
+        }
+
+        beat = (kernel, long.TryParse(c[5], out long real) ? real : kernel);
+        return true;
+    }
+
+    internal static Outcome Analyze(IReadOnlyCollection<string> journal, int rootPid, DateTime from, DateTime to, string sample, bool msi, string ownFolder)
     {
         var outcome = new Outcome();
         var images = new Dictionary<int, string>();
         var family = new HashSet<int> { rootPid };
         var files = new Dictionary<string, Trace>(StringComparer.OrdinalIgnoreCase);
         var events = new List<(long Ticks, int Order, char Kind, int Pid, int Parent, string Path, string To)>();
-        long since = from.Ticks, until = to.Ticks, lostBefore = 0;
-        // Le disque parle toujours après le noyau ; les deux horloges, remises d'accord, peuvent encore différer de quelques millisecondes.
+        var beats = new List<(long Kernel, long Real)>();
+        foreach (string line in journal)
+        {
+            if (TryBeat(line, out var beat))
+            {
+                beats.Add(beat);
+            }
+        }
+
+        long since = ToKernelTime(beats, from.Ticks), until = ToKernelTime(beats, to.Ticks), lostBefore = 0;
+        // Le disque parle presque toujours après le noyau, à quelques millisecondes près.
         long diskLag = 20 * TimeSpan.TicksPerMillisecond;
 
         foreach (string line in journal)
@@ -677,7 +726,7 @@ internal static class Leftovers
                 stream.Seek(-Math.Min(stream.Length, 64 * 1024), SeekOrigin.End);
                 using var reader = new StreamReader(stream, Utf8);
                 string? last = reader.ReadToEnd().Split('\n').LastOrDefault(l => l.Contains("\tX\t", StringComparison.Ordinal));
-                if (last is not null && long.TryParse(last.Split('\t')[0], out long ticks) && ticks >= to.AddSeconds(1).Ticks)
+                if (last is not null && TryBeat(last.TrimEnd('\r'), out var beat) && beat.Real >= to.AddSeconds(1).Ticks)
                 {
                     return true;
                 }
@@ -1019,8 +1068,10 @@ internal static class Leftovers
         var outcome = Analyze(ReadShared(journal), pid, from, to, "", false, Path.GetFullPath(folder));
         string[] expected = { "ecrit-par-l-enfant.txt", "ecrit-par-le-temoin.txt", "renomme-par-le-temoin.txt" };
         var linked = outcome.Left.Where(l => l.Link == Link.Virus).Select(l => Path.GetFileName(l.Path)).Order(StringComparer.Ordinal).ToArray();
-        bool ok = linked.SequenceEqual(expected) && outcome.RemovedItself == 1;
-        Console.WriteLine($"{(ok ? "VU" : "PAS VU")} : {linked.Length} fichier(s) sur 3 reliés à leur auteur, {outcome.RemovedItself} effacé sur 1 ; suivi : {outcome.Tracking}" +
+        // Dans la VM, le témoin est lancé depuis le dossier du labo : ce qu'il efface est compté avec « nos » programmes.
+        int erased = outcome.RemovedItself + outcome.RemovedByRempart;
+        bool ok = linked.SequenceEqual(expected) && erased == 1;
+        Console.WriteLine($"{(ok ? "VU" : "PAS VU")} : {linked.Length} fichier(s) sur 3 reliés à leur auteur, {erased} effacé sur 1 ; suivi : {outcome.Tracking}" +
                           (outcome.Lost > 0 ? $", {outcome.Lost} événement(s) perdu(s)" : ""));
         return ok ? 0 : 5;
     }
@@ -1106,21 +1157,27 @@ internal static class Leftovers
         var during = Analyze(new[] { Beat(-2, 40), Beat(1, 43) }, 100, start, start.AddSeconds(5), "", false, "\0");
         check("Relevé incomplet : dit, et seulement pour le virus concerné", before.Complete && !during.Complete && during.Lost == 3, $"{before.Lost}, {during.Lost}");
 
-        var reused = Analyze(journal.Append(Line(1.45, 'P', 120, 300, @"C:\Windows\notepad.exe")).Concat(New(1.46, 120, "autre.exe")), 100, start, start.AddSeconds(1.9),
+        var reused = Analyze(journal.Append(Line(1.45, 'P', 120, 300, @"C:\Windows\notepad.exe")).Concat(New(1.46, 120, "autre.exe")).ToList(), 100, start, start.AddSeconds(1.9),
             @"C:\virus.exe", false, "\0");
         check("Numéro de programme réutilisé : plus de la famille", reused.Left.Any(l => l.Path.EndsWith("autre.exe", StringComparison.Ordinal) && l.Link == Link.Other) &&
             reused.Left.Any(l => l.Path.EndsWith("petit-fils.bat", StringComparison.Ordinal) && l.Link == Link.Virus), "");
 
-        // Horloge du noyau qui dérive (VM du 27/12) : chaque battement donne l'écart, l'heure du PC est retrouvée.
         var drifting = new KernelClock();
-        drifting.Beat(start.AddSeconds(-44), start.Ticks);
-        bool late = drifting.Correct(start.AddSeconds(-43)) == start.AddSeconds(1);
-        drifting.Beat(start.AddSeconds(30), start.AddSeconds(10).Ticks);
-        check("Horloge du noyau décalée : remise à l'heure", late && drifting.Correct(start.AddSeconds(31)) == start.AddSeconds(11), "");
+        drifting.Beat(start.AddSeconds(-43), 5 * Stopwatch.Frequency);
+        drifting.Beat(start, 6 * Stopwatch.Frequency); // le premier battement suffit, un battement retardé n'y change rien
+        check("Horloge du noyau : suivie par le compteur du processeur", drifting.At(65 * Stopwatch.Frequency) == start.AddSeconds(17), "");
+
+        // Horloge du PC deux fois trop lente (VM chargée) : 10 s du PC valent 20 s du noyau.
+        string Tick(double seconds) => $"{start.AddSeconds(seconds * 2).Ticks}\tX\t9\t0\tnoyau\t{start.AddSeconds(seconds).Ticks}";
+        var slow = new List<string> { Tick(0), Tick(5), Tick(10), Tick(20) };
+        slow.AddRange(new[] { Line(11, 'P', 100, 90, @"C:\virus.exe"), Line(19.5, 'C', 100, 0, At("depose.txt")), Line(19.51, 'N', 0, 0, At("depose.txt")),
+            Line(21, 'C', 100, 0, At("charge.dat")), Line(21.01, 'N', 0, 0, At("charge.dat")) });
+        var halved = Analyze(slow, 100, start.AddSeconds(5), start.AddSeconds(10), @"C:\virus.exe", false, "\0");
+        check("Horloge du PC deux fois trop lente : la bonne période est relue", halved is { Created: 1, Left: [{ Link: Link.Virus }] }, halved.Created.ToString(CultureInfo.InvariantCulture));
 
         using (var ear = new BeatListener())
         {
-            BeatSource.Log.Beat(start.Ticks);
+            BeatSource.Log.Beat(start.Ticks, 1);
             check("Battement émis, avec l'heure du PC", BeatSource.Log.ConstructionException is null && ear.Heard == start.Ticks, BeatSource.Log.ConstructionException?.Message ?? "");
         }
 

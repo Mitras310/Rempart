@@ -433,6 +433,7 @@ if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Securit
 function Stop-Setup([string]$Message) {
     Write-Host ""
     Write-Host $Message -ForegroundColor Red
+    if ($Auto) { Set-Content -Path (Join-Path $dst 'AUTO\raison.txt') -Value $Message -Encoding UTF8 -ErrorAction SilentlyContinue }
     if (-not $Auto) { Read-Host "Appuyez sur Entree pour fermer" | Out-Null }
     exit 1
 }
@@ -498,7 +499,7 @@ else {
 }
 
 Write-Host "==> Installation de Rempart" -ForegroundColor Cyan
-$options = if ($Auto) { @('-NoPrompt') } else { @() }
+$options = @(if ($Auto) { '-NoPrompt' })   # @( ) indispensable : un tableau d'un seul mot redevient un mot, que PowerShell passe lettre par lettre
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$dst\Rempart\install.ps1" @options
 $installCode = $LASTEXITCODE
 

@@ -44,7 +44,10 @@ $Journal = Join-Path $Dossier 'journal.txt'
 # ------------------------------------------------------------------ Outils
 function Write-Step([string]$Text, [string]$Color = 'Gray') {
     Write-Host ('{0:HH:mm:ss}  {1}' -f (Get-Date), $Text) -ForegroundColor $Color
-    if (Test-Path $Dossier) { Add-Content -LiteralPath $Journal -Value ('{0:HH:mm:ss}  {1}' -f (Get-Date), $Text) -Encoding UTF8 }
+    if (-not (Test-Path $Dossier)) { return }
+    # Journal lu par quelqu'un d'autre (ou un antivirus) à cet instant : on réessaie, et le test continue quoi qu'il arrive.
+    $line = '{0:HH:mm:ss}  {1}' -f (Get-Date), $Text
+    for ($i = 0; $i -lt 10; $i++) { try { Add-Content -LiteralPath $Journal -Value $line -Encoding UTF8 -ErrorAction Stop; return } catch { Start-Sleep -Milliseconds 200 } }
 }
 
 # Une commande de VirtualBox. Son message d'erreur est gardé (stderr n'est pas une exception ici).
@@ -99,7 +102,14 @@ function Get-TextScan([string]$Text) {
     return $codes.ToArray()
 }
 
+# Pavé numérique éteint, ses touches 2 et 8 valent « flèche bas » et « flèche haut » : le texte arriverait troué (vu le 29/12).
+function Set-NumLock {
+    $lit = Use-VmSession { param($session) @($session.Console.Keyboard.KeyboardLEDs) -contains 1 }
+    if (-not $lit) { Send-Scan @('45', 'c5'); Start-Sleep -Milliseconds 300 }
+}
+
 function Send-Text([string]$Text) {
+    Set-NumLock
     for ($i = 0; $i -lt $Text.Length; $i += 4) {
         Send-Scan (Get-TextScan $Text.Substring($i, [Math]::Min(4, $Text.Length - $i)))
         Start-Sleep -Milliseconds 120
@@ -138,17 +148,109 @@ function Get-Openings {
     return $open
 }
 
-# Windows + R dans la VM, puis la commande. Réussi quand le labo de la VM donne de ses nouvelles.
+# La fenêtre « Exécuter » de la VM, lue sur son écran : ouverte (blanc, bas gris), prête à écrire (titre noir : au premier plan ; bord bleu
+# du champ : le texte ira dedans), et ce qui y est écrit. Mesuré sur 80 captures du 29/12.
+Add-Type -AssemblyName System.Drawing
+function Get-RunBox {
+    $file = Join-Path $Ecrans 'executer.png'
+    if (Test-Path $file) { [IO.File]::Delete($file) }
+    $null = Invoke-VBox @('controlvm', $Vm, 'screenshotpng', $file) -Tolerant
+    $box = [pscustomobject]@{ Ouverte = $false; Prete = $false; Bas = 0; Encre = 0 }
+    if (-not (Test-Path $file)) { return $box }
+    try {
+        $stream = New-Object IO.MemoryStream(, [IO.File]::ReadAllBytes($file))
+        $image = New-Object Drawing.Bitmap($stream)
+        try {
+            $bottom = $image.Height
+            if ($image.Width -lt 500 -or $bottom -lt 400) { return $box }
+            # Part des points d'une zone qui ont la couleur attendue.
+            $share = {
+                param($x0, $x1, $y0, $y1, $step, $r, $g, $b)
+                $all = 0; $same = 0
+                for ($y = $y0; $y -lt $y1; $y += $step) {
+                    for ($x = $x0; $x -lt $x1; $x += $step) {
+                        $c = $image.GetPixel($x, $y); $all++
+                        if ([Math]::Abs($c.R - $r) -le 10 -and [Math]::Abs($c.G - $g) -le 10 -and [Math]::Abs($c.B - $b) -le 10) { $same++ }
+                    }
+                }
+                $same / $all
+            }
+            $white = & $share 20 410 ($bottom - 252) ($bottom - 118) 9 255 255 255
+            $foot = & $share 20 78 ($bottom - 108) ($bottom - 54) 6 240 240 240   # à gauche de la liste des anciennes commandes, qui peut s'ouvrir dessous
+            $edge = & $share 90 380 ($bottom - 157) ($bottom - 156) 9 0 120 215
+            $title = 0
+            for ($y = $bottom - 248; $y -lt $bottom - 234; $y++) { for ($x = 45; $x -lt 92; $x++) { $c = $image.GetPixel($x, $y); if ($c.R + $c.G + $c.B -lt 240) { $title++ } } }
+            $box.Bas = $bottom
+            $box.Ouverte = $white -ge 0.6 -and $foot -ge 0.95
+            $box.Prete = $box.Ouverte -and $edge -ge 0.95 -and $title -ge 40
+            if ($box.Prete) {
+                for ($y = $bottom - 152; $y -lt $bottom - 140; $y++) {
+                    for ($x = 84; $x -lt 380; $x++) { $c = $image.GetPixel($x, $y); if ($c.R + $c.G + $c.B -lt 300) { $box.Encre++ } }
+                }
+            }
+        }
+        finally { $image.Dispose(); $stream.Dispose() }
+    }
+    catch { }
+    return $box
+}
+
+# Tout réduire (Windows + M, à la place du M d'un clavier français ; à celle d'un clavier anglais, c'est la virgule : l'aperçu du bureau, qui
+# garde le clavier), puis Windows + R. La touche Entrée ne part que
+# si la fenêtre « Exécuter » est vue à l'écran, avec son texte. Vu le 29/12 : la VM était lente, la fenêtre ne s'était pas ouverte, et
+# Entrée a ouvert le fichier choisi dans l'Explorateur, un ancien lanceur de téléchargement.
+function Send-RunCommand([string]$Command, [string]$Name) {
+    for ($try = 1; $try -le 5; $try++) {
+        Send-Scan @('01', '81'); Start-Sleep -Milliseconds 500
+        Send-Scan @('e0', '5b', '27', 'a7', 'e0', 'db'); Start-Sleep -Milliseconds 1500
+        Send-Scan @('e0', '5b', '13', '93', 'e0', 'db')
+        $limit = (Get-Date).AddSeconds(45)
+        do {
+            Start-Sleep -Seconds 1
+            $box = Get-RunBox
+            # Ouverte, mais pas au premier plan : un clic sur son titre, comme une personne.
+            if ($box.Ouverte -and -not $box.Prete) { Send-Click 200 ($box.Bas - 241); Start-Sleep -Seconds 2 }
+        } while (-not $box.Prete -and (Get-Date) -lt $limit)
+        if ($box.Prete) {
+            Send-Text $Command
+            $limit = (Get-Date).AddSeconds(20)
+            $last = -100
+            while ((Get-Date) -lt $limit) {
+                Start-Sleep -Seconds 1
+                $box = Get-RunBox
+                if (-not $box.Prete) { break }
+                if ($box.Encre -ge 7 * [Math]::Min($Command.Length, 40) -and [Math]::Abs($box.Encre - $last) -le 15) {
+                    $null = Save-Screen "$Name$try"
+                    Send-Enter
+                    return
+                }
+                $last = $box.Encre
+            }
+        }
+        $null = Save-Screen "$Name$try-pas-pret"
+        Write-Step "La fenêtre « Exécuter » de la VM n'est pas prête : rien n'est validé, nouvel essai ($try)…" 'Yellow'
+        Send-Scan @('01', '81')
+    }
+    throw 'la fenêtre « Exécuter » ne s''ouvre pas dans la VM'
+}
+
+# Juste après une extinction, VirtualBox garde la VM verrouillée quelques secondes et refuse de la rallumer (vu le 29/12) : on patiente.
+function Start-LabVm {
+    $limit = (Get-Date).AddSeconds(90)
+    while ($true) {
+        try { $null = Invoke-VBox @('startvm', $Vm, '--type', 'gui'); return }
+        catch { if ((Get-Date) -gt $limit -or $_.Exception.Message -notmatch 'locked|0x80bb0007') { throw } }
+        Start-Sleep -Seconds 3
+        if ((Get-VmInfo).VMState -eq 'running') { return }
+    }
+}
+
+# Une commande lancée dans la VM. Réussi quand le labo de la VM donne de ses nouvelles.
 function Start-GuestScript([string]$Command) {
     $before = Get-GuestState
     for ($try = 1; $try -le 4; $try++) {
-        Send-Scan @('01', '81'); Start-Sleep -Milliseconds 500
-        Send-Scan @('e0', '5b', '13', '93', 'e0', 'db'); Start-Sleep -Seconds 3
-        Send-Text $Command
-        Start-Sleep -Milliseconds 500
-        $null = Save-Screen "commande$try"
-        Send-Enter
-        for ($i = 0; $i -lt 25; $i++) {
+        Send-RunCommand $Command "commande$try-"
+        for ($i = 0; $i -lt 120; $i++) {   # une VM qui vient de se réveiller met parfois plus d'une minute à ouvrir PowerShell
             Start-Sleep -Seconds 1
             $s = Get-GuestState
             if ($s -and (-not $before -or $s.N -ne $before.N)) { return }
@@ -159,28 +261,43 @@ function Start-GuestScript([string]$Command) {
 }
 
 # La VM s'est éteinte, a redémarré ou s'est figée pendant le test : on repart, toujours isolée, là où le test en était.
+# Trois reprises de suite sans avancer, c'est trop ; dès que trois virus de plus sont passés, le compte repart (douze en tout, au plus).
 $script:Repairs = 0
-$script:AnswerUntil = [datetime]::MinValue
-function Restart-GuestTest([string]$Why, [switch]$Reset) {
-    $script:Repairs++
-    if ($script:Repairs -gt 3) { throw "$Why, et trois reprises n'ont pas suffi" }
-    Write-Step "$Why : je relance le test là où il en était (reprise $script:Repairs sur 3)…" 'Yellow'
-    $null = Save-Screen "avant-reprise$script:Repairs"
-    $open = @(Get-Openings)
-    if ($open.Count) { throw "la VM n'est plus isolée ($($open -join ' ; ')), je ne relance rien" }
-    if ((Get-VmInfo).VMState -ne 'running') { $null = Invoke-VBox @('startvm', $Vm, '--type', 'gui') }
-    elseif ($Reset) { $null = Invoke-VBox @('controlvm', $Vm, 'reset') }
-    Start-Sleep -Seconds 20
-    $began = Get-Date
-    while ("$((Get-VmInfo).GuestAdditionsRunLevel)" -ne '3') {
-        $waited = ((Get-Date) - $began).TotalMinutes
-        if ($waited -ge 8) { $null = Save-Screen 'pas-de-session'; throw 'Windows ne revient pas sur le bureau après son redémarrage' }
-        if ($waited -ge 1.5) { Send-Enter }   # écran d'accueil d'un compte sans mot de passe
-        Start-Sleep -Seconds 10
+$script:AllRepairs = 0
+$script:Progress = 0
+function Restart-GuestTest([string]$Why, [bool]$Reset) {
+    while ($true) {
+        if ($script:Progress -ge 3) { $script:Repairs = 0 }
+        $script:Progress = 0
+        $script:Repairs++
+        $script:AllRepairs++
+        if ($script:Repairs -gt 3 -or $script:AllRepairs -gt 12) { throw "$Why, et $($script:AllRepairs - 1) reprises n'ont pas suffi" }
+        Write-Step "$Why : je relance le test là où il en était (reprise $script:Repairs sur 3)…" 'Yellow'
+        $null = Save-Screen "avant-reprise$script:Repairs"
+        $open = @(Get-Openings)
+        if ($open.Count) { throw "la VM n'est plus isolée ($($open -join ' ; ')), je ne relance rien" }
+        try {
+            if ((Get-VmInfo).VMState -ne 'running') { Start-LabVm }
+            elseif ($Reset) { $null = Invoke-VBox @('controlvm', $Vm, 'reset') }
+            Start-Sleep -Seconds 20
+            $began = Get-Date
+            while ("$((Get-VmInfo).GuestAdditionsRunLevel)" -ne '3') {
+                $waited = ((Get-Date) - $began).TotalMinutes
+                if ($waited -ge 8) { $null = Save-Screen 'pas-de-session'; throw 'Windows ne revient pas sur le bureau après son redémarrage' }
+                if ($waited -ge 1.5) { Send-Enter }   # écran d'accueil d'un compte sans mot de passe
+                Start-Sleep -Seconds 10
+            }
+            Start-Sleep -Seconds 40
+            Start-GuestScript "cmd /c C:\RempartLab\AUTO\$mode.cmd -Reprise"
+            Switch-DefenderOff   # Windows rallume Defender à chaque démarrage
+            return
+        }
+        catch {
+            if ($script:TakenOver) { throw }
+            $Why = $_.Exception.Message
+            $Reset = $true
+        }
     }
-    Start-Sleep -Seconds 40
-    $script:AnswerUntil = (Get-Date).AddMinutes(4)
-    Start-GuestScript "cmd /c C:\RempartLab\AUTO\$mode.cmd -Reprise"
 }
 
 $script:TakenOver = $false
@@ -201,13 +318,13 @@ function Wait-Guest([string[]]$Wanted, [int]$SilenceMinutes, [string]$What, [swi
             $script:LastN = $s.N
             $script:LastChange = Get-Date
             $answered = [datetime]::MinValue
+            if ($Test -and $s.Texte -cmatch '^lancement \d') { $script:Progress++ }
             Write-Step "VM : $($s.Texte)" $(if ($s.Etape -eq 'CLE') { 'Yellow' } else { 'White' })
             if ($s.Etape -eq 'CLE') { try { [Console]::Beep(880, 400) } catch { } }
         }
         if ($s -and $s.Etape -in $Wanted) { return $s }
         if ($s -and $s.Etape -eq 'ECHEC') { $null = Save-Screen 'echec'; throw "la VM signale : $($s.Texte)" }
-        $mayAnswer = -not $Test -or (Get-Date) -lt $script:AnswerUntil
-        if ($s -and $mayAnswer -and $s.Etape -in 'AUTORISATION', 'MAINTENANCE' -and ((Get-Date) - $answered).TotalSeconds -ge 8) {
+        if ($s -and -not $Test -and $s.Etape -in 'AUTORISATION', 'MAINTENANCE' -and ((Get-Date) - $answered).TotalSeconds -ge 8) {
             Start-Sleep -Seconds 3
             $null = Save-Screen $s.Etape.ToLowerInvariant()
             # Deux façons d'accepter la demande de Windows, à tour de rôle : Alt + O (« Oui »), ou flèche gauche puis Entrée.
@@ -231,11 +348,38 @@ function Wait-Guest([string[]]$Wanted, [int]$SilenceMinutes, [string]$What, [swi
         if (-not $why -and $silent) { $null = Save-Screen 'silence'; $why = "plus de nouvelles de la VM depuis $SilenceMinutes minutes" }
         if ($why) {
             if (-not $Test) { throw "$What : $why" }
-            Restart-GuestTest $why -Reset:$silent
+            Restart-GuestTest $why $silent
             $script:LastChange = Get-Date
             $down = 0
         }
         Start-Sleep -Seconds 2
+    }
+}
+
+# Defender, dans la VM seulement, par sa fenêtre : la VM dit où est l'interrupteur, le PC clique dessus comme une personne.
+function Switch-DefenderOff {
+    $handled = ''
+    $limit = (Get-Date).AddMinutes(12)
+    while ($true) {
+        if ((Get-Date) -gt $limit) { throw 'Defender est resté allumé dans la VM' }
+        $s = Wait-Guest @('DEFENDER-A-OUVRIR', 'DEFENDER-OUVERT', 'DEFENDER-COUPE', 'TEST') 5 'Page de Defender'
+        if ($s.Etape -in 'DEFENDER-COUPE', 'TEST') { return }
+        if ($s.N -ne $handled) {
+            $handled = $s.N
+            if ($s.Etape -eq 'DEFENDER-A-OUVRIR') {
+                # Page pas ouverte cette fois : la VM la redemande un peu plus tard, rien n'est perdu.
+                try { Send-RunCommand 'windowsdefender://threatsettings' 'ouvrir-defender' } catch { Write-Step $_.Exception.Message 'Yellow' }
+                continue
+            }
+            $null = Save-Screen 'defender'
+            if ($s.Texte -match '\((\d{1,4}),(\d{1,4})\)') {
+                Send-Click ([int]$Matches[1]) ([int]$Matches[2])
+                Start-Sleep -Seconds 4
+                $null = Save-Screen 'defender-demande'
+                Send-Yes
+            }
+        }
+        Start-Sleep -Seconds 1
     }
 }
 
@@ -297,7 +441,7 @@ function Invoke-Preparation {
     # ------------------------------------------------------------------ 1. Démarrage
     Write-Step 'Démarrage de la VM à son instantané…' 'Cyan'
     foreach ($p in 'Etat', 'Ordre') { $null = Invoke-VBox @('guestproperty', 'delete', $Vm, "/RempartLab/$p") -Tolerant }
-    $null = Invoke-VBox @('startvm', $Vm, '--type', 'gui')
+    Start-LabVm
     $limit = (Get-Date).AddMinutes(5)
     while ((Get-VmInfo).VMState -ne 'running') {
         if ((Get-Date) -gt $limit) { throw 'la VM ne démarre pas' }
@@ -328,24 +472,10 @@ function Invoke-Preparation {
     Set-GuestOrder 'ISOLE'
 
     # ------------------------------------------------------------------ 4. Defender, dans la VM seulement, par sa fenêtre
-    $handled = ''
-    $limit = (Get-Date).AddMinutes(8)
-    while ($true) {
-        if ((Get-Date) -gt $limit) { throw 'Defender est resté allumé dans la VM' }
-        $s = Wait-Guest @('DEFENDER-OUVERT', 'DEFENDER-COUPE') 5 'Page de Defender'
-        if ($s.Etape -eq 'DEFENDER-COUPE') { break }
-        if ($s.N -ne $handled) {
-            $handled = $s.N
-            $null = Save-Screen 'defender'
-            if ($s.Texte -match '\((\d{1,4}),(\d{1,4})\)') {
-                Send-Click ([int]$Matches[1]) ([int]$Matches[2])
-                Start-Sleep -Seconds 4
-                $null = Save-Screen 'defender-demande'
-                Send-Yes
-            }
-        }
-        Start-Sleep -Seconds 1
-    }
+    Switch-DefenderOff
+
+    # Contrôle fait par la VM (isolement, Rempart, faux Internet). Raté : aucun virus n'a encore été ouvert, on peut tout recommencer.
+    $null = Wait-Guest @('TEST', 'SORTIE') 15 'Contrôle'
 }
 
 try {

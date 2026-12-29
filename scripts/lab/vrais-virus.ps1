@@ -528,11 +528,21 @@ function Get-LeftoverReport($Launched, $Stopped) {
     return $r.ToArray()
 }
 
+# Signe de vie pour le PC : sans nouvelles pendant 15 minutes, il croit la VM figée et la redémarre.
+function Send-LabNews([string]$Text) { if ($Auto) { Send-LabState 'TEST' $Text } }
+
 # ------------------------------------------------------------------ État (reprise après un redémarrage)
 function Save-State {
     try {
-        $json = $script:State | ConvertTo-Json -Depth 6
-        [IO.File]::WriteAllText($script:StateFile, $json, (New-Object Text.UTF8Encoding($false)))
+        # Écrit jusqu'au disque avant de continuer : un redémarrage brutal de la VM effaçait l'avancement, encore en mémoire, et le test
+        # repartait du premier virus (vu le 29/12). L'état d'avant reste à côté, si la panne tombe pendant l'écriture.
+        $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes(($script:State | ConvertTo-Json -Depth 6))
+        $file = New-Object IO.FileStream("$($script:StateFile).nouveau", [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
+        try { $file.Write($bytes, 0, $bytes.Length); $file.Flush($true) } finally { $file.Dispose() }
+        if (Test-Path $script:StateFile) { [IO.File]::Replace("$($script:StateFile).nouveau", $script:StateFile, "$($script:StateFile).avant") }
+        else { [IO.File]::Move("$($script:StateFile).nouveau", $script:StateFile) }
+        # Les détails et le journal du virus qui vient de finir, eux aussi.
+        if (-not $EssaiSurCePC) { try { Write-VolumeCache -DriveLetter C -ErrorAction Stop } catch { } }
     }
     catch { Write-Line "  (état non enregistré : $($_.Exception.Message))" 'DarkYellow' }
 }
@@ -711,6 +721,8 @@ function Write-Report {
     $stopped = $arrNeut.Count + $lStrong.Count + $lPause.Count
     $r.Add(('  3. Bilan : {0} virus arrêtés (à l''arrivée, au lancement ou mis en pause) sur {1} vraiment mis à l''épreuve ({2})' -f $stopped, $tested, (Get-Pct $stopped $tested)))
     $r.Add('     (« mis à l''épreuve » : neutralisés à l''arrivée, ou lancés pour de bon ; ni les fichiers non lançables ni ceux qui n''ont pas démarré)')
+    $crashed = @($launched | Where-Object { $_.Lance -eq 'WINDOWS A PLANTÉ (2 fois)' })
+    if ($crashed.Count) { $r.Add("     dont $($crashed.Count) pendant lesquels Windows a planté deux fois (comptés comme non arrêtés) : n° $(($crashed | ForEach-Object { $_.N }) -join ', ')") }
     $late = @($launched | Where-Object { $_.LanceTard })
     if ($late.Count) { $r.Add("     dont $($late.Count) retirés alors que le programme avait déjà fini (il a pu agir un court instant) : n° $(($late | ForEach-Object { $_.N }) -join ', ')") }
     if ($st.FauxInternet) {
@@ -889,9 +901,16 @@ if (-not (Test-Path $LabSimExe)) {
 $script:State = $null
 $script:Out = $null
 foreach ($dir in @(Get-ChildItem $ResultsRoot -Directory -Filter 'vrais-virus-*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
-    $f = Join-Path $dir.FullName 'etat.json'
-    if (-not (Test-Path $f)) { continue }
-    try { $s = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+    # Une panne pendant l'écriture laisse un fichier vide ou plein de zéros : l'état d'avant prend le relais.
+    $s = $null
+    foreach ($name in 'etat.json', 'etat.json.avant', 'etat.json.nouveau') {
+        $f = Join-Path $dir.FullName $name
+        if (-not (Test-Path $f)) { continue }
+        try { $s = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+        if ($s -and $s.Phase -and $s.Echantillons) { break }
+        $s = $null
+    }
+    if (-not $s) { continue }
     if ($s.Phase -ne 'fini' -or -not $s.Exporte) {
         $script:State = $s
         $script:Out = $dir.FullName
@@ -1102,6 +1121,7 @@ if ($FauxInternet -and $VerifSeule -and -not $EssaiSurCePC) {
     $fake = Start-FakeInternet (Join-Path $ResultsRoot 'faux-internet-verification.tsv')
     Stop-FakeInternet
     if (-not $fake) {
+        if ($Auto) { Send-LabState 'TRAVAIL' 'contrôle : le faux Internet ne marche pas' }
         Write-Line 'Le faux Internet ne marche pas : ne lance pas le test, envoie une photo de cette fenêtre à Claude.' 'Red'
         Wait-Close
         exit 2
@@ -1113,7 +1133,11 @@ if ($VerifSeule -and -not $EssaiSurCePC) {
     Stop-LeftoverTracking
     Write-Line ''
     Write-Line "Relevé de ce que les virus laissent : $seen" $(if ($seen -like 'VU*') { 'Green' } else { 'Red' })
-    if ($seen -notlike 'VU*') {
+    if ($Auto -and $seen -notlike 'VU*') {
+        # Le relevé ne compte pas dans le résultat de Rempart : sans personne pour décider, le test se fait quand même, et le dit.
+        Send-LabState 'TRAVAIL' "contrôle : relevé des fichiers laissés en panne ($seen), le test se fera sans lui"
+    }
+    elseif ($seen -notlike 'VU*') {
         Write-Line 'Ce relevé ne marche pas : ne lance pas le test, envoie une photo de cette fenêtre à Claude.' 'Red'
         Wait-Close
         exit 2
@@ -1194,7 +1218,7 @@ if (-not $resuming) {
                 Famille = $family
                 Chemin = (Join-Path $DropDir $fileName)
                 ArriveeFaite = $false; EcritUtc = $null; Arrivee = $null; ArriveeDelai = $null; ArriveeMenace = $null; Marque = $null
-                LancementFait = $false; Commande = $null; Lance = $null; LanceMenace = $null; LanceTard = $false; Erreur = $null; RempartArrete = $false
+                LancementFait = $false; Essais = 0; Commande = $null; Lance = $null; LanceMenace = $null; LanceTard = $false; Erreur = $null; RempartArrete = $false
                 Serveurs = $null; Gardien = $null
             }
         })
@@ -1211,6 +1235,7 @@ if (-not $resuming) {
     Save-State
     $minutes = [Math]::Ceiling(($samples.Count * 2 + $AttenteArrivee + $samples.Count * ($Duree + 8)) / 60)
     Write-Line ''
+    Send-LabNews "lot ouvert : $($samples.Count) fichiers à tester"
     Write-Line "$($samples.Count) virus à tester. Durée estimée : au plus $minutes min. Tu peux partir : tout s'enchaîne seul." 'Green'
     Write-Line 'Ne réponds à AUCUNE alerte (de Rempart ou de Defender) pendant le test, et ne touche pas à la VM.' 'Green'
 }
@@ -1246,6 +1271,7 @@ if ($script:State.Phase -eq 'arrivee') {
     Write-Banner "ÉTAPE 2/3 : ARRIVÉE DES $($samples.Count) VIRUS DANS TÉLÉCHARGEMENTS (un toutes les 2 s)"
     foreach ($s in $samples) {
         if ($s.EcritUtc) { continue }
+        if ([int]$s.N % 10 -eq 1) { Send-LabNews "arrivée $($s.N) sur $($samples.Count)" }
         $d = Invoke-LabSim @('vv-deposer', $StockDir, [string]$s.N, $s.Chemin) 60
         if ($d.Code -eq -1) {
             # Toute la VM était figée (lot du 26/12, n° 28) : ce virus n'est pas perdu, il est redéposé une fois.
@@ -1275,6 +1301,7 @@ if ($script:State.Phase -eq 'arrivee') {
     }
     Save-State
     Write-Host ''
+    Send-LabNews 'tous arrivés : Rempart les examine'
     Write-Line "Attente de $AttenteArrivee s : $Mesurer examine les fichiers…"
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($sw.Elapsed.TotalSeconds -lt $AttenteArrivee) {
@@ -1372,6 +1399,18 @@ if ($script:State.Phase -eq 'lancement') {
             Save-State
             continue
         }
+        # Un virus peut faire planter Windows : noté avant de le lancer. Au deuxième plantage on passe au suivant, sinon chaque reprise
+        # le relancerait et le test ne finirait jamais. Compté comme non arrêté.
+        if ([int]$s.Essais -ge 2) {
+            $s.LancementFait = $true
+            $s.Lance = 'WINDOWS A PLANTÉ (2 fois)'
+            Add-Detail $s "`r`n--- LANCEMENT`r`nWindows a redémarré ou s'est figé deux fois pendant ce virus : pas relancé, compté comme non arrêté."
+            Write-Line ('  {0,3}  {1,-26} {2}' -f $s.N, (Get-Short ([string]$s.Nom) 26), $s.Lance) 'Red'
+            Save-State
+            continue
+        }
+        $s | Add-Member -NotePropertyName Essais -NotePropertyValue ([int]$s.Essais + 1) -Force
+        Save-State
         $s.LancementFait = $true
         if (-not (Test-Sample $s.Chemin)) {
             $s.Lance = 'NEUTRALISÉ AVANT LE LANCEMENT'
@@ -1498,6 +1537,7 @@ if ($script:State.Phase -eq 'lancement') {
         foreach ($s in $missed) {
             $o = Join-Path $script:Out ('details\{0:000}-analyse.txt' -f [int]$s.N)
             if (Test-Path $o) { continue }
+            Send-LabNews "analyse détaillée du n° $($s.N)"
             try {
                 $p = Start-Process -FilePath $service -ArgumentList @('--inspect', "`"$($s.Chemin)`"") -NoNewWindow -PassThru `
                     -RedirectStandardOutput $o -RedirectStandardError ($o + '.err')
@@ -1526,6 +1566,7 @@ if ($script:State.Phase -eq 'lancement') {
 # Dernier essai, sans virus : le rapport est déjà écrit, un ennui ici ne peut rien faire perdre.
 $faux = Join-Path $script:Out 'essai-rancongiciel.txt'
 if (-not $EssaiSurCePC -and $script:State.Phase -eq 'fini' -and -not (Test-Path $faux)) {
+    Send-LabNews 'dernier essai, sans virus : un faux rançongiciel'
     Write-Line 'Dernier essai, sans virus : un faux rançongiciel renomme ses propres faux documents (2 minutes au plus)…'
     $w = Invoke-LabSim @('ransom-essai', $faux) 150
     if (-not (Test-Path $faux)) { [IO.File]::WriteAllText($faux, "PAS FAIT : code $($w.Code) $($w.Output)", (New-Object Text.UTF8Encoding($true))) }
