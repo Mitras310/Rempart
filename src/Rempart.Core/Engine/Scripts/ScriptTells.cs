@@ -315,6 +315,33 @@ public static class ScriptTells
             $"prend un programme ({program}) sur un serveur désigné par de simples chiffres, puis le lance{how}", Models.ThreatCategory.Downloader);
     }, null);
 
+    // ------------------------------------------------------------------ Script qui se libère de ses limites, ou cache qu'il déchiffre
+
+    private static readonly Regex ReadsItself = new(
+        U(@"(?:Get-Con{~}tent|\bgc\b|\bcat\b|\btype\b|ReadAll{~}Text)[^;|\r\n]{0,80}\$(?:MyInvo{~}cation\.MyCommand\.(?:Path|Definition|Source)|PSCommand{~}Path)"), Opt, Budget);
+
+    private static readonly string Limits = U("Language{~}Mode"), NoLimits = U("Full{~}Language"), NewEngine = U("Create{~}Runspace"), LoadsText = U("Add{~}Script");
+
+    /// <summary>
+    /// Script PowerShell qui regarde si Windows l'a bridé et, si oui, relit son propre texte pour le relancer dans un autre moteur, sans
+    /// limites. Beaucoup de scripts honnêtes regardent ce réglage : ils s'arrêtent ou s'adaptent, aucun ne se relance ainsi. Ou script qui
+    /// recompose à la main l'opération servant à déchiffrer, pour qu'on ne la voie pas (<see cref="DisguisedXor"/>). Labo du 29/12, n° 36.
+    /// </summary>
+    public static ScriptTell? BreaksFree(string text) => Guarded(() =>
+    {
+        string t = Head(text, 2_000_000);
+        bool Has(string word) => t.Contains(word, StringComparison.OrdinalIgnoreCase);
+        bool escapes = Has(Limits) && Has(NoLimits) && Has(NewEngine) && Has(LoadsText) && ReadsItself.IsMatch(t);
+        bool disguises = DisguisedXor.In(t);
+        return (escapes, disguises) switch
+        {
+            (true, true) => new ScriptTell(90, "Rempart:Script/LimitsEscape", "se relance lui-même hors des limites posées par Windows, et cache qu'il déchiffre son contenu", Models.ThreatCategory.Evasion),
+            (true, false) => new ScriptTell(70, "Rempart:Script/LimitsEscape", "se relance lui-même hors des limites posées par Windows", Models.ThreatCategory.Evasion),
+            (false, true) => new ScriptTell(65, "Rempart:Script/Obfuscated.DisguisedXor", "déchiffre son contenu par un calcul déguisé, pour que cela ne se voie pas", Models.ThreatCategory.Script),
+            _ => null
+        };
+    }, null);
+
     // ------------------------------------------------------------------ Jetons d'un serveur en nuage
 
     /// <summary>Adresse interne qui donne à un serveur en nuage (Azure, AWS, Google) son propre jeton d'accès.</summary>

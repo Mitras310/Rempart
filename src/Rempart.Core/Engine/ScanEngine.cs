@@ -790,6 +790,7 @@ public sealed class ScanEngine
                 if (yaraFilled == length)
                 {
                     AddIfAny(findings, HiddenImports.Examine(pe, yaraBuffer.AsSpan(0, yaraFilled)));
+                    AddIfAny(findings, RansomPortal.Examine(pe, yaraBuffer.AsSpan(0, yaraFilled)));
                 }
             }
 
@@ -1356,6 +1357,7 @@ public sealed class ScanEngine
                 {
                     AddIfAny(findings, GoProgram.Borrowed(pe, data, data.Length));
                     AddIfAny(findings, HiddenImports.Examine(pe, data));
+                    AddIfAny(findings, RansomPortal.Examine(pe, data));
                 }
             }
 

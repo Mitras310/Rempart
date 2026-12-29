@@ -270,6 +270,7 @@ public static class ScriptBrain
             Disguise = DisguisedProgram(raw + "\n" + revealedText), HiddenHosts = HiddenHosts(raw, unfold), Junk = UselessSteps(text) >= ManyUselessSteps,
             EncodedPieces = ScriptTells.EncodedPieces(text), Xor = raw.Contains("-bxor", StringComparison.Ordinal) || raw.Contains(" xor ", StringComparison.Ordinal),
             RawAddress = ScriptTells.HasRawAddress(raw), Cloud = ScriptTells.CloudSecrets(text), DisguisedNumbers = DisguisedNumbers(text) >= ManyDisguisedNumbers,
+            Free = language != ScriptLanguage.PowerShell ? null : ScriptTells.BreaksFree(text) ?? (unfold.Steps > 0 ? ScriptTells.BreaksFree(unfold.Normalized) : null),
             Precise = (language == ScriptLanguage.Batch ? ScriptTells.GuardedBatch(text) : extension.Equals(".hta", StringComparison.OrdinalIgnoreCase) ? ScriptTells.InvisibleHta(text) : null) ??
                       (language is ScriptLanguage.PowerShell or ScriptLanguage.Batch ? ScriptTells.RawDelivery(text) ?? (unfold.Steps > 0 ? ScriptTells.RawDelivery(unfold.Normalized) : null) : null)
         };
@@ -348,6 +349,7 @@ public static class ScriptBrain
 
         /// <summary>Procédé propre à un type de fichier (.bat qui vérifie sa taille, page HTA invisible).</summary>
         public ScriptTell? Precise { get; init; }
+        public ScriptTell? Free { get; init; }
 
         /// <summary>Nombres écrits en masse sous forme de petits calculs (« (100+67) » au lieu de 167).</summary>
         public bool DisguisedNumbers { get; init; }
@@ -766,6 +768,11 @@ public static class ScriptBrain
         if (context.Precise is { } precise)
         {
             Consider(precise.Score, precise.Name, precise.Text, precise.Category);
+        }
+
+        if (context.Free is { } free)
+        {
+            Consider(free.Score, free.Name, free.Text, free.Category);
         }
 
         // Script qui transporte un gros contenu encodé, le décode, l'enregistre ou le charge, puis l'exécute : le contenu

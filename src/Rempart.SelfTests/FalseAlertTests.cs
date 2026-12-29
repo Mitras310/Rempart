@@ -269,6 +269,16 @@ internal static class FalseAlertTests
               HiddenImports.Examine(Small("KERNEL32.dll", "Sleep"), Encoding.ASCII.GetBytes("\0kernel32.dll\0bcrypt.dll\0")) is null &&
               HiddenImports.Examine(Small("MSVBVM60.DLL", "DllFunctionCall"), names) is null, "chargement annoncé, un seul nom, Visual Basic");
 
+        // Rançongiciel resté calme (labo du 29/12, n° 23) : l'adresse de paiement et les sauvegardes. L'adresse d'essai est inventée.
+        string site = string.Concat(Enumerable.Repeat("exemple2inventé3".Replace("é", "e"), 4))[..56], onion = string.Concat(".on", "ion");
+        byte[] note = Encoding.ASCII.GetBytes($"\0http://{site}{onion}/\0"), wideNote = Encoding.Unicode.GetBytes($"http://{site}{onion}/");
+        byte[] demand = Encoding.ASCII.GetBytes($"\0All your files are encrypted and your data was stolen. http://{site}{onion}/\0");
+        PeInfo saver = Small(string.Concat("VSS", "API.DLL"), "Exemple"), plain = Small("KERNEL32.dll", "Sleep");
+        truth("Rançongiciel resté calme : adresse de paiement et sauvegardes", RansomPortal.Examine(saver, note) is { Score: >= 50 and < 80 } && RansomPortal.Examine(saver, wideNote) is not null &&
+              RansomPortal.Examine(plain, demand) is not null, "sauvegardes, ou texte de demande de rançon");
+        truth("Navigateur ou messagerie Tor, logiciel de sauvegarde : laissés tranquilles", RansomPortal.Examine(plain, note) is null && RansomPortal.Examine(saver, new byte[4096]) is null &&
+              RansomPortal.Examine(saver, Encoding.ASCII.GetBytes($"exemple{onion} a{site}{onion} {new string('a', 56)}{onion}")) is null, "adresse seule, sauvegardes seules, adresses incomplètes ou d'exemple");
+
         byte[] card = new byte[2048].Concat(Convert.FromHexString("3077af0c9274080241e1c107e6d618e6")).Concat(Encoding.UTF8.GetBytes("path\tgithub.com/exemple/outil\nmod\tgithub.com/exemple/outil\t(devel)\t\n"))
             .Concat(Convert.FromHexString("f932433186182072008242104116d8f2")).Concat(new byte[64]).ToArray();
         byte[] table = card.Concat(Convert.FromHexString("f1ffffff00000108")).Concat(new byte[64]).ToArray();
