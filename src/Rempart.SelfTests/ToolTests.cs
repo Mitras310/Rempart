@@ -804,7 +804,7 @@ internal static class ToolTests
         truth("curl : une image ordinaire ne met rien en pause", paused.Count == 0, paused.Count == 0 ? $"{honest.Length} commandes, au plus {honest.Max(Fetch)}" : string.Join(" ; ", paused));
         var shady = new[]
         {
-            "curl -L -o " + publicFolder + "logo.png " + site + "logo.png", "curl -o %temp%\\logo.png " + site + "logo.png",
+            "curl -L -o " + publicFolder + "logo.png " + site + "logo.png", S("curl -o ", "%temp%\\logo.png ") + site + "logo.png",
             "curl -o C:/Users/a/AppData/Local/Temp/logo.png " + site + "logo.png", "curl -o a.exe " + site + "logo.png", "curl -O " + site + "logo.vbs",
             "curl -o logo.png " + site.Replace("https", "http") + "logo.png", "curl -k -O " + site + "logo.png", "curl -s " + site + "logo.png",
             "curl -o logo.png https" + "://203.0.113.7/logo.png", "curl -s -o nul -w %output{C:\\a.exe} " + site + "logo.png",

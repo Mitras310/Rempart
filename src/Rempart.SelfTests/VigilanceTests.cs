@@ -46,6 +46,16 @@ internal static class VigilanceTests
         truth("Vigilance : moment refermé après 30 minutes", !late && !v.IsWatched(1000, now + Vigilance.MomentWindow + TimeSpan.FromSeconds(2)),
             "les fichiers créés ensuite ne sont plus rattachés");
 
+        // Le programme se ferme, Windows redonne son numéro à un autre : celui-ci n'hérite de rien. Annoncé deux fois, le même garde son moment.
+        var reuse = new Vigilance();
+        reuse.Open(2500, RiskKind.Script, @"C:\Users\u\Downloads\recette.ps1", now);
+        reuse.Renew(2500, now.AddSeconds(-1));
+        bool same = reuse.IsWatched(2500, now.AddSeconds(5));
+        reuse.Join(2501, 2500, now.AddSeconds(6));
+        reuse.Renew(2501, now.AddMinutes(3));
+        truth("Vigilance : numéro repris par un autre programme", same && !reuse.NoteNewFile(2501, Folder + "a-moi.ps1", now.AddMinutes(3)) &&
+              reuse.Recall(Folder + "a-moi.ps1", now.AddMinutes(4)) is null && reuse.IsWatched(2500, now.AddMinutes(4)), "la provenance ne passe pas d'un programme fermé à un autre");
+
         // Installation MSI : le service Windows Installer (pas un enfant) travaille pour elle.
         v.Open(3000, RiskKind.Installer, @"C:\Users\u\Downloads\outil.msi", now);
         bool service = v.JoinInstallation(3100, now.AddSeconds(5));

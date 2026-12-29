@@ -1253,7 +1253,7 @@ public sealed partial class ProcessShield : ShieldBase
         Engine.Stories.OnLaunch(pid, ppid, image, rec.StartUtc);
         if (Engine.Settings.VigilanceBrain && Engine.Vigilance.HasMoments)
         {
-            VigilanceOnStart(pid, ppid, image);
+            VigilanceOnStart(pid, ppid, image, rec.StartUtc);
         }
 
         CountEvent();

@@ -98,7 +98,10 @@ public sealed class Vigilance
         public int Files;
     }
 
-    private readonly ConcurrentDictionary<int, Moment> _moments = new();
+    /// <summary>Un processus en moment à risque, et depuis quand : Windows redonne vite le numéro d'un programme fermé à un autre.</summary>
+    private readonly record struct Member(Moment Moment, DateTime SinceUtc);
+
+    private readonly ConcurrentDictionary<int, Member> _moments = new();
     private readonly ConcurrentDictionary<string, Lineage> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _pruneLock = new();
     private volatile bool _dirty;
@@ -125,22 +128,35 @@ public sealed class Vigilance
         }
 
         Interlocked.Exchange(ref _lastMoment, utc.Ticks);
-        _moments[pid] = new Moment { Kind = kind, Source = CleanSource(source), OpenedUtc = utc, UntilUtc = utc + MomentWindow };
+        _moments[pid] = new Member(new Moment { Kind = kind, Source = CleanSource(source), OpenedUtc = utc, UntilUtc = utc + MomentWindow }, utc);
         if (_moments.Count > MaxMoments)
         {
             PruneMoments(utc);
         }
     }
 
+    /// <summary>
+    /// Ce processus vient de démarrer : ce qui était retenu sous son numéro avant cette heure appartient à un programme déjà fermé. Sans
+    /// cela, un programme ordinaire héritait pendant 30 minutes de la provenance d'un autre (vu le 29/12 : des scripts écrits sur le PC
+    /// notés « venus d'Internet », puis mis en pause).
+    /// </summary>
+    public void Renew(int pid, DateTime startUtc)
+    {
+        if (_moments.TryGetValue(pid, out var old) && old.SinceUtc < startUtc)
+        {
+            _moments.TryRemove(new KeyValuePair<int, Member>(pid, old));
+        }
+    }
+
     /// <summary>L'enfant d'un processus en moment à risque en fait partie (même source, même fenêtre).</summary>
     public bool Join(int pid, int parentPid, DateTime utc)
     {
-        if (pid <= 4 || _moments.IsEmpty || !_moments.TryGetValue(parentPid, out var moment) || utc > moment.UntilUtc)
+        if (pid <= 4 || _moments.IsEmpty || !_moments.TryGetValue(parentPid, out var parent) || utc > parent.Moment.UntilUtc)
         {
             return false;
         }
 
-        _moments[pid] = moment;
+        _moments[pid] = new Member(parent.Moment, utc);
         return true;
     }
 
@@ -150,12 +166,12 @@ public sealed class Vigilance
     /// </summary>
     public bool Adopt(int pid, int ownerPid, DateTime utc)
     {
-        if (pid <= 4 || pid == ownerPid || !_moments.TryGetValue(ownerPid, out var moment) || utc > moment.UntilUtc)
+        if (pid <= 4 || pid == ownerPid || !_moments.TryGetValue(ownerPid, out var owner) || utc > owner.Moment.UntilUtc)
         {
             return false;
         }
 
-        _moments[pid] = moment;
+        _moments[pid] = new Member(owner.Moment, utc);
         return true;
     }
 
@@ -164,7 +180,7 @@ public sealed class Vigilance
     {
         Moment? latest = null;
         int owner = 0;
-        foreach (var (key, moment) in _moments)
+        foreach (var (key, (moment, _)) in _moments)
         {
             if (moment.Kind == RiskKind.Installer && utc <= moment.UntilUtc && (latest is null || moment.OpenedUtc > latest.OpenedUtc))
             {
@@ -177,11 +193,12 @@ public sealed class Vigilance
     }
 
     /// <summary>Vrai si ce processus est en plein moment à risque.</summary>
-    public bool IsWatched(int pid, DateTime utc) => !_moments.IsEmpty && _moments.TryGetValue(pid, out var moment) && utc <= moment.UntilUtc;
+    public bool IsWatched(int pid, DateTime utc) => !_moments.IsEmpty && _moments.TryGetValue(pid, out var member) && utc <= member.Moment.UntilUtc;
 
     /// <summary>Le moment à risque de ce processus (sa nature et sa source), ou null.</summary>
     public Lineage? MomentOf(int pid, DateTime utc) =>
-        !_moments.IsEmpty && _moments.TryGetValue(pid, out var moment) && utc <= moment.UntilUtc ? new Lineage(moment.Kind, moment.Source, moment.OpenedUtc) : null;
+        !_moments.IsEmpty && _moments.TryGetValue(pid, out var member) && utc <= member.Moment.UntilUtc
+            ? new Lineage(member.Moment.Kind, member.Moment.Source, member.Moment.OpenedUtc) : null;
 
     /// <summary>
     /// Nouveau fichier créé par ce processus : retenu avec sa généalogie s'il naît pendant un moment à risque et s'il vaut d'être
@@ -189,11 +206,12 @@ public sealed class Vigilance
     /// </summary>
     public bool NoteNewFile(int pid, string path, DateTime utc)
     {
-        if (_moments.IsEmpty || !_moments.TryGetValue(pid, out var moment))
+        if (_moments.IsEmpty || !_moments.TryGetValue(pid, out var member))
         {
             return false;
         }
 
+        var moment = member.Moment;
         if (utc > moment.UntilUtc)
         {
             _moments.TryRemove(pid, out _);
@@ -349,7 +367,7 @@ public sealed class Vigilance
 
     private void PruneMoments(DateTime utc)
     {
-        foreach (var (pid, moment) in _moments)
+        foreach (var (pid, (moment, _)) in _moments)
         {
             if (utc > moment.UntilUtc)
             {

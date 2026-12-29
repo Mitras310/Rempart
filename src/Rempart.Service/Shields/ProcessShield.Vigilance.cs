@@ -21,9 +21,10 @@ public sealed partial class ProcessShield
     };
 
     /// <summary>Fil des événements du noyau, au démarrage d'un processus : l'enfant d'un moment à risque en fait partie.</summary>
-    private void VigilanceOnStart(int pid, int ppid, string image)
+    private void VigilanceOnStart(int pid, int ppid, string image, DateTime startUtc)
     {
         var now = DateTime.UtcNow;
+        Engine.Vigilance.Renew(pid, startUtc);
         if (!Engine.Vigilance.Join(pid, ppid, now) && Path.GetFileName(image).Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase))
         {
             // Le service Windows Installer (lancé par Windows, pas par l'installateur) travaille pour l'installation en cours.
