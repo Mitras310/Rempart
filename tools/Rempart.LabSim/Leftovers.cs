@@ -564,6 +564,21 @@ internal static class Leftovers
 
             var link = file.Mine ? Link.Virus : file.Pid == 0 ? Link.Unknown : Link.Other;
             outcome.Created += file.Mine ? 1 : 0;
+            if (InStore(file.Path))
+            {
+                // Demander seulement si le fichier existe suffit pour que Rempart voie quelqu'un s'approcher du coffre.
+                if (link == Link.Virus)
+                {
+                    outcome.Left.Add(new Leftover(file.Path, link, file.Author, "données", 0));
+                }
+                else
+                {
+                    outcome.OtherFiles++;
+                }
+
+                continue;
+            }
+
             var info = new FileInfo(file.Path);
             if (!info.Exists)
             {
@@ -614,6 +629,18 @@ internal static class Leftovers
 
     /// <summary>Copies de coffres que les voleurs déposent : leur nom suffit, on ne les ouvre pas (Rempart y verrait un vol).</summary>
     private static readonly string[] StoreNames = { "Login Data", "Cookies", "Web Data", "Local State", "History", "key4", "logins", "wallet" };
+
+    /// <summary>
+    /// Coffres eux-mêmes (navigateurs, portefeuilles, clés de Windows) : rien n'y est ouvert, quel que soit le nom du fichier. Le 29/12, Edge
+    /// s'était ouvert pendant le test ; ce relevé a lu ses nouveaux fichiers, et Rempart, avec raison, a coupé le réseau du banc.
+    /// </summary>
+    private static readonly string[] StoreFolders =
+    {
+        "\\User Data\\", "\\Profiles\\", "\\Opera Software\\", "\\wallets", "\\exodus", "\\keystore\\", "\\atomic\\", "\\tdata\\", "\\leveldb\\", "\\FileZilla\\", "\\.ssh\\",
+        "\\Microsoft\\Protect\\", "\\Microsoft\\Credentials\\", "\\Microsoft\\Vault\\", "\\Steam\\config\\"
+    };
+
+    private static bool InStore(string path) => StoreFolders.Any(f => path.Contains(f, StringComparison.OrdinalIgnoreCase));
 
     private static string KindOf(FileInfo file)
     {
@@ -786,7 +813,7 @@ internal static class Leftovers
                 }
 
                 bool startup = c[0] == "DEMARRAGE", linked = c[1] == nameof(Link.Virus);
-                if (startup ? !startups.Contains(c[5]) : !File.Exists(c[5]))
+                if (startup ? !startups.Contains(c[5]) : !InStore(c[5]) && !File.Exists(c[5]))
                 {
                     continue;
                 }

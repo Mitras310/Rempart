@@ -10,6 +10,7 @@
 #>
 param(
     [ValidateSet('ESSAI', 'VIRUS')][string]$Mode = 'ESSAI',
+    [switch]$Longue,    # répétition seulement : aussi longue qu'un vrai test, avec une fausse panne au milieu
     [switch]$Suite,     # déjà en administrateur, depuis la copie locale du labo
     [switch]$Reprise    # après un redémarrage de la VM : le test seulement, là où il en était
 )
@@ -51,21 +52,35 @@ function Invoke-LabScript([string]$File, [string[]]$Options, [string]$What, [int
     return $p.ExitCode
 }
 
+# Dernier signe de vie du test : ce que le test lui-même écrit. Ni « restes » ni « faux-internet.tsv », que d'autres programmes du banc
+# remplissent même quand le test est figé. (« Get-ChildItem dossier-* -Recurse -File » ne trouve rien : le 29/12, tout test de plus de
+# 12 minutes était fermé pour rien.)
+function Get-LastSign {
+    return Get-ChildItem "$Lab\resultats" -Directory -Filter 'vrais-virus-*' -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-ChildItem $_.FullName -File -ErrorAction SilentlyContinue; Get-ChildItem (Join-Path $_.FullName 'details') -File -ErrorAction SilentlyContinue } |
+        Where-Object { $_.Name -notlike 'faux-internet*' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+}
+
 # Le test : relancé là où il en était s'il se ferme ou se fige (vrais-virus.ps1 reprend tout seul une série inachevée).
 function Start-LabTest {
     $options = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$Lab\vrais-virus.ps1", '-FauxInternet', '-Auto')
-    if ($Mode -eq 'ESSAI') { $options += @('-Archive', "$Lab\essai-inoffensif.zip", '-Duree', '8', '-AttenteArrivee', '10') }
+    if ($Mode -eq 'ESSAI') { $options += @('-Archive', "$Lab\essai-inoffensif.zip", '-Duree', $(if ($Longue) { '240' } else { '8' }), '-AttenteArrivee', '10') }
+    $panne = $Mode -eq 'ESSAI' -and $Longue -and -not $Reprise
     for ($try = 1; $try -le 4; $try++) {
         if ($try -gt 1) { Send-LabState 'TEST' "le test s'était arrêté : relancé là où il en était (essai $try)" }
         $p = Start-Process powershell.exe -ArgumentList $options -PassThru
         $null = $p.Handle
         $last = Get-Date
+        $began = Get-Date
         while (-not $p.WaitForExit(5000)) {
-            $file = Get-ChildItem "$Lab\resultats\vrais-virus-*" -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            $file = Get-LastSign
             if ($file -and $file.LastWriteTime -gt $last) { $last = $file.LastWriteTime }
-            if (((Get-Date) - $last).TotalMinutes -ge 12) {
-                Send-LabState 'TEST' 'plus rien depuis 12 minutes : je ferme le test et je le reprends'
-                try { $p.Kill() } catch { }
+            $faux = $panne -and $try -eq 1 -and ((Get-Date) - $began).TotalMinutes -ge 6   # la fausse panne de la longue répétition
+            if ($faux -or ((Get-Date) - $last).TotalMinutes -ge 12) {
+                Send-LabState 'TEST' $(if ($faux) { 'fausse panne de la répétition : je ferme le test et je le reprends' } else { 'plus rien depuis 12 minutes : je ferme le test et je le reprends' })
+                try { $p.Kill(); $null = $p.WaitForExit(5000) } catch { }
+                # Ses programmes du banc (faux Internet, relevé des restes) lui survivraient et empêcheraient les suivants de démarrer.
+                Get-Process 'Rempart.LabSim*' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
                 break
             }
         }
@@ -105,6 +120,8 @@ function Wait-DefenderOff {
     $limit = (Get-Date).AddMinutes(10)
     while ((Get-DefenderState).RealTime) {
         if ((Get-Date) -gt $limit) { Stop-Auto 'la protection en temps réel de Defender est restée allumée' }
+        # Une page restée ouverte d'un essai précédent peut être figée (toute bleue, vu le 30/12) : la commande ne la rouvrirait pas.
+        Get-Process SecHealthUI -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Send-LabState 'DEFENDER-A-OUVRIR' 'le PC peut ouvrir la page de Defender'
         $where = ''
         for ($i = 0; $i -lt 20 -and -not $where; $i++) { Start-Sleep -Seconds 2; $where = Find-DefenderSwitch }
@@ -112,7 +129,8 @@ function Wait-DefenderOff {
         if ($where -eq 'COUPE') { Send-LabState 'TRAVAIL' 'interrupteur déjà coupé, Defender finit de s''arrêter' }
         else { Send-LabState 'DEFENDER-OUVERT' "page de Defender ouverte, interrupteur en ($where)" }
         # Juste après un démarrage, Defender met parfois plus de 25 secondes à s'arrêter (vu le 29/12).
-        for ($i = 0; $i -lt 60 -and (Get-DefenderState).RealTime; $i++) { Start-Sleep -Seconds 1 }
+        # Et le PC attend de voir la demande d'autorisation avant d'y répondre : 100 secondes au plus de son côté.
+        for ($i = 0; $i -lt 110 -and (Get-DefenderState).RealTime; $i++) { Start-Sleep -Seconds 1 }
     }
     Send-LabState 'DEFENDER-COUPE' 'Defender coupé dans la VM'
     Get-Process SecHealthUI -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -132,6 +150,7 @@ if (-not $Suite) {
     }
     $options = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$Lab\AUTO\auto-vm.ps1", '-Mode', $Mode, '-Suite')
     if ($Reprise) { $options += '-Reprise' }
+    if ($Longue) { $options += '-Longue' }
     for ($try = 1; $try -le 3; $try++) {
         Send-LabState 'AUTORISATION' 'Windows demande l''autorisation'
         try { Start-Process powershell.exe -Verb RunAs -ArgumentList $options; exit 0 } catch { Start-Sleep -Seconds 2 }   # refusée ou expirée : on redemande

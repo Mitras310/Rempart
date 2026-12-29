@@ -83,12 +83,19 @@ internal static class GuardianLab
             case "fi-noms" when args.Length >= 2:
                 return Try(() => SaveNames(args[1]));
             case "fi-servir" when args.Length >= 2:
-                return Try(() =>
+                try
                 {
                     using var net = new FakeInternet(args[1]);
                     Console.WriteLine("Faux Internet en marche.");
                     Thread.Sleep(Timeout.Infinite);
-                });
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    // Personne ne lit sa console : sans ce fichier, la raison de sa fermeture serait perdue (29/12, 23:37).
+                    File.AppendAllText(Path.ChangeExtension(args[1], ".erreurs.txt"), $"{DateTime.Now:HH:mm:ss}  {ex.GetType().Name} : {ex.Message}{Environment.NewLine}");
+                    return 1;
+                }
             case "fi-verifier":
                 return FakeInternet.Verify((name, ok, detail) => Console.WriteLine($"  {(ok ? "OK   " : "NON  ")} {name} : {detail}"));
             case "gardien-temoin" when args.Length >= 2:

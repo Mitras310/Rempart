@@ -397,9 +397,19 @@ function Stop-FakeInternet {
     $script:FauxServeur = $null
 }
 
+# Un test fermé en route laisse derrière lui ses programmes du banc : l'ancien faux Internet garde les portes, et le nouveau s'arrête aussitôt
+# (vu le 29/12). Ferme ceux qui font ce travail-là, reconnus à leur commande.
+function Stop-LabOrphans([string]$Work) {
+    if ($EssaiSurCePC) { return }
+    foreach ($q in @(Get-CimInstance Win32_Process -Filter "Name='Rempart.LabSim.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "* $Work *" })) {
+        Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # Installe la carte de bouclage (si besoin), démarre les serveurs imaginaires et vérifie qu'ils répondent. Renvoie $true si tout va bien.
 function Start-FakeInternet([string]$LogFile) {
     Stop-FakeInternet
+    Stop-LabOrphans 'fi-servir'
     $script:FauxJournal = $LogFile
     $i = Invoke-LabSim @('fi-installer') 180
     if ($i.Code -ne 0) { Write-Line "  Faux Internet : installation impossible ($($i.Output))" 'Red'; return $false }
@@ -417,6 +427,10 @@ function Start-FakeInternet([string]$LogFile) {
         if ($v.Code -in 0, 5 -and -not $script:FauxServeur.HasExited) { return $true }
         $rate = (@($lignes | Where-Object { $_ -match '^\s*NON' } | ForEach-Object { $_.Trim() }) -join ' ; ')
         if (-not $rate) { $rate = "code $($v.Code)" }
+        if ($script:FauxServeur.HasExited) {
+            $dit = @(Get-Content ([IO.Path]::ChangeExtension($LogFile, '.erreurs.txt')) -Encoding UTF8 -ErrorAction SilentlyContinue)[-1]
+            $rate = "le serveur s'est fermé (code $($script:FauxServeur.ExitCode) : $dit) ; $rate"
+        }
         Write-Line "  Faux Internet pas encore prêt (essai $essai sur 4) : $rate" 'Yellow'
         if ($Auto) { $null = Send-LabState $(if ($VerifSeule) { 'TRAVAIL' } else { 'TEST' }) "faux Internet pas encore prêt (essai $essai sur 4) : $rate" }
         if ($rate -match 'Aucun vrai réseau') { return $false }   # un vrai réseau est branché : attendre n'y changerait rien
@@ -440,7 +454,15 @@ function Test-FakeInternet {
 # Serveurs contactés par un virus : lignes du journal du faux Internet écrites depuis son lancement, pour ses processus.
 # Windows appelle ses propres serveurs quand il veut (mises à jour…), parfois pendant un virus : ce n'est pas le virus (vu le 29/12, wuauclt.exe
 # compté pour un programme inoffensif). Un outil que les virus empruntent (PowerShell, rundll32…), ou un autre serveur, reste compté.
+# Même chose pour Edge, Copilot et Chrome, qui se mettent à jour seuls (vu le 30/12, comptés pour whoami.exe) : seulement depuis leur vrai
+# dossier, et seulement vers les serveurs de leur éditeur. Un virus caché dans l'un d'eux appellerait un autre serveur, et serait compté.
 function Test-WindowsOwnCall([string]$Image, [string]$Server) {
+    foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }) {
+        if ($Image -match ('^' + [regex]::Escape($base) + '\\Microsoft\\(Edge|EdgeUpdate|EdgeWebView|EdgeCore|Copilot)\\') -and
+            $Server -match '(^|\.)(microsoft|msn|bing|office|live|config\.edge\.skype)\.(com|net)$|\.cloud\.microsoft$') { return $true }
+        if ($Image -match ('^' + [regex]::Escape($base) + '\\Google\\(Update|GoogleUpdater|Chrome)\\') -and
+            $Server -match '^(update\.googleapis\.com|clients\d?\.google\.com|([\w-]+\.)*gvt1\.com)$') { return $true }
+    }
     return $Image.StartsWith("$env:SystemRoot\", [StringComparison]::OrdinalIgnoreCase) -and
         $Server -match '(^|\.)(microsoft|windows|windowsupdate|live|msn|msftconnecttest|msftncsi|office|skype|bing)\.(com|net)$' -and
         [IO.Path]::GetFileNameWithoutExtension($Image) -in 'svchost', 'wuauclt', 'MoUsoCoreWorker', 'UsoClient', 'usocoreworker', 'SIHClient', 'backgroundTaskHost',
@@ -486,6 +508,7 @@ function Stop-LeftoverTracking {
 
 function Start-LeftoverTracking {
     if ($script:SuiviRestes -and -not $script:SuiviRestes.HasExited) { return $true }
+    Stop-LabOrphans 'restes-suivre'
     try {
         New-Item -ItemType Directory -Force (Get-LeftoverFolder) | Out-Null
         $journal = Join-Path (Get-LeftoverFolder) 'evenements.tsv'

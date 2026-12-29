@@ -12,8 +12,9 @@
 
   Face à un imprévu :
     - préparation ratée (aucun virus lancé) : la VM est restaurée et tout recommence, une fois ;
-    - VM redémarrée, éteinte ou figée pendant le test : relancée, isolement revérifié, et le test reprend là où il en était (3 fois au plus) ;
-    - sinon : arrêt propre, une image de l'écran, et la VM reste telle quelle.
+    - VM redémarrée, éteinte, figée, ou test en échec : relancée, isolement revérifié, et le test reprend là où il en était (3 fois au plus) ;
+    - Windows installe une mise à jour au redémarrage : il le laisse finir (une heure au plus) ;
+    - sinon : arrêt propre, une image de l'écran, et la VM reste telle quelle. Relancer le même fichier reprend alors ce test-là.
 
   Règles :
     - il ne crée JAMAIS d'instantané ;
@@ -25,6 +26,7 @@
 #>
 param(
     [switch]$VraisVirus,
+    [switch]$Longue,        # répétition seulement : aussi longue qu'un vrai test (un quart d'heure), avec une fausse panne au milieu
     [string]$Vm = 'Rempart-Test',
     [string]$Labo = 'E:\RempartLab',
     [switch]$SansPause      # lancé sans personne : ne pas attendre une touche à la fin
@@ -35,6 +37,7 @@ $VBox = Join-Path $env:ProgramFiles 'Oracle\VirtualBox\VBoxManage.exe'
 $Paquet = Join-Path $Labo 'to-vm'
 $Sortie = Join-Path $Labo 'sortie-vrais-virus'
 $mode = if ($VraisVirus) { 'VIRUS' } else { 'ESSAI' }
+$plus = if ($Longue -and -not $VraisVirus) { ' -Longue' } else { '' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $Dossier = Join-Path $Labo "auto\$stamp-$($mode.ToLowerInvariant())"
 $Arrivee = Join-Path $Dossier 'arrivee'
@@ -45,9 +48,24 @@ $Journal = Join-Path $Dossier 'journal.txt'
 function Write-Step([string]$Text, [string]$Color = 'Gray') {
     Write-Host ('{0:HH:mm:ss}  {1}' -f (Get-Date), $Text) -ForegroundColor $Color
     if (-not (Test-Path $Dossier)) { return }
-    # Journal lu par quelqu'un d'autre (ou un antivirus) à cet instant : on réessaie, et le test continue quoi qu'il arrive.
-    $line = '{0:HH:mm:ss}  {1}' -f (Get-Date), $Text
-    for ($i = 0; $i -lt 10; $i++) { try { Add-Content -LiteralPath $Journal -Value $line -Encoding UTF8 -ErrorAction Stop; return } catch { Start-Sleep -Milliseconds 200 } }
+    # Journal lu par quelqu'un d'autre (ou un antivirus) à cet instant : l'écriture n'en est pas gênée. Sinon on réessaie, les lignes en retard
+    # partent avec la suivante, et le test continue quoi qu'il arrive. (Le 30/12, un simple suivi du journal a fait perdre 20 lignes ; la
+    # reprise d'un test s'appuie dessus.)
+    $script:EnRetard = @($script:EnRetard | Where-Object { $_ }) + ('{0:HH:mm:ss}  {1}' -f (Get-Date), $Text)
+    for ($i = 0; $i -lt 10; $i++) {
+        try {
+            $stream = New-Object IO.FileStream($Journal, [IO.FileMode]::Append, [IO.FileAccess]::Write, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            try {
+                $bytes = [Text.Encoding]::UTF8.GetBytes(($script:EnRetard -join "`r`n") + "`r`n")
+                if ($stream.Length -eq 0) { $stream.Write([byte[]](0xEF, 0xBB, 0xBF), 0, 3) }
+                $stream.Write($bytes, 0, $bytes.Length)
+            }
+            finally { $stream.Dispose() }
+            $script:EnRetard = @()
+            return
+        }
+        catch { Start-Sleep -Milliseconds 200 }
+    }
 }
 
 # Une commande de VirtualBox. Son message d'erreur est gardé (stderr n'est pas une exception ici).
@@ -74,6 +92,29 @@ function Save-Screen([string]$Name) {
     $file = Join-Path $Ecrans ('{0:HHmmss}-{1}.png' -f (Get-Date), $Name)
     $null = Invoke-VBox @('controlvm', $Vm, 'screenshotpng', $file) -Tolerant
     return $file
+}
+
+# Windows installe une mise à jour (« Ne désactivez pas votre ordinateur ») : une page d'un seul bleu, toujours le même.
+# Un plantage de Windows est d'un autre bleu. Au moindre doute : non.
+function Test-UpdatePage {
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $file = Join-Path $Ecrans 'derniere-attente.png'
+        $null = Invoke-VBox @('controlvm', $Vm, 'screenshotpng', $file)
+        $image = [Drawing.Bitmap]::FromFile($file)
+        try {
+            $blue = 0; $all = 0
+            for ($x = 20; $x -lt $image.Width; $x += 48) {
+                for ($y = 12; $y -lt $image.Height; $y += 38) {
+                    $c = $image.GetPixel($x, $y); $all++
+                    if ([Math]::Abs($c.R - 0) -le 4 -and [Math]::Abs($c.G - 90) -le 4 -and [Math]::Abs($c.B - 158) -le 4) { $blue++ }
+                }
+            }
+            return $all -gt 0 -and $blue / $all -ge 0.95
+        }
+        finally { $image.Dispose() }
+    }
+    catch { return $false }
 }
 
 # Verrou partagé sur la VM en marche : ce que fait la fenêtre de VirtualBox elle-même (enlever un dossier permanent, cliquer).
@@ -195,6 +236,38 @@ function Get-RunBox {
     return $box
 }
 
+# La demande d'autorisation de Windows est-elle à l'écran ? Cadre au milieu : haut bleu (éditeur vérifié), bas gris, reste de l'écran assombri.
+# Un haut jaune (programme sans éditeur connu) ne compte pas : le script n'y répond jamais « Oui ».
+function Test-ConsentPrompt([string]$File) {
+    $own = -not $File
+    if ($own) {
+        $File = Join-Path $Ecrans 'question.png'
+        if (Test-Path $File) { [IO.File]::Delete($File) }
+        $null = Invoke-VBox @('controlvm', $Vm, 'screenshotpng', $File) -Tolerant
+    }
+    if (-not (Test-Path $File)) { return $false }
+    try {
+        $stream = New-Object IO.MemoryStream(, [IO.File]::ReadAllBytes($File))
+        $image = New-Object Drawing.Bitmap($stream)
+        try {
+            $middle = [int]($image.Width / 2)
+            if ($image.Width -lt 800 -or $image.Height -lt 500) { return $false }
+            foreach ($x in ($middle - 220), ($middle + 218)) {
+                $blue = 0; $grey = 0
+                for ($y = 60; $y -lt $image.Height - 60; $y += 2) {
+                    $c = $image.GetPixel($x, $y)
+                    if ([Math]::Abs($c.R - 118) -le 6 -and [Math]::Abs($c.G - 185) -le 6 -and [Math]::Abs($c.B - 237) -le 6) { $blue++ }
+                    elseif ($blue -ge 30 -and [Math]::Abs($c.R - 230) -le 6 -and [Math]::Abs($c.G - 230) -le 6 -and [Math]::Abs($c.B - 230) -le 6) { $grey++ }
+                }
+                if ($blue -lt 30 -or $blue -gt 90 -or $grey -lt 60) { return $false }
+            }
+            return $true
+        }
+        finally { $image.Dispose(); $stream.Dispose() }
+    }
+    catch { return $false }
+}
+
 # Tout réduire (Windows + M, à la place du M d'un clavier français ; à celle d'un clavier anglais, c'est la virgule : l'aperçu du bureau, qui
 # garde le clavier), puis Windows + R. La touche Entrée ne part que
 # si la fenêtre « Exécuter » est vue à l'écran, avec son texte. Vu le 29/12 : la VM était lente, la fenêtre ne s'était pas ouverte, et
@@ -280,15 +353,23 @@ function Restart-GuestTest([string]$Why, [bool]$Reset) {
             if ((Get-VmInfo).VMState -ne 'running') { Start-LabVm }
             elseif ($Reset) { $null = Invoke-VBox @('controlvm', $Vm, 'reset') }
             Start-Sleep -Seconds 20
-            $began = Get-Date
+            $null = Invoke-VBox @('guestproperty', 'delete', $Vm, '/RempartLab/Etat') -Tolerant   # un vieil « échec » ne doit pas être relu
+            $first = Get-Date
+            $began = $first
+            $updating = $false
             while ("$((Get-VmInfo).GuestAdditionsRunLevel)" -ne '3') {
+                # Une mise à jour ne se coupe pas : les 8 minutes ne comptent qu'une fois sa page partie (une heure au plus).
+                if (((Get-Date) - $first).TotalMinutes -lt 60 -and (Test-UpdatePage)) {
+                    if (-not $updating) { $updating = $true; Write-Step 'Windows installe une mise à jour dans la VM : je le laisse finir.' 'Yellow' }
+                    $began = Get-Date
+                }
                 $waited = ((Get-Date) - $began).TotalMinutes
                 if ($waited -ge 8) { $null = Save-Screen 'pas-de-session'; throw 'Windows ne revient pas sur le bureau après son redémarrage' }
                 if ($waited -ge 1.5) { Send-Enter }   # écran d'accueil d'un compte sans mot de passe
                 Start-Sleep -Seconds 10
             }
             Start-Sleep -Seconds 40
-            Start-GuestScript "cmd /c C:\RempartLab\AUTO\$mode.cmd -Reprise"
+            Start-GuestScript "cmd /c C:\RempartLab\AUTO\$mode.cmd -Reprise$plus"
             Switch-DefenderOff   # Windows rallume Defender à chaque démarrage
             return
         }
@@ -323,7 +404,12 @@ function Wait-Guest([string[]]$Wanted, [int]$SilenceMinutes, [string]$What, [swi
             if ($s.Etape -eq 'CLE') { try { [Console]::Beep(880, 400) } catch { } }
         }
         if ($s -and $s.Etape -in $Wanted) { return $s }
-        if ($s -and $s.Etape -eq 'ECHEC') { $null = Save-Screen 'echec'; throw "la VM signale : $($s.Texte)" }
+        $broken = ''
+        if ($s -and $s.Etape -eq 'ECHEC') {
+            $null = Save-Screen 'echec'
+            $broken = "la VM signale : $($s.Texte)"
+            if (-not $Test) { throw $broken }   # pendant le test, il se reprend après un redémarrage de la VM
+        }
         if ($s -and -not $Test -and $s.Etape -in 'AUTORISATION', 'MAINTENANCE' -and ((Get-Date) - $answered).TotalSeconds -ge 8) {
             Start-Sleep -Seconds 3
             $null = Save-Screen $s.Etape.ToLowerInvariant()
@@ -346,9 +432,10 @@ function Wait-Guest([string[]]$Wanted, [int]$SilenceMinutes, [string]$What, [swi
         else { $down = 0 }
         $silent = ((Get-Date) - $script:LastChange).TotalMinutes -ge $SilenceMinutes
         if (-not $why -and $silent) { $null = Save-Screen 'silence'; $why = "plus de nouvelles de la VM depuis $SilenceMinutes minutes" }
+        if (-not $why) { $why = $broken }
         if ($why) {
             if (-not $Test) { throw "$What : $why" }
-            Restart-GuestTest $why $silent
+            Restart-GuestTest $why ($silent -or $broken)
             $script:LastChange = Get-Date
             $down = 0
         }
@@ -374,9 +461,20 @@ function Switch-DefenderOff {
             $null = Save-Screen 'defender'
             if ($s.Texte -match '\((\d{1,4}),(\d{1,4})\)') {
                 Send-Click ([int]$Matches[1]) ([int]$Matches[2])
-                Start-Sleep -Seconds 4
-                $null = Save-Screen 'defender-demande'
-                Send-Yes
+                # Windows demande une autorisation, parfois bien après le clic. Vu le 30/12 : VM lente, « Oui » envoyé 4 secondes après, à
+                # l'aveugle ; la question est arrivée ensuite et personne n'y a répondu. La réponse part donc quand la question est VUE.
+                $until = (Get-Date).AddSeconds(100)
+                $answers = 0
+                while ((Get-Date) -lt $until -and $answers -lt 6) {
+                    Start-Sleep -Seconds 1
+                    $now = Get-GuestState
+                    if ($now -and $now.N -ne $handled) { break }   # la VM est passée à la suite
+                    if (-not (Test-ConsentPrompt)) { continue }
+                    if ($answers -eq 0) { $null = Save-Screen 'defender-demande' }
+                    if ($answers % 2 -eq 0) { Send-Yes } else { Send-Scan @('e0', '4b', 'e0', 'cb', '1c', '9c') }
+                    $answers++
+                    Start-Sleep -Seconds 2
+                }
             }
         }
         Start-Sleep -Seconds 1
@@ -409,13 +507,25 @@ $Host.UI.RawUI.WindowTitle = "Rempart - labo automatique ($mode)"
 Write-Host ''
 Write-Host $(if ($VraisVirus) { '   REMPART - TEST SUR DE VRAIS VIRUS, automatique' } else { '   REMPART - RÉPÉTITION, sans aucun virus' }) -ForegroundColor Green
 Write-Host ''
+# Le dernier test du labo, s'il s'est arrêté en route en laissant ses résultats dans la VM, et si la VM est toujours isolée.
+function Get-UnfinishedTest {
+    $last = Get-ChildItem (Join-Path $Labo 'auto') -Directory -Filter '2*' | Sort-Object Name | Select-Object -Last 1
+    if (-not $last -or $last.Name -notlike "*-$mode" -or -not (Test-Path (Join-Path $last.FullName 'ECHEC.txt')) -or (Test-Path (Join-Path $last.FullName 'FINI.txt'))) { return $null }
+    if (-not @([IO.File]::ReadAllLines((Join-Path $last.FullName 'journal.txt')) -cmatch 'La VM est laissée telle quelle').Count) { return $null }
+    if (@(Get-Openings).Count) { return $null }
+    return $last.FullName
+}
+
 $refus = $null
 $etat = $null
+$enRoute = $null
 if (-not (Test-Path $VBox)) { $refus = 'VirtualBox est introuvable.' }
 elseif (-not (Test-Path (Join-Path $Paquet "AUTO\$mode.cmd"))) { $refus = "Le paquet du labo n'a pas la partie automatique : relance scripts\prepare-lab.ps1." }
 else {
     $etat = Get-VmInfo
-    if ($etat.VMState -in 'running', 'paused', 'restoring', 'starting', 'stopping') { $refus = 'La VM est ouverte : quelqu''un s''en sert. Rien n''a été touché.' }
+    if ($etat.CurrentSnapshotName -and $etat.VMState -in 'running', 'paused', 'poweroff', 'aborted') { $enRoute = Get-UnfinishedTest }
+    if ($enRoute) { }   # ce test-là est repris, rien d'autre n'est commencé
+    elseif ($etat.VMState -in 'running', 'paused', 'restoring', 'starting', 'stopping') { $refus = 'La VM est ouverte : quelqu''un s''en sert. Rien n''a été touché.' }
     elseif (-not $etat.CurrentSnapshotName) { $refus = 'La VM n''a aucun instantané : je ne peux pas repartir proprement.' }
     elseif ((New-Object -ComObject VirtualBox.VirtualBox).FindMachine($Vm).CurrentStateModified) {
         $refus = "La VM a changé depuis son instantané (état « $($etat.VMState) ») : des résultats y sont peut-être encore. " +
@@ -425,10 +535,18 @@ else {
 }
 if ($refus) { Write-Host "   $refus" -ForegroundColor Red; Exit-Labo 2 }
 
+if ($enRoute) {
+    $Dossier = $enRoute
+    $Arrivee = Join-Path $Dossier "arrivee-$stamp"
+    $Ecrans = Join-Path $Dossier 'ecrans'
+    $Journal = Join-Path $Dossier 'journal.txt'
+    Move-Item (Join-Path $Dossier 'ECHEC.txt') (Join-Path $Dossier "echec-avant-$stamp.txt")
+}
 New-Item -ItemType Directory -Force $Arrivee, $Ecrans, $Sortie | Out-Null
 $snapshot = $etat.CurrentSnapshotName
 $snapshotId = $etat.CurrentSnapshotUUID
-Write-Step "Instantané : « $snapshot ». Paquet du $("$(Get-Content (Join-Path $Paquet 'paquet.txt') -TotalCount 1)".Trim()). Suivi dans $Dossier"
+if ($enRoute) { Write-Step "Un test est resté en route dans la VM : je le reprends, sans rien recommencer. Suivi dans $Dossier" 'Green' }
+else { Write-Step "Instantané : « $snapshot ». Paquet du $("$(Get-Content (Join-Path $Paquet 'paquet.txt') -TotalCount 1)".Trim()). Suivi dans $Dossier" }
 try {
     Add-Type -Namespace RempartLabo -Name Veille -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
     [RempartLabo.Veille]::SetThreadExecutionState([uint32]2147483649) | Out-Null   # le PC ne se met pas en veille pendant le test
@@ -451,7 +569,7 @@ function Invoke-Preparation {
 
     # ------------------------------------------------------------------ 2. Labo et lot
     Write-Step 'Lancement du labo dans la VM (Windows + R)…' 'Cyan'
-    Start-GuestScript "cmd /c R:\AUTO\$mode.cmd"
+    Start-GuestScript "cmd /c R:\AUTO\$mode.cmd$plus"
     $null = Wait-Guest @('PRET-A-ISOLER') 20 'Installation et préparation du lot'
 
     # ------------------------------------------------------------------ 3. Isolement, VM en marche
@@ -479,7 +597,7 @@ function Invoke-Preparation {
 }
 
 try {
-    for ($attempt = 1; ; $attempt++) {
+    for ($attempt = 1; -not $enRoute; $attempt++) {
         try { Invoke-Preparation; break }
         catch {
             if ($script:TakenOver) { throw }
@@ -493,6 +611,7 @@ try {
 
     # ------------------------------------------------------------------ 5. Test
     $testing = $true
+    if ($enRoute) { Restart-GuestTest 'test resté en route' $true }
     $null = Wait-Guest @('SORTIE') 15 'Test' -Test
 
     # ------------------------------------------------------------------ 6. Sortie des résultats, dans un dossier neuf et vide
