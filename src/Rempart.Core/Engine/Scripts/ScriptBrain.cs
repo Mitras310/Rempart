@@ -252,6 +252,12 @@ public static class ScriptBrain
         string revealedText = revealed.ToString();
         var clear = CapabilitiesOf(raw);
         var all = clear | CapabilitiesOf(revealedText);
+        if (language == ScriptLanguage.PowerShell && PlainTaskAction(raw, revealedText, all, unfold))
+        {
+            clear &= ~ScriptCapability.DynamicCode;
+            all &= ~ScriptCapability.DynamicCode;
+        }
+
         var hidden = all & ~clear;
         // Un JScript qui n'utilise aucun objet de Windows Script Host, même une fois déplié, ne peut rien faire sur Windows
         // (bibliothèque web minifiée sans marque reconnaissable) : seuls ses programmes cachés sont jugés.
@@ -275,6 +281,36 @@ public static class ScriptBrain
             Emulation = emulation,
             Finding = Judge(unfold, language, all, hidden, host, emulation, context)
         };
+    }
+
+    /// <summary>« -Execute "programme" » : paramètre d'une tâche planifiée de PowerShell, à ne pas confondre avec l'instruction Execute de VBScript.</summary>
+    private static readonly Regex TaskProgram = new(@"(?<=\s)-execute(?=\s*[(\x22])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Le seul « code fabriqué » du script est-il le programme d'une tâche planifiée, écrit en toutes lettres ? (fausse alerte du 29/12 :
+    /// tout script qui planifiait une tâche était mis en quarantaine.) Un seul autre signe - fenêtre cachée, téléchargement, chargement en
+    /// mémoire, contenu encodé, texte camouflé, script qui se recopie chez l'utilisateur - et rien ne change : il reste jugé comme avant.
+    /// </summary>
+    private static bool PlainTaskAction(string raw, string revealed, ScriptCapability all, UnfoldResult unfold)
+    {
+        const ScriptCapability Doubtful = ScriptCapability.Hide | ScriptCapability.Download | ScriptCapability.InMemory | ScriptCapability.Decode;
+        if (!all.HasFlag(ScriptCapability.DynamicCode) || (all & Doubtful) != 0 || unfold.Programs.Count > 0 || unfold.Layers.Count > 0 ||
+            unfold.Techniques.Any(t => !WeakTechniques.Contains(t)) ||
+            (all.HasFlag(ScriptCapability.SelfCopy) && (TargetsUserFolder(raw) || TargetsUserFolder(revealed))))
+        {
+            return false;
+        }
+
+        try
+        {
+            string text = raw + "\n" + revealed;
+            return TaskProgram.IsMatch(text) && !CapabilitiesOf(TaskProgram.Replace(text, "-programme")).HasFlag(ScriptCapability.DynamicCode);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Repères du faux PC du bac à sable : les retrouver dans ce que le script envoie, c'est le voir décrire le PC.</summary>
