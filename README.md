@@ -236,8 +236,8 @@ in "To review". Guide (in French): [docs/SENTINELLES.md](docs/SENTINELLES.md).
 
 **Built to avoid false alarms:** software signed by a trusted publisher is never quarantined on suspicion alone;
 quarantine is encrypted and restorable in one click (the file is then trusted automatically); exclusions by folder, file,
-process or hash; a "monitor only" mode to validate before blocking. Version 0.8.0, with every rule and the default
-sensitivity, on our development PC: **0 false alarms** across 24,484 files in `C:\Program Files`, 12,179 in
+process or hash; a "monitor only" mode to validate before blocking. Version 0.8.1, with every rule and the default
+sensitivity, on our development PC: **0 false alarms** across 24,485 files in `C:\Program Files`, 12,182 in
 `C:\Program Files (x86)`, 11,846 in `AppData\Local\Programs` (VS Code, Cursor…) and 8,544 in `C:\Windows\System32`, after
 fixing the cases we found on this same PC. The only alert was a real finding: a known-vulnerable kernel driver from the
 LOLDrivers list, shipped with a graphics card tool. At maximum sensitivity, 30 of these files are rated suspicious.
