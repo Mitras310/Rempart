@@ -53,7 +53,8 @@
 2. Optional but recommended: compare its SHA-256 with the `.sha256` file published next to it
    (`Get-FileHash .\Rempart-<version>-Setup.exe -Algorithm SHA256` in PowerShell).
 3. Run it. Because releases are not signed yet, SmartScreen says "Windows protected your PC": click **More info**, then
-   **Run anyway**. Only do this for a file downloaded from this repository.
+   **Run anyway**. Only do this for a file downloaded from this repository or from
+   [our SourceForge page](https://sourceforge.net/projects/rempart/).
 4. The installer detects what is already installed and offers to install, update, repair or uninstall.
 
 Just want to look? The zip on the same page contains `Apercu-sans-installer.cmd`: it opens the interface with demo data
@@ -243,7 +244,9 @@ LOLDrivers list, shipped with a graphics card tool. At maximum sensitivity, 30 o
 
 Programs that are not on our PC are a harder test: out of 998 recent programs from the winget catalog, examined without
 running them, each with a model that had never seen it, Rempart still flags **66**, 18 of them strongly enough for quarantine. Many do
-things malware also does, such as changing Defender's settings. Expect a few unnecessary questions with little-known tools.
+things malware also does, such as changing Defender's settings. On 1,633 more, all from publishers the model had never met
+(December 30, 2026), version 0.8.1 flags **126**, 44 of them strongly enough for quarantine: about 1 in 13, not checked one by
+one. Expect some unnecessary alerts with little-known tools.
 
 Detailed architecture (in French): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -391,11 +394,11 @@ tools/make-icon.ps1   icon generation (no binary in the repository)
 No independent lab has tested Rempart. These are our own tests, on recent Windows samples from MalwareBazaar picked by a rule
 set before each test, in our own offline virtual machine. They are small: not a general detection rate.
 
-### Test build of version 0.8.0 (December 26, 2026)
+### Test build of version 0.8.1 (December 29, 2026)
 
-Rempart faced 60 samples with Defender turned off. It stopped **57**: 41 blocked or quarantined, 16 paused until the user
-decides. Three of them had already finished running. One raised only an alert, one was only watched, and one could not be
-tested because the virtual machine froze. The release adds fixes made after this test.
+Rempart faced 60 samples with Defender turned off and a simulated Internet. It stopped **58**: 39 as soon as the file arrived,
+19 once launched. It missed two: a ransomware that did nothing during the minute it ran, and a PowerShell script. The last 5 of
+the 21 launches ran without the simulated Internet. The release adds fixes made after this test.
 
 ### Rempart and Microsoft Defender on the same 60 files (December 17, 2026)
 
@@ -417,7 +420,7 @@ Before you quote these numbers:
   expect it to do better than this;
 * "stopped" includes three programs that Rempart paused until the user decides;
 * the last row adds up two separate runs: the two antiviruses were not running together;
-* the 57 of version 0.8.0 come from a different batch, so they cannot be compared with Defender's 30.
+* the 58 of version 0.8.1 come from a different batch, so they cannot be compared with Defender's 30.
 
 ## Known limitations
 

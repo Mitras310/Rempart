@@ -190,8 +190,9 @@ fichiers sont notés suspects.
 
 Des programmes absents de notre PC sont une épreuve plus dure : sur 998 programmes récents du catalogue winget, examinés sans
 les lancer, chacun avec un modèle qui ne l'avait jamais vu, Rempart en signale encore **66**, dont 18 assez fort pour une quarantaine.
-Beaucoup font ce que font aussi des virus, comme changer les réglages de Defender. Attendez-vous à quelques questions inutiles
-avec des outils peu connus.
+Beaucoup font ce que font aussi des virus, comme changer les réglages de Defender. Sur 1 633 autres, tous d'éditeurs que le
+modèle n'avait jamais vus (30 décembre 2026), la 0.8.1 en signale **126**, dont 44 assez fort pour une quarantaine : environ 1
+sur 13, pas vérifiés un par un. Attendez-vous à quelques alertes inutiles avec des outils peu connus.
 
 Architecture détaillée : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -343,11 +344,11 @@ Aucun laboratoire indépendant n'a testé Rempart. Ce sont nos propres tests, su
 MalwareBazaar choisis par une règle fixée avant chaque test, dans notre propre machine virtuelle sans réseau. Ils sont petits :
 ce n'est pas un taux de détection général.
 
-### Version d'essai de la 0.8.0 (26 décembre 2026)
+### Version d'essai de la 0.8.1 (29 décembre 2026)
 
-Rempart a affronté 60 échantillons, avec Defender coupé. Il en a arrêté **57** : 41 bloqués ou mis en quarantaine, 16 mis en
-pause en attendant la décision de l'utilisateur. Trois avaient déjà fini de s'exécuter. Un n'a donné qu'une alerte, un a
-seulement été surveillé, et un n'a pas pu être testé, la machine virtuelle s'étant figée. La version publiée ajoute des
+Rempart a affronté 60 échantillons, avec Defender coupé et un faux Internet. Il en a arrêté **58** : 39 dès l'arrivée du
+fichier, 19 une fois lancés. Il en a manqué deux : un rançongiciel qui n'a rien fait pendant la minute où il a tourné, et un
+script PowerShell. Les 5 derniers des 21 lancements se sont faits sans le faux Internet. La version publiée ajoute des
 corrections faites après ce test.
 
 ### Rempart et Microsoft Defender sur les mêmes 60 fichiers (17 décembre 2026)
@@ -370,7 +371,7 @@ Avant de citer ces chiffres :
   il faut s'attendre à ce qu'il fasse mieux ;
 * « arrêtés » compte trois programmes que Rempart a mis en pause en attendant la décision de l'utilisateur ;
 * la dernière ligne additionne deux passages séparés : les deux antivirus ne tournaient pas ensemble ;
-* les 57 de la version 0.8.0 viennent d'un autre lot : on ne peut pas les comparer aux 30 de Defender.
+* les 58 de la version 0.8.1 viennent d'un autre lot : on ne peut pas les comparer aux 30 de Defender.
 
 ## Limites actuelles
 
