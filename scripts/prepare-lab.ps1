@@ -298,6 +298,10 @@ if (Test-Path $autoVm) {
     }
 }
 else { Write-Host '   auto-vm.ps1 absent : paquet sans labo automatique.' -ForegroundColor Yellow }
+# Collecte pour l'entrainement : la partie qui tourne dans la VM, lancee par scripts\lab\collecte-auto.ps1 (sur le PC).
+[IO.File]::WriteAllText("$Out\AUTO\collecte-vm.ps1", [IO.File]::ReadAllText((Join-Path $root 'scripts\lab\collecte-vm.ps1'), [Text.Encoding]::UTF8), $bom)
+"@echo off`r`nrem Rempart - collecte pour l'entrainement (VM de test uniquement), lancee par le PC.`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0collecte-vm.ps1`" %*" |
+    Set-Content -Path "$Out\AUTO\COLLECTE.cmd" -Encoding ASCII
 Copy-Item (Join-Path $root 'scripts\lab\atomic-berceaux.txt') (Join-Path $Out 'atomic-berceaux.txt') -Force
 
 @'

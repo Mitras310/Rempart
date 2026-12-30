@@ -29,6 +29,7 @@ param(
     [switch]$Longue,        # répétition seulement : aussi longue qu'un vrai test (un quart d'heure), avec une fausse panne au milieu
     [string]$Vm = 'Rempart-Test',
     [string]$Labo = 'E:\RempartLab',
+    [switch]$FonctionsSeules,   # collecte-auto.ps1 se sert des mêmes fonctions : s'arrêter avant le test
     [switch]$SansPause      # lancé sans personne : ne pas attendre une touche à la fin
 )
 
@@ -488,6 +489,23 @@ function Switch-DefenderOff {
     }
 }
 
+# VM EN MARCHE : plus rien ne la relie au PC ni à Internet. $Info : son état au départ (cartes réseau).
+function Close-Openings($Info) {
+    $null = Invoke-VBox @('controlvm', $Vm, 'clipboard', 'mode', 'disabled')
+    $null = Invoke-VBox @('controlvm', $Vm, 'draganddrop', 'disabled')
+    foreach ($n in 1..8) { if ($Info["nic$n"] -and $Info["nic$n"] -ne 'none') { $null = Invoke-VBox @('controlvm', $Vm, "nic$n", 'null') } }
+    Use-VmSession {
+        param($session)
+        foreach ($name in @($session.Machine.SharedFolders | ForEach-Object { $_.Name })) { $session.Machine.RemoveSharedFolder($name) }
+        foreach ($name in @($session.Console.SharedFolders | ForEach-Object { $_.Name })) { $session.Console.RemoveSharedFolder($name) }
+        $session.Machine.SaveSettings()
+    }
+    Start-Sleep -Seconds 3
+    $open = @(Get-Openings)
+    if ($open.Count) { throw "VM pas isolée : $($open -join ' ; ')" }
+    Write-Step 'VM isolée : aucun dossier partagé, aucun réseau, presse-papiers coupé.' 'Green'
+}
+
 # Retour à l'instantané. Jamais de nouvel instantané.
 function Restore-Vm {
     if ((Get-VmInfo).VMState -in 'running', 'paused') { $null = Invoke-VBox @('controlvm', $Vm, 'poweroff') }
@@ -508,6 +526,8 @@ function Exit-Labo([int]$Code) {
     if (-not $SansPause) { Write-Host ''; Read-Host 'Entrée pour fermer' | Out-Null }
     exit $Code
 }
+
+if ($FonctionsSeules) { return }
 
 # ================================================================== 0. Vérifications, sans rien toucher
 $Host.UI.RawUI.WindowTitle = "Rempart - labo automatique ($mode)"
@@ -581,19 +601,7 @@ function Invoke-Preparation {
 
     # ------------------------------------------------------------------ 3. Isolement, VM en marche
     Write-Step 'Isolement : dossiers partagés, réseau, presse-papiers…' 'Cyan'
-    $null = Invoke-VBox @('controlvm', $Vm, 'clipboard', 'mode', 'disabled')
-    $null = Invoke-VBox @('controlvm', $Vm, 'draganddrop', 'disabled')
-    foreach ($n in 1..8) { if ($etat["nic$n"] -and $etat["nic$n"] -ne 'none') { $null = Invoke-VBox @('controlvm', $Vm, "nic$n", 'null') } }
-    Use-VmSession {
-        param($session)
-        foreach ($name in @($session.Machine.SharedFolders | ForEach-Object { $_.Name })) { $session.Machine.RemoveSharedFolder($name) }
-        foreach ($name in @($session.Console.SharedFolders | ForEach-Object { $_.Name })) { $session.Console.RemoveSharedFolder($name) }
-        $session.Machine.SaveSettings()
-    }
-    Start-Sleep -Seconds 3
-    $open = @(Get-Openings)
-    if ($open.Count) { throw "VM pas isolée : $($open -join ' ; ')" }
-    Write-Step 'VM isolée : aucun dossier partagé, aucun réseau, presse-papiers coupé.' 'Green'
+    Close-Openings $etat
     Set-GuestOrder 'ISOLE'
 
     # ------------------------------------------------------------------ 4. Defender, dans la VM seulement, par sa fenêtre

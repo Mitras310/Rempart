@@ -99,14 +99,20 @@ internal static class Program
 
             if (args.Length >= 2 && args[0] == "vv-telecharger" && Option(args, "--meme-lot") is { } sameLot)
             {
-                return RealSamples.DownloadSameLot(args[1], sameLot, Option(args, "--api"));
+                return RealSamples.DownloadSameLot(args[1], sameLot, Option(args, "--api"), Option(args, "--racine"));
+            }
+
+            if (args.Length >= 1 && args[0] == "vv-collecter")
+            {
+                return RealSamples.Collect(args);
             }
 
             if (args.Length >= 2 && args[0] == "vv-telecharger")
             {
                 return RealSamples.Download(args[1], int.TryParse(Option(args, "--nombre"), out int n) ? n : 60,
                     int.TryParse(Option(args, "--par-famille"), out int pf) ? pf : 3,
-                    int.TryParse(Option(args, "--sans-famille"), out int sf) ? sf : 20, Option(args, "--api"), Option(args, "--exclure"));
+                    int.TryParse(Option(args, "--sans-famille"), out int sf) ? sf : 20, Option(args, "--api"), Option(args, "--exclure"),
+                    Option(args, "--racine"));
             }
 
             if (args.Length >= 4 && args[0] == "vv-deposer" && int.TryParse(args[2], out int sample))

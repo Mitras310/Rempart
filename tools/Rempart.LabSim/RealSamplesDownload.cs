@@ -35,7 +35,7 @@ internal static partial class RealSamples
 
     private sealed record Candidate(string Sha256, string FileType, string FileName, long Size, string Family, string FirstSeen, string Tags);
 
-    public static int Download(string folder, int count, int perFamily, int unknownMax, string? api, string? excludeFile = null)
+    public static int Download(string folder, int count, int perFamily, int unknownMax, string? api, string? excludeFile = null, string? archiveRoot = null)
     {
         ConsoleWindow.IgnoreClicks();
         api ??= DefaultApi;
@@ -155,7 +155,8 @@ internal static partial class RealSamples
         var lot = new StringBuilder("n\tsha256\ttype\tfamille\tpremiere_vue\ttaille\tnom\ttags\r\n");
         var perFamilyCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var byType = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        int picked = 0, unknown = 0, tooBig = 0, capped = 0, excluded = 0, patience = 0, refusals = 0;
+        int picked = 0, unknown = 0, tooBig = 0, capped = 0, excluded = 0, patience = 0, refusals = 0, rescued = 0;
+        using var archives = new SampleArchives(archiveRoot);
         var failures = new List<string>();
         Console.WriteLine();
         Console.WriteLine("Téléchargement…");
@@ -199,13 +200,21 @@ internal static partial class RealSamples
                     why = ex.Message;
                 }
 
+                // L'API répond parfois « error » à tout pendant des heures : le même fichier est aussi dans les lots du Datalake, l'autre
+                // voie officielle de MalwareBazaar.
+                if (!IsZip(zip) && Rescue(archives, c.Sha256, c.FirstSeen) is { } spare)
+                {
+                    zip = spare;
+                    rescued++;
+                }
+
                 refusals = IsZip(zip) || !IsPassing(why) ? 0 : refusals + 1;
                 if (refusals == 0 || patience == RetryWaits.Length)
                 {
                     break;
                 }
 
-                // Le site répond parfois « error » à tout pendant un moment : on attend, sans jamais passer à côté de l'API officielle.
+                // Ni l'une ni l'autre ne répond : on attend.
                 Console.WriteLine();
                 Console.WriteLine($"  Le site refuse ({why}). Nouvel essai dans {RetryWaits[patience]} secondes, ne ferme pas cette fenêtre…");
                 Thread.Sleep(RetryWaits[patience++] * 1000);
@@ -249,6 +258,7 @@ internal static partial class RealSamples
                            $"au plus {perFamily} par famille, au plus {unknownMax} sans famille connue, {MaxSampleBytes / 1048576} Mo au plus");
         summary.AppendLine($"Téléchargés : {picked} ; écartés : {capped} (limite par famille), {tooBig} (trop gros), {failures.Count} (échec)" +
                            (alreadyTested.Count > 0 ? $", {excluded} (déjà testés dans un lot précédent)" : ""));
+        AddRescued(summary, rescued);
         summary.AppendLine("Par type : " + string.Join(", ", byType.Select(kv => $"{kv.Key} {kv.Value}")));
         summary.AppendLine($"Familles : {perFamilyCount.Count} connues" + (unknown > 0 ? $" + {unknown} échantillon(s) sans famille connue" : ""));
         summary.AppendLine("  " + string.Join(", ", perFamilyCount.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).Select(kv => $"{kv.Key} {kv.Value}")));
@@ -264,7 +274,7 @@ internal static partial class RealSamples
     }
 
     /// <summary>Le lot d'un test précédent, retéléchargé à l'identique (mêmes empreintes, mêmes numéros de fichier).</summary>
-    public static int DownloadSameLot(string folder, string lotFile, string? api)
+    public static int DownloadSameLot(string folder, string lotFile, string? api, string? archiveRoot = null)
     {
         api ??= DefaultApi;
         bool targeted = Path.GetFileNameWithoutExtension(lotFile).Equals("lot-cible", StringComparison.OrdinalIgnoreCase);
@@ -279,8 +289,8 @@ internal static partial class RealSamples
 
         string[] lines = File.ReadAllLines(lotFile, Encoding.UTF8).Where(l => l.Trim().Length > 0).ToArray();
         string[] header = lines.Length > 0 ? lines[0].Split('\t') : Array.Empty<string>();
-        int colN = Array.IndexOf(header, "n"), colSha = Array.IndexOf(header, "sha256");
-        var rows = new List<(int N, string Sha256, string Line)>();
+        int colN = Array.IndexOf(header, "n"), colSha = Array.IndexOf(header, "sha256"), colSeen = Array.IndexOf(header, "premiere_vue");
+        var rows = new List<(int N, string Sha256, string Line, string Seen)>();
         foreach (string line in lines.Skip(1))
         {
             string[] cells = line.Split('\t');
@@ -290,7 +300,7 @@ internal static partial class RealSamples
                 continue;
             }
 
-            rows.Add((n, cells[colSha].ToLowerInvariant(), line));
+            rows.Add((n, cells[colSha].ToLowerInvariant(), line, colSeen >= 0 && colSeen < cells.Length ? cells[colSeen] : ""));
         }
 
         if (rows.Count == 0)
@@ -320,13 +330,14 @@ internal static partial class RealSamples
         using var http = NewClient(key);
         var done = new SortedDictionary<int, string>();
         var failures = new SortedDictionary<int, string>();
-        int refusals = 0;
+        using var archives = new SampleArchives(archiveRoot);
+        int refusals = 0, rescued = 0;
         Console.WriteLine("Téléchargement…");
         for (int pass = 0; pass <= RetryWaits.Length; pass++)
         {
             // Le site répond parfois « error » pendant un moment, à tout : on insiste avant de renoncer.
             bool retry = false;
-            foreach (var (n, sha, line) in rows.Where(r => !done.ContainsKey(r.N)).OrderBy(r => r.N))
+            foreach (var (n, sha, line, seen) in rows.Where(r => !done.ContainsKey(r.N)).OrderBy(r => r.N))
             {
                 byte[] zip = [];
                 int status = 0;
@@ -344,6 +355,12 @@ internal static partial class RealSamples
                     }
 
                     refusals = IsZip(zip) ? 0 : refusals + 1;
+                }
+
+                if (!IsZip(zip) && !IsKeyRefused(status, JsonStatus(zip)) && Rescue(archives, sha, seen) is { } spare)
+                {
+                    zip = spare;
+                    rescued++;
                 }
 
                 if (cut && !IsZip(zip))
@@ -429,6 +446,7 @@ internal static partial class RealSamples
             ? $"LOT CIBLÉ, téléchargé le {DateTime.UtcNow:dd/MM/yyyy à HH:mm} UTC : {picked}/{rows.Count} virus déjà connus de Rempart"
             : $"MÊME LOT que le test précédent, retéléchargé le {DateTime.UtcNow:dd/MM/yyyy à HH:mm} UTC : {picked}/{rows.Count} échantillons " +
               "(mêmes empreintes, mêmes numéros)");
+        AddRescued(summary, rescued);
         string origin = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(lotFile))!, Path.GetFileNameWithoutExtension(lotFile) + "-resume.txt");
         if (File.Exists(origin))
         {
@@ -461,6 +479,27 @@ internal static partial class RealSamples
     private static readonly int[] ListWaits = { 10, 30 };
 
     private static bool IsZip(byte[] body) => body.Length >= 4 && body[0] == (byte)'P' && body[1] == (byte)'K';
+
+    /// <summary>Le même échantillon dans les lots du Datalake, quand l'API ne le donne pas.</summary>
+    private static byte[]? Rescue(SampleArchives archives, string sha256, string firstSeen)
+    {
+        try
+        {
+            return archives.Fetch(sha256, firstSeen, MaxSampleBytes);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        {
+            return null;
+        }
+    }
+
+    private static void AddRescued(StringBuilder summary, int rescued)
+    {
+        if (rescued > 0)
+        {
+            summary.AppendLine($"  ({rescued} pris dans les lots du Datalake de MalwareBazaar, l'API ne les donnant pas)");
+        }
+    }
 
     /// <summary>Refus passager du site (« error », panne) : à réessayer. Un fichier absent ou une empreinte fausse le resteront.</summary>
     private static bool IsPassing(string why) => why is not ("file_not_found" or "illegal_sha256_hash" or "no_sha256_hash");

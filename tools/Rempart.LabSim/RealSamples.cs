@@ -476,7 +476,7 @@ internal static partial class RealSamples
         byte[] plain = method switch
         {
             0 => data,
-            8 => Inflate(data),
+            8 => Inflate(data, e.Size),
             _ => throw new NotSupportedException($"compression non prise en charge (méthode {method})")
         };
 
@@ -488,22 +488,22 @@ internal static partial class RealSamples
         return plain;
     }
 
-    private static byte[] Inflate(byte[] data)
+    /// <summary>Décompresse dans un tableau de la taille annoncée : une seule copie en mémoire, facile à effacer ensuite.</summary>
+    private static byte[] Inflate(byte[] data, long size)
     {
-        using var input = new DeflateStream(new MemoryStream(data), CompressionMode.Decompress);
-        using var output = new MemoryStream();
-        var buffer = new byte[81920];
-        int n;
-        while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+        if (size is < 0 or > MaxBytes)
         {
-            output.Write(buffer, 0, n);
-            if (output.Length > MaxBytes)
-            {
-                throw new InvalidDataException("décompressé, il dépasse la taille maximale (bombe de décompression ?)");
-            }
+            throw new InvalidDataException("décompressé, il dépasse la taille maximale (bombe de décompression ?)");
         }
 
-        return output.ToArray();
+        using var input = new DeflateStream(new MemoryStream(data), CompressionMode.Decompress, false);
+        var plain = new byte[size];
+        if (input.ReadAtLeast(plain, plain.Length, throwOnEndOfStream: false) != plain.Length || input.ReadByte() >= 0)
+        {
+            throw new InvalidDataException("la taille décompressée n'est pas celle annoncée");
+        }
+
+        return plain;
     }
 
     // ---------------------------------------------------------------- AES de WinZip (AE-1 / AE-2)
