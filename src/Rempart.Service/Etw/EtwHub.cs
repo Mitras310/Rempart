@@ -361,6 +361,14 @@ public sealed class EtwHub : IDisposable
         };
     }
 
+    /// <summary>Date d'un événement, en temps universel (null : absente ou illisible).</summary>
+    public static DateTime? GetTime(TraceEvent e, string name) => SafePayload(e, name, -1) switch
+    {
+        DateTime d when d.Year > 2000 => d.ToUniversalTime(),
+        long l when l > 0 => DateTime.FromFileTimeUtc(l),
+        _ => null
+    };
+
     public static string? GetString(TraceEvent e, string name, int fallbackIndex = -1) => SafePayload(e, name, fallbackIndex) as string;
 
     public static byte[]? GetBytes(TraceEvent e, string name)

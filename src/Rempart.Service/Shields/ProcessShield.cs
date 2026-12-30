@@ -1047,6 +1047,8 @@ public sealed partial class ProcessShield : ShieldBase
 
     // ------------------------------------------------------------------ ETW (thread ETW : rester rapide)
 
+    private bool _creationChecked;
+
     private void OnKernelProcess(TraceEvent e)
     {
         switch ((int)e.ID)
@@ -1080,7 +1082,14 @@ public sealed partial class ProcessShield : ShieldBase
 
                     _mainStarts[pid] = DateTime.UtcNow;
                     // En-tête de l'événement = programme qui crée vraiment celui-ci ; le parent annoncé, lui, peut être faux.
-                    OnProcessStarted(pid, ppid, image, fromEtw: true, creator: e.ProcessID);
+                    var created = EtwHub.GetTime(e, "CreateTime");
+                    if (!_creationChecked && created is { } announced && ProcessNative.GetStartTime(pid) is { } noted)
+                    {
+                        _creationChecked = true;
+                        Log.LogInformation("Heure de création des programmes : {Gap} ms entre l'annonce de Windows et le programme lui-même", (noted - announced).TotalMilliseconds);
+                    }
+
+                    OnProcessStarted(pid, ppid, image, fromEtw: true, creator: e.ProcessID, created);
                 }
 
                 break;
@@ -1171,7 +1180,8 @@ public sealed partial class ProcessShield : ShieldBase
                     image, launch.Pid, missed);
             }
 
-            OnProcessStarted(launch.Pid, launch.ParentPid, image, fromEtw: true);
+            // L'horloge du noyau peut s'écarter de 3 s de celle de Windows (KernelProcessTrace.EventUtc) : dans le doute, c'est bien ce programme.
+            OnProcessStarted(launch.Pid, launch.ParentPid, image, fromEtw: true, created: launch.AtUtc.AddSeconds(3));
         }
         catch (Exception ex)
         {
@@ -1244,9 +1254,10 @@ public sealed partial class ProcessShield : ShieldBase
 
     // ------------------------------------------------------------------ Lancement de processus
 
-    private void OnProcessStarted(int pid, int ppid, string image, bool fromEtw, int creator = 0)
+    private void OnProcessStarted(int pid, int ppid, string image, bool fromEtw, int creator = 0, DateTime? created = null)
     {
         var rec = Engine.Processes.OnStart(pid, ppid, image, DateTime.UtcNow, creator);
+        rec.CreatedUtc = created ?? rec.CreatedUtc;
         rec.Announced = true;
         ppid = rec.ParentPid > 0 ? rec.ParentPid : ppid;
         _judge?.OnProcessStarted(rec);
@@ -1425,9 +1436,17 @@ public sealed partial class ProcessShield : ShieldBase
     private void HoldAndAnalyze(ProcessRecord rec, bool suspend, bool interpreter, bool systemImage, bool knownClean)
     {
         int pid = rec.Pid;
+        if (suspend && ProcessNative.IsTaken(pid, rec.CreatedUtc, rec.ImagePath))
+        {
+            // Annonce arrivée en retard : le programme a déjà fini, et un autre a repris son numéro. Le mettre en pause gèlerait un innocent,
+            // pour toujours (vu en VM le 30/12). Le lancement, lui, est étudié comme les autres.
+            suspend = false;
+            Log.LogInformation("{Name} avait déjà fini et son numéro ({Pid}) est à un autre programme : étudié sans pause", rec.Name, pid);
+        }
+
         lock (rec.PauseLock)
         {
-            if (suspend && !rec.Suspended && ProcessNative.Suspend(pid)) // déjà en pause pour une menace : pas de seconde pause, une seule reprise la lève
+            if (suspend && !rec.Suspended && ProcessNative.Suspend(pid, rec.CreatedUtc, rec.ImagePath)) // déjà en pause pour une menace : pas de seconde pause, une seule reprise la lève
             {
                 rec.Suspended = true;
                 rec.LaunchHoldUtc = DateTime.UtcNow;
@@ -1713,6 +1732,11 @@ public sealed partial class ProcessShield : ShieldBase
                 }
                 else if (rec.Suspended && rec.Handled && !keepSuspended)
                 {
+                    if (rec.CreatedUtc is null && Core.ResponseManager.HasEnded(rec))
+                    {
+                        ProcessNative.Resume(rec.Pid); // heure inconnue : c'est peut-être celui qui a repris ce numéro qui est en pause
+                    }
+
                     rec.Suspended = false;
                 }
             }

@@ -216,6 +216,33 @@ internal static class ProcessNative
         return !handle.IsInvalid && NtSuspendProcess(handle) == 0;
     }
 
+    /// <summary>
+    /// Le programme créé à cette heure a-t-il laissé son numéro à un autre ? Il faut deux preuves : le nouveau est né après lui, et ce n'est
+    /// pas le même fichier. Sans l'heure, ou si le nouveau est illisible, faux : tout se passe alors comme avant.
+    /// </summary>
+    public static bool IsTaken(int pid, DateTime? createdUtc, string imagePath) =>
+        createdUtc is { } created && GetStartTime(pid) is { } holder && IsOther(holder, created, () => GetImagePath(pid), imagePath);
+
+    /// <summary>Au-delà d'une demi-heure, ce n'est plus une annonce en retard : l'écart ne prouve rien (heure d'été mal lue…).</summary>
+    internal static bool IsOther(DateTime holderUtc, DateTime createdUtc, Func<string?> holderPath, string imagePath) =>
+        holderUtc - createdUtc is var gap && gap > TimeSpan.FromMilliseconds(2) && gap < TimeSpan.FromMinutes(30) &&
+        holderPath() is { Length: > 0 } path && !path.Equals(imagePath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Met en pause CE programme-là, jamais celui qui aurait repris son numéro (<paramref name="createdUtc"/> : null si inconnue).</summary>
+    public static bool Suspend(int pid, DateTime? createdUtc, string imagePath) =>
+        OnlyIf(pid, createdUtc, imagePath, () => Suspend(pid));
+
+    /// <summary>Arrête CE programme-là, jamais celui qui aurait repris son numéro.</summary>
+    public static bool Terminate(int pid, DateTime? createdUtc, string imagePath) =>
+        OnlyIf(pid, createdUtc, imagePath, () => Terminate(pid));
+
+    /// <summary>Tant que le programme reste ouvert ici, son numéro ne peut pas changer de main entre la vérification et le geste.</summary>
+    private static bool OnlyIf(int pid, DateTime? createdUtc, string imagePath, Func<bool> act)
+    {
+        using var held = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        return !IsTaken(pid, createdUtc, imagePath) && act();
+    }
+
     [DllImport("ntdll.dll")]
     private static extern int NtGetNextThread(SafeProcessHandle process, IntPtr thread, uint access, uint attributes, uint flags, out IntPtr next);
 

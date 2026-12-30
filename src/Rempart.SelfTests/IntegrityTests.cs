@@ -582,8 +582,41 @@ internal static class IntegrityTests
         truth("Bibliothèques d'un programme vues par Windows", mine.Any(f => f.EndsWith(@"\ntdll.dll", StringComparison.OrdinalIgnoreCase)), $"{mine.Count} fichiers");
     }
 
+    /// <summary>Windows redonne vite le numéro d'un programme terminé : une annonce en retard ne doit jamais geler ni arrêter le suivant.</summary>
+    private static void TakenNumberTests(Action<string, bool, string> truth)
+    {
+        string ping = Path.Combine(Environment.SystemDirectory, "ping.exe"), other = Path.Combine(Environment.SystemDirectory, "where.exe");
+        using var p = Process.Start(new ProcessStartInfo(ping, "-n 40 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+        try
+        {
+            var born = ProcessNative.GetStartTime(p.Id)!.Value;
+            var late = new Core.ProcessRecord { Pid = p.Id, ImagePath = other, StartUtc = DateTime.UtcNow, CreatedUtc = born.AddMilliseconds(-300) };
+            truth("Numéro repris : le programme suivant n'est ni gelé ni arrêté",
+                ProcessNative.IsTaken(p.Id, late.CreatedUtc, other) && !ProcessNative.Suspend(p.Id, late.CreatedUtc, other) &&
+                !ProcessNative.Terminate(p.Id, late.CreatedUtc, other) && ProcessNative.FirstThreadSuspendCount(p.Id) == 0 && !p.HasExited, "");
+            truth("Numéro repris : l'ancien est reconnu comme terminé", Core.ResponseManager.HasEnded(late), "");
+
+            var same = new Core.ProcessRecord { Pid = p.Id, ImagePath = ping, StartUtc = DateTime.UtcNow, CreatedUtc = born };
+            bool held = ProcessNative.Suspend(p.Id, born, ping) && ProcessNative.FirstThreadSuspendCount(p.Id) == 1 && ProcessNative.Resume(p.Id);
+            truth("Bon programme : mis en pause comme avant", held && !Core.ResponseManager.HasEnded(same), "");
+            // Heure inconnue, mal lue, ou même fichier : dans le doute, rien n'échappe à la pause.
+            bool doubt = new (DateTime? At, string Path)[] { (null, other), (born.AddHours(-1), other), (born.AddMinutes(5), other), (born.AddSeconds(-1), ping) }
+                .All(c => ProcessNative.Suspend(p.Id, c.At, c.Path) && ProcessNative.Resume(p.Id));
+            truth("Heure douteuse : la pause reste possible", doubt && ProcessNative.FirstThreadSuspendCount(p.Id) == 0, "inconnue, décalée d'une heure, dans l'avenir, même fichier");
+            truth("Bon programme : arrêté comme avant", ProcessNative.Terminate(p.Id, born, ping) && p.WaitForExit(5000), "");
+        }
+        finally
+        {
+            if (!p.HasExited)
+            {
+                p.Kill();
+            }
+        }
+    }
+
     private static void ImageTests(Action<string, bool, string> truth)
     {
+        TakenNumberTests(truth);
         string me = Environment.ProcessPath!;
         truth("Programme en mémoire = fichier du disque", ImageIntegrity.InMemory(Environment.ProcessId) is not null &&
             ImageIntegrity.Check(Environment.ProcessId, me) == ImageIntegrity.Finding.None, Path.GetFileName(me));

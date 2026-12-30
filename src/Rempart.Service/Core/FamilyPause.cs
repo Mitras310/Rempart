@@ -62,7 +62,7 @@ internal sealed class FamilyPause(ProtectionEngine engine, ILogger log)
     {
         // Déjà en pause pour lui-même : sa propre question est posée.
         if (p.FrozenWith is not null || p.Handled || p.EndUtc is not null || p.Suspended && !p.LaunchHold || engine.Processes.IsCritical(p) ||
-            !ProcessNative.Suspend(p.Pid))
+            !ProcessNative.Suspend(p.Pid, p.CreatedUtc, p.ImagePath))
         {
             return false;
         }

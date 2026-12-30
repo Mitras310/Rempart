@@ -20,6 +20,12 @@ public sealed class ProcessRecord
     public string? CommandLine { get; set; }
     public DateTime StartUtc { get; set; } = DateTime.UtcNow;
     public DateTime? EndUtc { get; set; }
+
+    /// <summary>
+    /// Heure de création annoncée par Windows (null : inconnue). Avec le numéro, elle désigne un seul programme : Windows redonne vite
+    /// le numéro d'un programme terminé, et une annonce de lancement peut arriver des secondes plus tard sur un PC chargé.
+    /// </summary>
+    public DateTime? CreatedUtc { get; set; }
     public TrustInfo? Trust { get; set; }
     public volatile bool Suspended;
     public volatile bool Handled;
@@ -125,7 +131,8 @@ public sealed class ProcessTracker
                 Pid = entry.Pid,
                 ParentPid = entry.ParentPid,
                 ImagePath = ProcessNative.GetImagePath(entry.Pid) ?? entry.ExeName,
-                StartUtc = ProcessNative.GetStartTime(entry.Pid) ?? DateTime.UtcNow.AddMinutes(-10)
+                StartUtc = ProcessNative.GetStartTime(entry.Pid) ?? DateTime.UtcNow.AddMinutes(-10),
+                CreatedUtc = ProcessNative.GetStartTime(entry.Pid)
             };
             _processes[entry.Pid] = rec;
             if (entry.ExeName.Equals("lsass.exe", StringComparison.OrdinalIgnoreCase))
@@ -255,7 +262,8 @@ public sealed class ProcessTracker
         {
             Pid = pid,
             ImagePath = path,
-            StartUtc = ProcessNative.GetStartTime(pid) ?? DateTime.UtcNow
+            StartUtc = ProcessNative.GetStartTime(pid) ?? DateTime.UtcNow,
+            CreatedUtc = ProcessNative.GetStartTime(pid)
         };
         return _processes.GetOrAdd(pid, rec); // le lancement a pu être annoncé entre-temps : sa fiche l'emporte
     }

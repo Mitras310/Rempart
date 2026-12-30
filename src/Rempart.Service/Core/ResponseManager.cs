@@ -580,7 +580,7 @@ public sealed class ResponseManager
             bool firstTime = false;
             lock (proc.PauseLock)
             {
-                if (!proc.Suspended && ProcessNative.Suspend(proc.Pid))
+                if (!proc.Suspended && ProcessNative.Suspend(proc.Pid, proc.CreatedUtc, proc.ImagePath))
                 {
                     proc.Suspended = true;
                 }
@@ -629,7 +629,7 @@ public sealed class ResponseManager
                 return ActionTaken.Suspended;
             }
 
-            if (!ProcessNative.IsAlive(proc.Pid))
+            if (!ProcessNative.IsAlive(proc.Pid) || ProcessNative.IsTaken(proc.Pid, proc.CreatedUtc, proc.ImagePath))
             {
                 // Le programme a déjà pris fin : plus rien à mettre en pause. Si l'enquête concluait à la pause (pistes
                 // concordantes sur un fichier fraîchement arrivé), c'est son FICHIER qui est mis de côté à la place, en
@@ -689,7 +689,7 @@ public sealed class ResponseManager
     /// </summary>
     internal static bool HasEnded(ProcessRecord proc)
     {
-        if (proc.EndUtc is not null || !ProcessNative.IsAlive(proc.Pid))
+        if (proc.EndUtc is not null || !ProcessNative.IsAlive(proc.Pid) || ProcessNative.IsTaken(proc.Pid, proc.CreatedUtc, proc.ImagePath))
         {
             return true;
         }
@@ -708,7 +708,7 @@ public sealed class ResponseManager
 
         // Figés d'abord, arrêtés ensuite : un programme et son complice qui se relancent l'un l'autre n'en ont plus le temps. La liste est
         // redemandée jusqu'à ce qu'elle soit vide : un enfant né pendant l'arrêt n'y échappe pas.
-        ProcessNative.Suspend(root.Pid);
+        ProcessNative.Suspend(root.Pid, root.CreatedUtc, root.ImagePath);
         var done = new HashSet<ProcessRecord>(ReferenceEqualityComparer.Instance);
         for (int pass = 0; pass < 4; pass++)
         {
@@ -721,21 +721,21 @@ public sealed class ResponseManager
             foreach (var child in victims)
             {
                 child.Handled = true;
-                ProcessNative.Suspend(child.Pid);
+                ProcessNative.Suspend(child.Pid, child.CreatedUtc, child.ImagePath);
             }
 
             foreach (var child in victims)
             {
-                ProcessNative.Terminate(child.Pid);
+                ProcessNative.Terminate(child.Pid, child.CreatedUtc, child.ImagePath);
             }
         }
 
         // Un programme déjà en train de se terminer refuse l'ordre d'arrêt : on lui laisse un instant avant de conclure à un échec.
-        bool ok = ProcessNative.Terminate(root.Pid) || ProcessNative.WaitForExit(root.Pid, 2000);
+        bool ok = ProcessNative.IsTaken(root.Pid, root.CreatedUtc, root.ImagePath) || ProcessNative.Terminate(root.Pid, root.CreatedUtc, root.ImagePath) || ProcessNative.WaitForExit(root.Pid, 2000);
         if (!ok)
         {
-            ProcessNative.Suspend(root.Pid); // à défaut de l'arrêter, l'empêcher d'agir
-            ok = ProcessNative.Terminate(root.Pid) || ProcessNative.WaitForExit(root.Pid, 1000);
+            ProcessNative.Suspend(root.Pid, root.CreatedUtc, root.ImagePath); // à défaut de l'arrêter, l'empêcher d'agir
+            ok = ProcessNative.Terminate(root.Pid, root.CreatedUtc, root.ImagePath) || ProcessNative.WaitForExit(root.Pid, 1000);
         }
 
         if (!ok)

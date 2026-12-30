@@ -419,6 +419,12 @@ function Start-FakeInternet([string]$LogFile) {
     # Une VM lente peut mettre plus de temps à le voir (29/12, 16:49) : quatre vérifications au plus avant de dire qu'il ne marche pas.
     $fin = (Get-Date).AddMinutes(3)
     for ($essai = 1; $essai -le 4 -and ($essai -eq 1 -or (Get-Date) -lt $fin); $essai++) {
+        # Deux vérifications ratées : le serveur est peut-être figé (30/12, 13:46). On n'attend plus le même, on en relance un neuf.
+        if ($essai -eq 3 -and $script:FauxServeur -and -not $script:FauxServeur.HasExited) {
+            Write-Line '  Le serveur ne répond pas : relancé.' 'Yellow'
+            try { $script:FauxServeur.Kill(); $null = $script:FauxServeur.WaitForExit(5000) } catch { }
+            $script:FauxServeur = $null
+        }
         if (-not $script:FauxServeur -or $script:FauxServeur.HasExited) { $script:FauxServeur = [Diagnostics.Process]::Start($psi) }
         Start-Sleep -Seconds $(if ($essai -eq 1) { 4 } else { 10 })
         $v = Invoke-LabSim @('fi-verifier') 180
