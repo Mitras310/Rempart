@@ -72,7 +72,14 @@ function Write-Step([string]$Text, [string]$Color = 'Gray') {
 function Invoke-VBox([string[]]$Arguments, [switch]$Tolerant) {
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { $out = @(& $VBox @Arguments 2>&1 | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $old }
+    # VirtualBox écrit ses accents en UTF-8 ; une fenêtre ordinaire les lirait de travers (« trouv├® », vu le 30/12).
+    $letters = $null
+    try { $letters = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
+    try { $out = @(& $VBox @Arguments 2>&1 | ForEach-Object { "$_" }) }
+    finally {
+        $ErrorActionPreference = $old
+        if ($letters) { try { [Console]::OutputEncoding = $letters } catch { } }
+    }
     if ($LASTEXITCODE -ne 0 -and -not $Tolerant) { throw "VirtualBox refuse « $($Arguments -join ' ') » : $($out -join ' ')" }
     return $out
 }
