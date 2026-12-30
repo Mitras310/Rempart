@@ -236,6 +236,11 @@ public sealed class ThreatHistory
                 done += " ; accès réseau rétabli";
             }
 
+            if (r.Path is not null && _engine.Response.ReleaseApproved(r.Path) > 0)
+            {
+                done += " ; il repart";
+            }
+
             report.Add(done);
             _engine.Activity.Publish(new ActivityEvent
             {

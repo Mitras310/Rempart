@@ -886,6 +886,35 @@ public sealed class ResponseManager
         }
     }
 
+    /// <summary>
+    /// Programme débloqué dans « Menaces bloquées » : s'il est encore en pause, il repart, et sa question est répondue. Il restait figé pour
+    /// toujours alors que l'utilisateur venait de l'approuver (vu le 30/12). Retourne le nombre de programmes repartis.
+    /// </summary>
+    public int ReleaseApproved(string path)
+    {
+        int released = 0;
+        foreach (var alert in _engine.Alerts.List().Where(a => a.Kind == AlertKind.SuspendedProcess && path.Equals(a.Path, StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                ResolveAlert(alert.Id, "resume");
+                released++;
+            }
+            catch (InvalidOperationException)
+            {
+                // répondue ailleurs au même instant
+            }
+        }
+
+        foreach (var proc in _engine.Processes.All.Where(p => p is { Suspended: true, LaunchHold: false } && path.Equals(p.ImagePath, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            Release(proc); // en pause sans question (elle a disparu, ou l'arrêt a échoué)
+            released++;
+        }
+
+        return released;
+    }
+
     /// <summary>Laisse repartir un programme mis en pause, avec son accès à Internet : sans lui, il repartait privé de réseau.</summary>
     private void Release(ProcessRecord? proc)
     {

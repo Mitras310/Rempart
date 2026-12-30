@@ -182,7 +182,14 @@ internal static class FamilyPauseTests
             Truth("Arrêt de Rempart : le suspect reste figé, pas les autres", Frozen(d.Head) && Moving(d.Child), "");
             engine.Response.ResolveAlert(engine.Alerts.List()[0].Id, "resume");
 
-            // 8. Un même indice ne condamne pas deux fois ; un indice nouveau, si.
+            // 8. Débloqué dans « Menaces bloquées », sans passer par la question : il repart aussi.
+            Judge(d.Head, Threat + "5", "Nouvel avis.");
+            bool frozen = Frozen(d.Head) && Frozen(d.Child);
+            int back = engine.Response.ReleaseApproved(Cmd.ToUpperInvariant());
+            Truth("Débloqué dans la liste : il repart, sa question est répondue", frozen && back == 1 && Moving(d.Head) && Moving(d.Child) && engine.Alerts.List().Count == 0, $"{back} reparti");
+            Truth("Rien d'autre à relancer", engine.Response.ReleaseApproved(Cmd) == 0, "");
+
+            // 9. Un même indice ne condamne pas deux fois ; un indice nouveau, si.
             settings.ResponseMode = ResponseMode.AuditOnly;
             ProcessRecord Suspect(int pid) => new()
             {
