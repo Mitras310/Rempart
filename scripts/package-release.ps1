@@ -15,8 +15,8 @@
 
   Options :
     -SelfTest          auto-test du moteur sur les programmes publies
-    -UpdateSignatures  telecharge d'abord la base de signatures (signature-base + Feodo ; + MalwareBazaar si la
-                       variable d'environnement ABUSECH_KEY contient une cle)
+    -UpdateSignatures  telecharge d'abord la base de signatures. Les listes d'abuse.ch ne sont JAMAIS livrees (accord du
+                       30/12/2026 : aucune redistribution) ; chacun les recoit d'abuse.ch avec "Mettre a jour les signatures"
     -NoZip             s'arrete au dossier (la compilation signee le compresse apres la signature SignPath)
     -OutputRoot        dossier de sortie
 
@@ -123,7 +123,6 @@ Get-ChildItem $out -Filter *.forge | Remove-Item -Force
 if ($UpdateSignatures) {
     Write-Host "==> Telechargement de la base de signatures vers $sigCache" -ForegroundColor Cyan
     $sigArgs = @('--update-signatures', '--out', "`"$sigCache`"")
-    if ($env:ABUSECH_KEY) { $sigArgs += @('--abusech-key', $env:ABUSECH_KEY) }
     $code = Invoke-RempartTool $service $sigArgs 900
     if ($code -ne 0) { throw "Telechargement des signatures en echec (code $code)" }
 }
@@ -135,8 +134,13 @@ Copy-Item (Join-Path $root 'scripts\release\*') $out -Force
 
 if (Test-Path (Join-Path $sigCache 'signature-base.rybin')) {
     New-Item -ItemType Directory -Force (Join-Path $out 'Signatures') | Out-Null
-    Copy-Item (Join-Path $sigCache '*') (Join-Path $out 'Signatures') -Force
-    Write-Host "==> Signatures incluses" -ForegroundColor Cyan
+    # Donnees brutes d'abuse.ch : jamais dans l'installateur. Le nom ET le contenu sont verifies.
+    $abuse = 'ip-blocklist.txt', 'malwarebazaar-sha256.txt', 'abusech-servers.list'
+    Copy-Item (Join-Path $sigCache '*') (Join-Path $out 'Signatures') -Exclude $abuse -Force
+    $left = Get-ChildItem (Join-Path $out 'Signatures') -File | Where-Object {
+        $abuse -contains $_.Name -or ($_.Extension -in '.txt', '.list', '.csv', '.tsv' -and (Select-String -LiteralPath $_.FullName -Pattern 'abuse\.ch' -Quiet)) }
+    if ($left) { throw "Donnees d'abuse.ch dans le paquet, a ne pas distribuer : $($left.Name -join ', ')" }
+    Write-Host "==> Signatures incluses (sans les listes d'abuse.ch)" -ForegroundColor Cyan
 } else {
     Write-Host "==> Aucune signature en cache : ajouter -UpdateSignatures (ou lancer Rempart.Service.exe --update-signatures --out $sigCache)" -ForegroundColor Yellow
 }

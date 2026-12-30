@@ -774,9 +774,8 @@ A. PREPARER (RESTAURE d'abord ton instantane habituel, propre, meme juste apres 
     Il telecharge les 60 echantillons Windows les plus recents (au plus 3 par famille), JAMAIS ceux des lots deja testes
     (liste deja-testes.txt), et les range MASQUES dans
     C:\RempartLab\vv-lot : rien n'est ouvert ni lance. A la fin, il affiche les types et les familles obtenus.
-    Si MalwareBazaar repond "error", laisse faire : il insiste quelques minutes, puis essaie une autre adresse d'abuse.ch.
-    (Sans compte, autre methode : un lot horaire .zip de https://datalake.abuse.ch/malware-bazaar/hourly/ dans
-    Telechargements ; le test prend le dossier vv-lot en priorite s'il existe.)
+    Si MalwareBazaar repond "error", laisse faire : il insiste quelques minutes. S'il renonce, reessaie
+    plus tard : seule l'API officielle est utilisee, avec ta cle.
  4. Eteins la VM : menu Demarrer > Marche/Arret > Arreter.
 
 B. ISOLER LA VM (VM eteinte, dans la fenetre principale de VirtualBox)

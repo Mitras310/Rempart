@@ -537,8 +537,8 @@ Hors ligne, protections, règles de l'utilisateur, programmes, mode. Affaiblir l
   rien montrer dans le temps imparti : il reste jugé par le dépliage, les règles et le comportement au lancement.
 * **Blocage au lancement** : sans pilote noyau, quelques millisecondes séparent la création du processus de sa suspension
   (latence ETW). Le bouclier Fichiers compense en neutralisant les fichiers *dès leur écriture*, avant toute exécution.
-* **Signatures** : ~4 800 règles YARA publiques et la liste IP Feodo sont livrées ; les empreintes MalwareBazaar et les
-  serveurs ThreatFox et URLhaus nécessitent une clé abuse.ch gratuite. Depuis le 21/10/2026, abuse.ch ne donne que les empreintes
+* **Signatures** : ~4 800 règles YARA publiques sont livrées. Aucune donnée d'abuse.ch ne l'est : la liste IP Feodo arrive avec la
+  première mise à jour des signatures ; les empreintes MalwareBazaar et les serveurs ThreatFox et URLhaus nécessitent une clé abuse.ch gratuite. Depuis le 21/10/2026, abuse.ch ne donne que les empreintes
   des 48 dernières heures par ce chemin : elles s'ajoutent à chaque mise à jour. Lecture vérifiée sur des lignes inventées au
   format publié, pas encore avec une vraie clé. ~1 100 règles signature-base (regex, modules `pe`/`math`, `xor`/`base64`) ne sont pas encore prises en
   charge. Mise à jour manuelle uniquement (aucune connexion automatique).

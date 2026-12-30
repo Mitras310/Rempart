@@ -18,7 +18,6 @@
 #   variable  SIGNPATH_PROJECT_SLUG               ex. Rempart
 #   variable  SIGNPATH_SIGNING_POLICY_SLUG        ex. release-signing
 #   variable  SIGNPATH_ARTIFACT_CONFIGURATION_SLUG (facultatif ; sinon la configuration par défaut du projet)
-#   secret    ABUSECH_KEY                         (facultatif) clé abuse.ch pour inclure les empreintes MalwareBazaar
 
 name: Version signée
 
@@ -87,7 +86,6 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           AUTOTEST: ${{ github.event_name == 'push' || inputs.autotest }}
-          ABUSECH_KEY: ${{ secrets.ABUSECH_KEY }}
         run: |
           $options = @('-Version', $env:VERSION, '-UpdateSignatures', '-NoZip', '-OutputRoot', "$env:RUNNER_TEMP\release")
           if ($env:AUTOTEST -eq 'true') { $options += '-SelfTest' }
